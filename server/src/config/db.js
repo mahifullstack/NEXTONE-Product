@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const dns = require('dns');
 
-// Set reliable DNS servers
+// Set reliable DNS servers for Atlas SRV resolution
 try {
   dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
   if (dns.setDefaultResultOrder) {
@@ -9,21 +9,33 @@ try {
   }
 } catch (e) { }
 
-const DEFAULT_LOCAL_URI = 'mongodb://127.0.0.1:27017/nextone';
+const path = require('path');
+const dotenv = require('dotenv');
 
+// Explicitly ensure server/.env is loaded before reading MONGO_URI
+dotenv.config({ path: path.join(__dirname, '../../.env') });
+dotenv.config({ path: path.join(__dirname, '../../../server/.env') });
+
+/**
+ * Normalizes MongoDB URI strictly from .env:
+ * - If URI has no database name (e.g. mongodb.net/ or mongodb.net), appends /nextone
+ * - Never falls back to local MongoDB
+ */
 const getTargetMongoUri = (rawUri) => {
-  if (rawUri) {
-    if (rawUri.includes('cluster0.ykxfhke.mongodb.net')) {
-      const credMatch = rawUri.match(/mongodb(?:\+srv)?:\/\/([^:]+):([^@]+)@/);
-      if (credMatch) {
-        const user = credMatch[1];
-        const pass = credMatch[2];
-        return `mongodb://${user}:${pass}@ac-xjo4akj-shard-00-00.ykxfhke.mongodb.net:27017,ac-xjo4akj-shard-00-01.ykxfhke.mongodb.net:27017,ac-xjo4akj-shard-00-02.ykxfhke.mongodb.net:27017/nextone_task_management?ssl=true&authSource=admin&replicaSet=atlas-wfb2lh-shard-0`;
-      }
-    }
-    return rawUri;
+  const uriToUse = rawUri || process.env.MONGO_URI;
+  if (!uriToUse || typeof uriToUse !== 'string' || !uriToUse.trim()) {
+    throw new Error('[MongoDB] FATAL: MONGO_URI is missing in server/.env! Cannot connect to MongoDB.');
   }
-  return DEFAULT_LOCAL_URI;
+  let uri = uriToUse.trim();
+
+  // If URI ends with / or hostname without database, append nextone
+  const matchNoDb = uri.match(/^mongodb(?:\+srv)?:\/\/[^\/]+(?:\/)?(\?.*)?$/);
+  if (matchNoDb) {
+    const qs = matchNoDb[1] || '';
+    const base = uri.replace(/\/?(\?.*)?$/, '');
+    return `${base}/nextone${qs ? `${qs}` : ''}`;
+  }
+  return uri;
 };
 
 let isConnecting = null;
@@ -38,11 +50,13 @@ const connectDB = async () => {
   }
 
   const primaryUri = getTargetMongoUri(process.env.MONGO_URI);
-  const isTls = primaryUri.includes('ssl=true') || primaryUri.includes('+srv') || primaryUri.includes('tls=true');
+  const maskedUri = primaryUri.replace(/:([^:@]{3})[^:@]*@/, ':***@');
+  console.log(`[MongoDB] Connecting to database from .env: ${maskedUri}`);
 
+  const isTls = primaryUri.includes('ssl=true') || primaryUri.includes('+srv') || primaryUri.includes('tls=true');
   const options = {
-    serverSelectionTimeoutMS: 5000,
-    socketTimeoutMS: 30000,
+    serverSelectionTimeoutMS: 15000,
+    socketTimeoutMS: 45000,
     family: 4,
     maxPoolSize: 10,
     minPoolSize: 1,
@@ -50,27 +64,12 @@ const connectDB = async () => {
   };
 
   isConnecting = (async () => {
-    // 1. Try local Nextone database first (instant, reliable, zero DNS/collection limits)
-    try {
-      const localConn = await mongoose.connect(DEFAULT_LOCAL_URI, {
-        serverSelectionTimeoutMS: 2000,
-        family: 4,
-        maxPoolSize: 10,
-        minPoolSize: 1,
-      });
-      console.log(`[MongoDB] Connected successfully to NEXTONE database: ${localConn.connection.host}/${localConn.connection.name}`);
-      return localConn;
-    } catch (localErr) {
-      console.warn(`[MongoDB] Local database connection notice (${localErr.message}). Attempting remote primary URI...`);
-    }
-
-    // 2. Fallback to primary URI from .env if local is unavailable
     try {
       const conn = await mongoose.connect(primaryUri, options);
-      console.log(`[MongoDB] Connected successfully to remote database: ${conn.connection.host}/${conn.connection.name}`);
+      console.log(`[MongoDB] Connected successfully to database: ${conn.connection.host}/${conn.connection.name}`);
       return conn;
     } catch (primaryErr) {
-      console.error(`[MongoDB] Remote database connection error: ${primaryErr.message}`);
+      console.error(`[MongoDB] Database connection error: ${primaryErr.message}`);
       throw primaryErr;
     } finally {
       isConnecting = null;

@@ -9,8 +9,8 @@ class CrmApiClient {
   constructor(baseURL = API_BASE_URL) {
     this.baseURL = baseURL;
     this.interceptors = {
-      request: { use: () => {} },
-      response: { use: () => {} }
+      request: { use: () => { } },
+      response: { use: () => { } }
     };
   }
 
@@ -19,7 +19,7 @@ class CrmApiClient {
     if (!token && !endpoint.includes('/auth/login')) {
       try {
         token = await ensureAuthToken();
-      } catch (e) {}
+      } catch (e) { }
     }
     if (!token) {
       token = localStorage.getItem('niltone_token') || localStorage.getItem('token') || localStorage.getItem('crm_token');
@@ -71,7 +71,7 @@ class CrmApiClient {
         } catch {
           try {
             errData = { message: await res.text() };
-          } catch {}
+          } catch { }
         }
         const error = new Error(errData?.message || `HTTP ${res.status}`);
         error.response = { status: res.status, data: errData };

@@ -180,6 +180,19 @@ app.use('/api/approvals', registrationRequestRoutes);
 // Catch 404 for undefined API routes
 app.use('/api/*', notFound);
 
+// Serve frontend SPA index.html for all non-API client routes (prevents "Cannot GET /login" on browser refresh)
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api') || req.path.startsWith('/uploads') || req.path.startsWith('/qr')) {
+    return next();
+  }
+  const indexPath = path.join(publicPath, 'index.html');
+  if (fs.existsSync(indexPath)) {
+    return res.sendFile(indexPath);
+  }
+  // In development, automatically redirect frontend browser routes to Vite dev server (port 5173)
+  return res.redirect(`http://localhost:5173${req.originalUrl}`);
+});
+
 // Global Error Handler
 app.use(errorHandler);
 

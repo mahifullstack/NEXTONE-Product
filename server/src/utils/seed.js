@@ -1,8 +1,9 @@
+const path = require('path');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const dns = require('dns');
 
-dotenv.config();
+dotenv.config({ path: path.join(__dirname, '../../.env') });
 
 try {
   dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
@@ -13,6 +14,7 @@ try {
   // Ignore
 }
 
+const connectDB = require('../config/db');
 const User = require('../models/User');
 const Role = require('../models/Role');
 const Department = require('../models/Department');
@@ -30,8 +32,8 @@ const seedData = async () => {
     console.log('\n=============================================================');
     console.log('[Seed] Starting Database Seeding (All Admins, Roles & Complete Data)...');
     console.log('=============================================================');
-    console.log('[Seed] Connecting to MongoDB...');
-    await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/niltone_task_mgmt');
+    console.log('[Seed] Connecting to MongoDB from .env...');
+    await connectDB();
     console.log('[Seed] Connected to database successfully.\n');
 
     // -------------------------------------------------------------
@@ -223,21 +225,9 @@ const seedData = async () => {
       isActive: true,
     });
 
-    const superAdmin = await upsertUser({
-      name: 'Super Admin',
-      email: 'admin@niltone.com',
-      password: 'adminPassword123',
-      role: 'super_admin',
-      roleRef: roleAdmin._id,
-      department: deptManagement._id,
-      designation: desigAdmin._id,
-      reportingManager: null,
-      isActive: true,
-    });
-
     const opsAdmin = await upsertUser({
       name: 'Operations Admin',
-      email: 'operations@niltone.com',
+      email: 'operations@nextone.com',
       password: 'adminPassword123',
       role: 'admin',
       roleRef: roleAdmin._id,
@@ -250,7 +240,7 @@ const seedData = async () => {
     // 2.2 Sales Managers
     const managerNorth = await upsertUser({
       name: 'Vikram Singh (Sales Manager - North Zone)',
-      email: 'salesmanager@niltone.com',
+      email: 'salesmanager@nextone.com',
       password: 'managerPassword123',
       role: 'sales_manager',
       roleRef: roleSalesMgr._id,
@@ -262,7 +252,7 @@ const seedData = async () => {
 
     const managerSouth = await upsertUser({
       name: 'Neha Sharma (Sales Manager - South Zone)',
-      email: 'manager2@niltone.com',
+      email: 'manager2@nextone.com',
       password: 'managerPassword123',
       role: 'sales_manager',
       roleRef: roleSalesMgr._id,
@@ -275,7 +265,7 @@ const seedData = async () => {
     // 2.3 Sales Executives (North Zone -> Reports to Vikram Singh)
     const execPooja = await upsertUser({
       name: 'Pooja Verma (Senior Sales Executive)',
-      email: 'salesexecutive@niltone.com',
+      email: 'salesexecutive@nextone.com',
       password: 'executivePassword123',
       role: 'sales_executive',
       roleRef: roleSalesExec._id,
@@ -287,7 +277,7 @@ const seedData = async () => {
 
     const execRahul = await upsertUser({
       name: 'Rahul Mehta (Field Sales Executive)',
-      email: 'executive2@niltone.com',
+      email: 'executive2@nextone.com',
       password: 'executivePassword123',
       role: 'sales_executive',
       roleRef: roleSalesExec._id,
@@ -300,7 +290,7 @@ const seedData = async () => {
     // 2.4 Sales Executives (South Zone -> Reports to Neha Sharma)
     const execAnanya = await upsertUser({
       name: 'Ananya Gupta (Enterprise Account Executive)',
-      email: 'executive3@niltone.com',
+      email: 'executive3@nextone.com',
       password: 'executivePassword123',
       role: 'sales_executive',
       roleRef: roleSalesExec._id,
@@ -312,7 +302,7 @@ const seedData = async () => {
 
     const execKaran = await upsertUser({
       name: 'Karan Joshi (Direct Sales Executive)',
-      email: 'executive4@niltone.com',
+      email: 'executive4@nextone.com',
       password: 'executivePassword123',
       role: 'sales_executive',
       roleRef: roleSalesExec._id,
@@ -322,7 +312,7 @@ const seedData = async () => {
       isActive: true,
     });
 
-    console.log('   [OK] Seeded 2 Admins, 2 Sales Managers, 4 Sales Executives');
+    console.log('   [OK] Seeded 2 Admins, 2 Sales Managers, 4 Sales Executives (Nextone)');
 
     // -------------------------------------------------------------
     // 3. Task Settings
@@ -777,14 +767,14 @@ const seedData = async () => {
     console.log('┌───────────────────────┬───────────────────────────────┬────────────────────────────┬───────────────────────┐');
     console.log('│ Role                  │ Name                          │ Email                      │ Password              │');
     console.log('├───────────────────────┼───────────────────────────────┼────────────────────────────┼───────────────────────┤');
-    console.log('│ Super Admin           │ Super Admin                   │ admin@niltone.com          │ adminPassword123      │');
-    console.log('│ Operations Admin      │ Operations Admin              │ operations@niltone.com     │ adminPassword123      │');
-    console.log('│ Sales Manager (North) │ Vikram Singh                  │ salesmanager@niltone.com   │ managerPassword123    │');
-    console.log('│ Sales Manager (South) │ Neha Sharma                   │ manager2@niltone.com       │ managerPassword123    │');
-    console.log('│ Sales Executive (NZ)  │ Pooja Verma                   │ salesexecutive@niltone.com │ executivePassword123  │');
-    console.log('│ Sales Executive (NZ)  │ Rahul Mehta                   │ executive2@niltone.com     │ executivePassword123  │');
-    console.log('│ Sales Executive (SZ)  │ Ananya Gupta                  │ executive3@niltone.com     │ executivePassword123  │');
-    console.log('│ Sales Executive (SZ)  │ Karan Joshi                   │ executive4@niltone.com     │ executivePassword123  │');
+    console.log('│ Super Admin           │ Super Admin                   │ admin@nextone.com          │ adminPassword123      │');
+    console.log('│ Operations Admin      │ Operations Admin              │ operations@nextone.com     │ adminPassword123      │');
+    console.log('│ Sales Manager (North) │ Vikram Singh                  │ salesmanager@nextone.com   │ managerPassword123    │');
+    console.log('│ Sales Manager (South) │ Neha Sharma                   │ manager2@nextone.com       │ managerPassword123    │');
+    console.log('│ Sales Executive (NZ)  │ Pooja Verma                   │ salesexecutive@nextone.com │ executivePassword123  │');
+    console.log('│ Sales Executive (NZ)  │ Rahul Mehta                   │ executive2@nextone.com     │ executivePassword123  │');
+    console.log('│ Sales Executive (SZ)  │ Ananya Gupta                  │ executive3@nextone.com     │ executivePassword123  │');
+    console.log('│ Sales Executive (SZ)  │ Karan Joshi                   │ executive4@nextone.com     │ executivePassword123  │');
     console.log('└───────────────────────┴───────────────────────────────┴────────────────────────────┴───────────────────────┘');
     console.log('\nSEEDED ENTITY SUMMARY:');
     console.log(` • Departments:      4 (Management, Sales & Marketing, Operations, IT)`);

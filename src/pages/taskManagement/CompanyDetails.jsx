@@ -705,15 +705,15 @@ export const CompanyDetails = () => {
                       u.role === 'admin'
                         ? 'Company Admin'
                         : u.role === 'manager' || u.role === 'sales_manager'
-                        ? 'Manager'
-                        : 'Employee';
+                          ? 'Manager'
+                          : 'Employee';
 
                     const roleBadgeColor =
                       u.role === 'admin'
                         ? { bg: '#eff6ff', text: '#2563eb' }
                         : u.role === 'manager' || u.role === 'sales_manager'
-                        ? { bg: '#fef3c7', text: '#d97706' }
-                        : { bg: '#f1f5f9', text: '#475569' };
+                          ? { bg: '#fef3c7', text: '#d97706' }
+                          : { bg: '#f1f5f9', text: '#475569' };
 
                     return (
                       <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
