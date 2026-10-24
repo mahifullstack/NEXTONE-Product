@@ -96,7 +96,7 @@ async function runTests() {
   });
 
   assert(createAlphaRes.status === 201 || (createAlphaRes.status === 400 && createAlphaRes.data?.message?.includes('already exists')), 'Company creation returns 201 (or already exists)');
-  
+
   // Fetch Alpha Company details
   const listRes = await fetchJson('/companies?search=Alpha', { headers: superAdminHeaders });
   assert(listRes.status === 200 && listRes.data?.data?.length > 0, 'Company listing returns Alpha Tech');

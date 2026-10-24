@@ -32,7 +32,7 @@ export const LoginView = ({ onLoginSuccess }) => {
 
     setTimeout(() => {
       let matchedUser = CRM_USERS.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-      
+
       // If user altered credentials or clicked specific role
       if (!matchedUser) {
         if (selectedRole === 'admin') matchedUser = CRM_USERS[0];
