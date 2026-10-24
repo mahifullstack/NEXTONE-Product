@@ -3,11 +3,11 @@ const swaggerUi = require("swagger-ui-express");
 const swaggerDocument = {
   "openapi": "3.0.0",
   "info": {
-    "title": "Niltone API Documentation",
+    "title": "Nextone Product API Documentation",
     "version": "1.0.0",
-    "description": "\n## Internal Employee Task Tracking & Management Module Backend\nComplete backend API documentation for internal task creation, team assignment, lifecycle transitions, recurring frequency scheduling, holiday calendar, weekly off rules, doer score calculation, and performance reports.\n\n    ",
+    "description": "\n## Nextone Product - Multi-Tenant Task Management & Enterprise Governance API\nComplete backend API documentation for multi-tenant company onboarding, isolated MongoDB database routing, internal task tracking, automated workflow assignments, SLA scoring, and tenant governance.\n\n    ",
     "contact": {
-      "name": "Niltone Backend Support"
+      "name": "Nextone Product Engineering Team"
     }
   },
   "servers": [
@@ -23201,229 +23201,91 @@ const swaggerDocument = {
   }
 };
 
-// Integrate CRM Module Swagger Definitions
-const { crmTags, crmSchemas, crmPaths } = require("./swaggerCrm");
-
-if (Array.isArray(crmTags)) {
-  if (!Array.isArray(swaggerDocument.tags)) {
-    swaggerDocument.tags = [];
+// Integrate Nextone Multi-Tenant Company Management Swagger Specifications
+try {
+  const { companyTags, companySchemas, companyPaths } = require('./swaggerCompany');
+  if (Array.isArray(companyTags)) {
+    swaggerDocument.tags = swaggerDocument.tags || [];
+    companyTags.forEach(t => {
+      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
+        swaggerDocument.tags.unshift(t);
+      }
+    });
   }
-  crmTags.forEach((tag) => {
-    const existingIndex = swaggerDocument.tags.findIndex((t) => t.name === tag.name);
-    if (existingIndex >= 0) {
-      swaggerDocument.tags[existingIndex] = tag;
-    } else {
-      swaggerDocument.tags.push(tag);
+  if (companySchemas) {
+    swaggerDocument.components = swaggerDocument.components || {};
+    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
+    Object.assign(swaggerDocument.components.schemas, companySchemas);
+  }
+  if (companyPaths) {
+    swaggerDocument.paths = swaggerDocument.paths || {};
+    Object.assign(swaggerDocument.paths, companyPaths);
+  }
+} catch (compErr) {
+  console.warn('[Swagger] Could not load swaggerCompany definitions:', compErr.message);
+}
+
+// ── Strict Nextone Product Scope Enforcement ───────────────────────
+// Keep ONLY Multi-Tenant Company Management, Task Tracking, Users, Roles & Platform Health
+const NEXTONE_ALLOWED_TAGS = new Set([
+  'Enterprise - Company Management',
+  'Health',
+  'Auth',
+  'User Management (Admin)',
+  'Role Master',
+  'Department Master',
+  'Designation Master',
+  'City Master',
+  'Tasks',
+  'Task Frequency & Recurring',
+  'Holidays',
+  'Weekly Off',
+  'Doer Score',
+  'Reports',
+  'Task Settings (Admin)',
+  'Notification Management (Module 30)',
+  'Notification Management'
+]);
+
+// 1. Filter tags
+if (Array.isArray(swaggerDocument.tags)) {
+  swaggerDocument.tags = swaggerDocument.tags.filter(t => NEXTONE_ALLOWED_TAGS.has(t.name));
+}
+
+// 2. Filter paths to only allowed Nextone Product operations
+if (swaggerDocument.paths && typeof swaggerDocument.paths === 'object') {
+  const nextonePaths = {};
+  Object.keys(swaggerDocument.paths).forEach(pathKey => {
+    const pathObj = swaggerDocument.paths[pathKey];
+    if (!pathObj || typeof pathObj !== 'object') return;
+
+    let hasNextoneMethod = false;
+    const filteredMethods = {};
+
+    Object.keys(pathObj).forEach(method => {
+      const operation = pathObj[method];
+      if (
+        operation &&
+        typeof operation === 'object' &&
+        Array.isArray(operation.tags) &&
+        operation.tags.some(tag => NEXTONE_ALLOWED_TAGS.has(tag))
+      ) {
+        filteredMethods[method] = operation;
+        hasNextoneMethod = true;
+      }
+    });
+
+    if (hasNextoneMethod) {
+      nextonePaths[pathKey] = filteredMethods;
     }
   });
-}
 
-if (crmSchemas && typeof crmSchemas === "object") {
-  swaggerDocument.components.schemas = {
-    ...swaggerDocument.components.schemas,
-    ...crmSchemas,
-  };
-}
-
-// Clean legacy duplicate lead, follow-up, and report paths so each API appears only once in Swagger
-if (swaggerDocument.paths && typeof swaggerDocument.paths === "object") {
-  Object.keys(swaggerDocument.paths).forEach((key) => {
-    if (
-      key.startsWith("/api/leads") ||
-      key.startsWith("/api/followups") ||
-      key === "/api/crm-reports/daily-activity"
-    ) {
-      delete swaggerDocument.paths[key];
-    }
-  });
-}
-
-if (crmPaths && typeof crmPaths === "object") {
-  swaggerDocument.paths = {
-    ...swaggerDocument.paths,
-    ...crmPaths,
-  };
-}
-
-// Module 5: Sales Management (Sales Orders, Parameters & Confirmation)
-try {
-  const { salesOrderTags, salesOrderSchemas, salesOrderPaths } = require('./swaggerSalesOrder');
-  if (Array.isArray(salesOrderTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    salesOrderTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (salesOrderSchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, salesOrderSchemas);
-  }
-  if (salesOrderPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, salesOrderPaths);
-  }
-} catch (soErr) {
-  console.warn('[Swagger] Could not load swaggerSalesOrder definitions:', soErr.message);
-}
-
-try {
-  const {
-    colourInventoryTags,
-    colourInventorySchemas,
-    colourInventoryPaths,
-  } = require('./swaggerColourInventory');
-  if (Array.isArray(colourInventoryTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    colourInventoryTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (colourInventorySchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, colourInventorySchemas);
-  }
-  if (colourInventoryPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, colourInventoryPaths);
-  }
-} catch (ciErr) {
-  console.warn('[Swagger] Could not load swaggerColourInventory definitions:', ciErr.message);
-}
-
-try {
-  const {
-    chemicalInventoryTags,
-    chemicalInventorySchemas,
-    chemicalInventoryPaths,
-  } = require('./swaggerChemicalInventory');
-  if (Array.isArray(chemicalInventoryTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    chemicalInventoryTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (chemicalInventorySchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, chemicalInventorySchemas);
-  }
-  if (chemicalInventoryPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, chemicalInventoryPaths);
-  }
-} catch (chemErr) {
-  console.warn('[Swagger] Could not load swaggerChemicalInventory definitions:', chemErr.message);
-}
-
-try {
-  const {
-    packingMaterialTags,
-    packingMaterialSchemas,
-    packingMaterialPaths,
-  } = require('./swaggerPackingMaterial');
-  if (Array.isArray(packingMaterialTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    packingMaterialTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (packingMaterialSchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, packingMaterialSchemas);
-  }
-  if (packingMaterialPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, packingMaterialPaths);
-  }
-} catch (packErr) {
-  console.warn('[Swagger] Could not load swaggerPackingMaterial definitions:', packErr.message);
-}
-
-try {
-  const {
-    generalInventoryTags,
-    generalInventorySchemas,
-    generalInventoryPaths,
-  } = require('./swaggerGeneralInventory');
-  if (Array.isArray(generalInventoryTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    generalInventoryTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (generalInventorySchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, generalInventorySchemas);
-  }
-  if (generalInventoryPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, generalInventoryPaths);
-  }
-} catch (genErr) {
-  console.warn('[Swagger] Could not load swaggerGeneralInventory definitions:', genErr.message);
-}
-
-try {
-  const {
-    vendorTags,
-    vendorSchemas,
-    vendorPaths,
-  } = require('./swaggerVendor');
-  if (Array.isArray(vendorTags)) {
-    swaggerDocument.tags = swaggerDocument.tags || [];
-    vendorTags.forEach(t => {
-      if (!swaggerDocument.tags.some(existing => existing.name === t.name)) {
-        swaggerDocument.tags.push(t);
-      }
-    });
-  }
-  if (vendorSchemas) {
-    swaggerDocument.components = swaggerDocument.components || {};
-    swaggerDocument.components.schemas = swaggerDocument.components.schemas || {};
-    Object.assign(swaggerDocument.components.schemas, vendorSchemas);
-  }
-  if (vendorPaths) {
-    swaggerDocument.paths = swaggerDocument.paths || {};
-    Object.assign(swaggerDocument.paths, vendorPaths);
-  }
-} catch (venErr) {
-  console.warn('[Swagger] Could not load swaggerVendor definitions:', venErr.message);
-}
-
-
-
-// CRM Customer Orders and ERP Sales Orders are kept strictly separated:
-// - CRM Orders: /api/crm/orders (and /api/orders)
-// - ERP Sales Management: /api/sales-orders
-
-// Add aliases for Communications so they appear under both /api/crm/communications and /api/communications
-if (swaggerDocument.paths["/api/crm/communications"]) {
-  swaggerDocument.paths["/api/communications"] = swaggerDocument.paths["/api/crm/communications"];
-}
-if (swaggerDocument.paths["/api/crm/communications/metrics"]) {
-  swaggerDocument.paths["/api/communications/metrics"] = swaggerDocument.paths["/api/crm/communications/metrics"];
-}
-if (swaggerDocument.paths["/api/crm/communications/{id}"]) {
-  swaggerDocument.paths["/api/communications/{id}"] = swaggerDocument.paths["/api/crm/communications/{id}"];
+  swaggerDocument.paths = nextonePaths;
 }
 
 const setupSwagger = (app) => {
   const options = {
-    customSiteTitle: "Niltone API Documentation",
+    customSiteTitle: "Nextone Product API Documentation",
     customCss: ".swagger-ui .topbar { display: none }",
     swaggerOptions: {
       docExpansion: "none",

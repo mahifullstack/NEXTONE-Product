@@ -13,6 +13,9 @@ const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
 const BRAND_LIGHT = '#eef5fa';
 
+// Persistent memory cache to prevent data blinking on mount / login
+let cachedCompanies = null;
+
 export const CompanyDirectory = () => {
   const navigate = useNavigate();
   const { currentUser, addToast } = useTaskContext();
@@ -37,9 +40,9 @@ export const CompanyDirectory = () => {
     }
   };
 
-  // Company list state
-  const [companies, setCompanies] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  // Company list state - pre-populated from memory cache if available for zero-blink load
+  const [companies, setCompanies] = useState(() => cachedCompanies || []);
+  const [isLoading, setIsLoading] = useState(() => !cachedCompanies || cachedCompanies.length === 0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // all | active | inactive | expired
   const [sortBy, setSortBy] = useState('createdAt');
@@ -97,9 +100,11 @@ export const CompanyDirectory = () => {
   const [renewalEndDate, setRenewalEndDate] = useState('');
   const [renewalNotes, setRenewalNotes] = useState('');
 
-  // Fetch Companies
-  const loadCompanies = useCallback(async () => {
-    setIsLoading(true);
+  // Fetch Companies smoothly without blinking
+  const loadCompanies = useCallback(async (quiet = false) => {
+    if (!quiet && (!cachedCompanies || cachedCompanies.length === 0)) {
+      setIsLoading(true);
+    }
     try {
       const res = await companyApi.getCompanies({
         search: searchQuery,
@@ -108,9 +113,10 @@ export const CompanyDirectory = () => {
         sortOrder,
       });
       if (res?.success && Array.isArray(res.data)) {
+        cachedCompanies = res.data;
         setCompanies(res.data);
       } else {
-        setCompanies([]);
+        if (!cachedCompanies) setCompanies([]);
       }
     } catch (err) {
       console.error('Error loading companies:', err);
@@ -118,10 +124,10 @@ export const CompanyDirectory = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, statusFilter, sortBy, sortOrder, addToast]);
+  }, [searchQuery, statusFilter, sortBy, sortOrder]);
 
   useEffect(() => {
-    loadCompanies();
+    loadCompanies(cachedCompanies && cachedCompanies.length > 0);
   }, [loadCompanies]);
 
   // Metrics computation

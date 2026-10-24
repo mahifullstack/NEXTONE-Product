@@ -509,12 +509,10 @@ export function TaskProvider({ children }) {
   };
 
   // Toast Helpers - only pushes to notification center when explicitly requested
-  const addToast = (message, type = 'info', options = {}) => {
+  const addToast = useCallback((message, type = 'info', options = {}) => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, message, type }]);
 
-    // Only push to persistent notification center when explicitly asked (options.notify = true)
-    // or for critical error/task-assignment events (options.source === 'task')
     if (options.notify || options.source === 'task') {
       let defaultTitle = 'System Update';
       if (type === 'success') defaultTitle = 'Action Successful';
@@ -536,11 +534,11 @@ export function TaskProvider({ children }) {
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
-  };
+  }, []);
 
-  const removeToast = (id) => {
+  const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
   const showToast = addToast;
 
@@ -918,10 +916,6 @@ export function TaskProvider({ children }) {
     setCurrentUser(userObj);
     setIsLiveBackend(true);
     addToast(`Welcome, ${userObj.name}! Signed in successfully.`, 'success');
-    // Immediately refresh live data after login
-    setTimeout(() => {
-      fetchLiveBackendData();
-    }, 100);
   };
 
   const registerUser = async (userData) => {
