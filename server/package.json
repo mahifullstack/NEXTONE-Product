@@ -1,0 +1,41 @@
+{
+  "name": "nextone-task-management",
+  "version": "1.0.0",
+  "description": "NEXTONE Task Management & Workflow System Backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node src/utils/seed.js",
+    "test": "node test/test_task_management.js"
+  },
+  "keywords": [
+    "task-management",
+    "express",
+    "mongodb",
+    "mongoose",
+    "jwt",
+    "node-cron",
+    "rbac",
+    "nextone"
+  ],
+  "author": "Nextone",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^17.3.1",
+    "express": "^4.21.2",
+    "express-validator": "^7.2.1",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^10.0.2",
+    "pdfkit": "^0.20.2",
+    "qrcode": "^1.5.4",
+    "swagger-ui-express": "^5.0.1"
+  }
+}

@@ -1,0 +1,1429 @@
+const path = require('path');
+const fs = require('fs');
+const Task = require('../models/Task');
+const User = require('../models/User');
+const { computeUserScore } = require('./doerScoreController');
+const {
+  uploadToCloudinary,
+  uploadBase64ToCloudinary,
+  isCloudinaryConfigured,
+  deleteFromCloudinary,
+} = require('../config/cloudinary');
+const {
+  notifyTaskCreated,
+  notifyTaskCompleted,
+  notifyTaskStatusChanged,
+  notifyTaskCancelled,
+  notifyTaskRemarkAdded,
+  notifyTaskAttachmentAdded,
+} = require('../utils/notificationService');
+
+/**
+ * Process a single file object or buffer to Cloudinary (with local fallback)
+ */
+const uploadSingleFileToCloudinary = async (fileObj, folder = 'niltone/task-proof', extraMeta = {}) => {
+  if (!fileObj) return null;
+
+  try {
+    const isCamera =
+      extraMeta.sourceType === 'camera' ||
+      (fileObj.fieldname && fileObj.fieldname.toLowerCase().includes('camera'));
+
+    const targetFolder = isCamera
+      ? (folder.endsWith('/camera') ? folder : `${folder}/camera`)
+      : folder;
+
+    const result = await uploadToCloudinary(fileObj, targetFolder);
+    return {
+      fileUrl: result.secure_url || result.url,
+      url: result.secure_url || result.url,
+      secure_url: result.secure_url || result.url,
+      publicId: result.public_id,
+      originalName: fileObj.originalname || result.original_filename || (isCamera ? 'camera_photo.jpg' : 'document'),
+      fileType: result.format || path.extname(fileObj.originalname || '').replace('.', '') || 'jpg',
+      fileSize: result.bytes || fileObj.size || null,
+      sourceType: isCamera ? 'camera' : (extraMeta.sourceType || 'file'),
+      capturedAt: extraMeta.capturedAt || (isCamera ? new Date() : null),
+      location: extraMeta.location || { latitude: null, longitude: null, address: null },
+      deviceInfo: extraMeta.deviceInfo || null,
+      uploadedAt: new Date(),
+    };
+  } catch (err) {
+    console.error('[Cloudinary] Upload error:', err.message);
+    throw new Error(`Cloudinary file upload failed: ${err.message}`);
+  }
+};
+
+/**
+ * Universal file & camera upload processor for Cloudinary (supports Multer file, Base64 data URI, raw Base64, and URLs)
+ */
+const handleUploadedFile = async (req, folder = 'niltone/task-proof') => {
+  // 1. Detect if camera source or explicit camera flag
+  const isCameraExplicit =
+    req.body.sourceType === 'camera' ||
+    req.body.isCamera === true ||
+    req.body.isCamera === 'true' ||
+    req.body.captureType === 'camera' ||
+    (req.baseUrl && req.baseUrl.includes('camera')) ||
+    (req.path && req.path.includes('camera'));
+
+  let location = null;
+  if (req.body.location) {
+    try {
+      location = typeof req.body.location === 'string' ? JSON.parse(req.body.location) : req.body.location;
+    } catch (e) {
+      location = null;
+    }
+  } else if (req.body.latitude || req.body.longitude) {
+    location = {
+      latitude: req.body.latitude ? parseFloat(req.body.latitude) : null,
+      longitude: req.body.longitude ? parseFloat(req.body.longitude) : null,
+      address: req.body.address || null,
+    };
+  }
+
+  const capturedAt = req.body.capturedAt ? new Date(req.body.capturedAt) : (isCameraExplicit ? new Date() : null);
+  const deviceInfo = req.body.deviceInfo || req.headers['user-agent'] || null;
+
+  // 2. Check req.file or first file from req.files
+  const file = req.file || (req.files && Array.isArray(req.files) && req.files.length > 0 ? req.files[0] : null);
+  if (file) {
+    const isCameraField = file.fieldname && file.fieldname.toLowerCase().includes('camera');
+    const sourceType = isCameraExplicit || isCameraField ? 'camera' : (req.body.sourceType || 'file');
+    return await uploadSingleFileToCloudinary(file, folder, {
+      sourceType,
+      capturedAt: capturedAt || (sourceType === 'camera' ? new Date() : null),
+      location,
+      deviceInfo,
+    });
+  }
+
+  // 3. Check camera fields and direct URL / Base64 in request body
+  const cameraField =
+    req.body.cameraPhoto ||
+    req.body.cameraImage ||
+    req.body.capturedImage ||
+    req.body.capturedPhoto ||
+    req.body.cameraProof ||
+    req.body.photo;
+
+  const directUrl =
+    cameraField ||
+    req.body.proofFile ||
+    req.body.fileUrl ||
+    req.body.file ||
+    req.body.attachment ||
+    req.body.proof;
+
+  if (directUrl && typeof directUrl === 'string') {
+    const isCamera = isCameraExplicit || Boolean(cameraField);
+    const sourceType = isCamera ? 'camera' : (req.body.sourceType || 'file');
+    const targetFolder = isCamera
+      ? (folder.endsWith('/camera') ? folder : `${folder}/camera`)
+      : folder;
+
+    // Check if Base64 string (Data URI or raw base64)
+    const isDataUri = directUrl.startsWith('data:');
+    const isRawBase64 = !directUrl.startsWith('http://') && !directUrl.startsWith('https://') && !directUrl.startsWith('/') && directUrl.length > 100;
+
+    if (isDataUri || isRawBase64) {
+      try {
+        const uploadResult = await uploadBase64ToCloudinary(
+          directUrl,
+          targetFolder,
+          isCamera ? 'camera_photo' : 'task_proof'
+        );
+
+        return {
+          fileUrl: uploadResult.secure_url || uploadResult.url,
+          url: uploadResult.secure_url || uploadResult.url,
+          secure_url: uploadResult.secure_url || uploadResult.url,
+          publicId: uploadResult.public_id,
+          originalName: uploadResult.original_filename || (isCamera ? 'camera_photo.jpg' : 'upload_proof.jpg'),
+          fileType: uploadResult.format || 'jpg',
+          fileSize: uploadResult.bytes || null,
+          sourceType,
+          capturedAt: capturedAt || new Date(),
+          location,
+          deviceInfo,
+          uploadedAt: new Date(),
+        };
+      } catch (err) {
+        console.error('[Cloudinary] Base64 upload to Cloudinary error:', err.message);
+        throw new Error(`Cloudinary upload failed: ${err.message}`);
+      }
+    }
+
+    // Direct HTTP/HTTPS URL
+    return {
+      fileUrl: directUrl,
+      url: directUrl,
+      secure_url: directUrl,
+      publicId: null,
+      originalName: path.basename(directUrl),
+      fileType: path.extname(directUrl).replace('.', '') || 'jpg',
+      fileSize: null,
+      sourceType,
+      capturedAt: capturedAt || (sourceType === 'camera' ? new Date() : null),
+      location,
+      deviceInfo,
+      uploadedAt: new Date(),
+    };
+  }
+
+  return null;
+};
+
+/**
+ * Collect all uploaded files (supports single, multiple, camera fields, and req.body.attachments)
+ */
+const handleAllUploadedFiles = async (req, folder = 'niltone/task-proof') => {
+  const attachments = [];
+
+  // Metadata
+  const isCameraExplicit =
+    req.body.sourceType === 'camera' ||
+    req.body.isCamera === true ||
+    req.body.isCamera === 'true' ||
+    req.body.captureType === 'camera';
+
+  let location = null;
+  if (req.body.location) {
+    try {
+      location = typeof req.body.location === 'string' ? JSON.parse(req.body.location) : req.body.location;
+    } catch (e) {
+      location = null;
+    }
+  } else if (req.body.latitude || req.body.longitude) {
+    location = {
+      latitude: req.body.latitude ? parseFloat(req.body.latitude) : null,
+      longitude: req.body.longitude ? parseFloat(req.body.longitude) : null,
+      address: req.body.address || null,
+    };
+  }
+  const capturedAt = req.body.capturedAt ? new Date(req.body.capturedAt) : (isCameraExplicit ? new Date() : null);
+  const deviceInfo = req.body.deviceInfo || req.headers['user-agent'] || null;
+
+  // 1. If multiple files uploaded through multipart form
+  if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+    for (const f of req.files) {
+      const isCameraField = f.fieldname && f.fieldname.toLowerCase().includes('camera');
+      const sourceType = isCameraExplicit || isCameraField ? 'camera' : (req.body.sourceType || 'file');
+      const uploaded = await uploadSingleFileToCloudinary(f, folder, {
+        sourceType,
+        capturedAt: capturedAt || (sourceType === 'camera' ? new Date() : null),
+        location,
+        deviceInfo,
+      });
+      if (uploaded) attachments.push(uploaded);
+    }
+  } else if (req.file) {
+    const isCameraField = req.file.fieldname && req.file.fieldname.toLowerCase().includes('camera');
+    const sourceType = isCameraExplicit || isCameraField ? 'camera' : (req.body.sourceType || 'file');
+    const uploaded = await uploadSingleFileToCloudinary(req.file, folder, {
+      sourceType,
+      capturedAt: capturedAt || (sourceType === 'camera' ? new Date() : null),
+      location,
+      deviceInfo,
+    });
+    if (uploaded) attachments.push(uploaded);
+  }
+
+  // 2. Check camera specific fields in body (Base64 / URL)
+  const cameraField =
+    req.body.cameraPhoto ||
+    req.body.cameraImage ||
+    req.body.capturedImage ||
+    req.body.capturedPhoto ||
+    req.body.cameraProof ||
+    req.body.photo;
+
+  if (cameraField && typeof cameraField === 'string') {
+    const isDataUri = cameraField.startsWith('data:');
+    const isRawBase64 = !cameraField.startsWith('http://') && !cameraField.startsWith('https://') && !cameraField.startsWith('/') && cameraField.length > 100;
+
+    if (isDataUri || isRawBase64) {
+      try {
+        const targetFolder = folder.endsWith('/camera') ? folder : `${folder}/camera`;
+        const uploadResult = await uploadBase64ToCloudinary(cameraField, targetFolder, 'camera_photo');
+        attachments.push({
+          fileUrl: uploadResult.secure_url || uploadResult.url,
+          url: uploadResult.secure_url || uploadResult.url,
+          secure_url: uploadResult.secure_url || uploadResult.url,
+          publicId: uploadResult.public_id,
+          originalName: uploadResult.original_filename || 'camera_photo.jpg',
+          fileType: uploadResult.format || 'jpg',
+          fileSize: uploadResult.bytes || null,
+          sourceType: 'camera',
+          capturedAt: capturedAt || new Date(),
+          location,
+          deviceInfo,
+          uploadedAt: new Date(),
+        });
+      } catch (err) {
+        console.error('[Cloudinary] Camera Base64 upload failed:', err.message);
+        throw new Error(`Cloudinary camera upload failed: ${err.message}`);
+      }
+    } else {
+      attachments.push({
+        fileUrl: cameraField,
+        url: cameraField,
+        secure_url: cameraField,
+        publicId: null,
+        originalName: path.basename(cameraField),
+        fileType: path.extname(cameraField).replace('.', '') || 'jpg',
+        fileSize: null,
+        sourceType: 'camera',
+        capturedAt: capturedAt || new Date(),
+        location,
+        deviceInfo,
+        uploadedAt: new Date(),
+      });
+    }
+  }
+
+  // 3. Check if attachments array passed in body (e.g. JSON array or stringified)
+  let bodyAttachments = req.body.attachments;
+  if (typeof bodyAttachments === 'string') {
+    try {
+      bodyAttachments = JSON.parse(bodyAttachments);
+    } catch (e) {
+      bodyAttachments = null;
+    }
+  }
+
+  if (Array.isArray(bodyAttachments)) {
+    for (const item of bodyAttachments) {
+      if (typeof item === 'string') {
+        const isDataUri = item.startsWith('data:');
+        const isRawBase64 = !item.startsWith('http://') && !item.startsWith('https://') && !item.startsWith('/') && item.length > 100;
+        if (isDataUri || isRawBase64) {
+          const uploadResult = await uploadBase64ToCloudinary(item, folder, 'attachment');
+          attachments.push({
+            fileUrl: uploadResult.secure_url || uploadResult.url,
+            url: uploadResult.secure_url || uploadResult.url,
+            secure_url: uploadResult.secure_url || uploadResult.url,
+            publicId: uploadResult.public_id,
+            originalName: uploadResult.original_filename || 'attachment.jpg',
+            fileType: uploadResult.format || 'jpg',
+            fileSize: uploadResult.bytes || null,
+            sourceType: isCameraExplicit ? 'camera' : 'file',
+            capturedAt: capturedAt || null,
+            location,
+            deviceInfo,
+            uploadedAt: new Date(),
+          });
+        } else {
+          attachments.push({
+            fileUrl: item,
+            url: item,
+            secure_url: item,
+            publicId: null,
+            originalName: path.basename(item),
+            fileType: path.extname(item).replace('.', '') || 'jpg',
+            fileSize: null,
+            sourceType: isCameraExplicit ? 'camera' : 'file',
+            capturedAt: capturedAt || null,
+            location,
+            deviceInfo,
+            uploadedAt: new Date(),
+          });
+        }
+      } else if (item && typeof item === 'object' && (item.fileUrl || item.url || item.base64 || item.data)) {
+        const rawContent = item.base64 || item.data || item.fileUrl || item.url;
+        const isDataUri = rawContent && (rawContent.startsWith('data:') || (!rawContent.startsWith('http') && rawContent.length > 100));
+
+        if (isDataUri) {
+          const itemSource = item.sourceType || (isCameraExplicit ? 'camera' : 'file');
+          const targetFolder = itemSource === 'camera' ? `${folder}/camera` : folder;
+          const uploadResult = await uploadBase64ToCloudinary(rawContent, targetFolder, itemSource === 'camera' ? 'camera_photo' : 'attachment');
+          attachments.push({
+            fileUrl: uploadResult.secure_url || uploadResult.url,
+            url: uploadResult.secure_url || uploadResult.url,
+            secure_url: uploadResult.secure_url || uploadResult.url,
+            publicId: uploadResult.public_id,
+            originalName: item.originalName || uploadResult.original_filename || 'attachment.jpg',
+            fileType: uploadResult.format || 'jpg',
+            fileSize: uploadResult.bytes || null,
+            sourceType: itemSource,
+            capturedAt: item.capturedAt || capturedAt || (itemSource === 'camera' ? new Date() : null),
+            location: item.location || location,
+            deviceInfo: item.deviceInfo || deviceInfo,
+            uploadedAt: new Date(),
+          });
+        } else {
+          const url = item.fileUrl || item.url;
+          attachments.push({
+            fileUrl: url,
+            url: url,
+            secure_url: url,
+            publicId: item.publicId || null,
+            originalName: item.originalName || path.basename(url),
+            fileType: item.fileType || path.extname(url).replace('.', '') || 'bin',
+            fileSize: item.fileSize || null,
+            sourceType: item.sourceType || (isCameraExplicit ? 'camera' : 'file'),
+            capturedAt: item.capturedAt || (item.sourceType === 'camera' ? new Date() : null),
+            location: item.location || location,
+            deviceInfo: item.deviceInfo || deviceInfo,
+            uploadedAt: item.uploadedAt || new Date(),
+          });
+        }
+      }
+    }
+  }
+
+  // 4. If standard proofFile / fileUrl was passed as direct string
+  const directUrl = req.body.proofFile || req.body.fileUrl || req.body.file || req.body.proof;
+  if (directUrl && typeof directUrl === 'string' && attachments.length === 0) {
+    const single = await handleUploadedFile(req, folder);
+    if (single) attachments.push(single);
+  }
+
+  return attachments;
+};
+
+/**
+ * Helper to check if a user has access to a specific task
+ */
+const hasTaskAccess = async (user, task) => {
+  if (user.role === 'super_admin') return true;
+
+  // Enforce company isolation
+  const userCompanyId = user.company?._id || user.company;
+  const taskCompanyId = task.company?._id || task.company;
+  if (userCompanyId && taskCompanyId && userCompanyId.toString() !== taskCompanyId.toString()) {
+    return false;
+  }
+
+  if (user.role === 'admin') return true;
+
+  if (user.role === 'sales_manager' || user.role === 'manager') {
+    // If manager created it or is assigned to it
+    if (task.assignedBy?.toString() === user._id.toString() || task.assignedTo?.toString() === user._id.toString()) {
+      return true;
+    }
+    // If assignee reports to this manager
+    const assignee = await User.findById(task.assignedTo);
+    return assignee && assignee.reportingManager && assignee.reportingManager.toString() === user._id.toString();
+  }
+
+  // Sales executive / employee: only if assigned to them
+  return task.assignedTo?.toString() === user._id.toString();
+};
+
+/**
+ * @desc    Create a new task
+ * @route   POST /api/tasks
+ * @access  Private (Admin, Sales Manager)
+ */
+const createTask = async (req, res, next) => {
+  try {
+    const {
+      title,
+      description,
+      assignedTo,
+      dueDate,
+      priority,
+      frequency,
+      frequencyConfig,
+      attachmentRule,
+      remarks,
+    } = req.body;
+
+    let targetAssigneeId = assignedTo;
+
+    // Sales Manager can only assign to self or team members who report to them
+    if (req.user.role === 'sales_manager') {
+      if (!targetAssigneeId) {
+        targetAssigneeId = req.user._id;
+      } else if (targetAssigneeId.toString() !== req.user._id.toString()) {
+        const member = await User.findById(targetAssigneeId);
+        if (!member || !member.reportingManager || member.reportingManager.toString() !== req.user._id.toString()) {
+          return res.status(403).json({
+            success: false,
+            message: 'Sales Managers can only assign tasks to team members who report to them',
+          });
+        }
+      }
+    }
+
+    if (!targetAssigneeId) {
+      targetAssigneeId = req.user._id;
+    }
+
+    const assignee = await User.findById(targetAssigneeId);
+    if (!assignee) {
+      return res.status(404).json({
+        success: false,
+        message: 'Assigned user does not exist',
+      });
+    }
+
+    const initialRemarks = [];
+    if (remarks) {
+      initialRemarks.push({
+        text: typeof remarks === 'string' ? remarks : remarks.text,
+        addedBy: req.user._id,
+        addedAt: new Date(),
+      });
+    }
+
+    // Process any file uploads sent during task creation to Cloudinary
+    const initialAttachments = await handleAllUploadedFiles(req);
+
+    const priorityVal = priority ? priority.toLowerCase() : 'medium';
+    const frequencyVal = frequency ? frequency.toLowerCase() : 'one_time';
+    const attachmentRuleVal = attachmentRule ? attachmentRule.toLowerCase() : 'optional';
+
+    const task = await Task.create({
+      title,
+      description: description || '',
+      company: req.companyId || req.user?.company || req.body.companyId || null,
+      assignedTo: targetAssigneeId,
+      assignedBy: req.user._id,
+      dueDate: new Date(dueDate),
+      priority: ['low', 'medium', 'high', 'urgent'].includes(priorityVal) ? priorityVal : 'medium',
+      frequency: frequencyVal,
+      frequencyConfig: frequencyConfig || { offConfig: [], customRule: {} },
+      attachmentRule: ['compulsory', 'optional', 'not_required'].includes(attachmentRuleVal) ? attachmentRuleVal : 'optional',
+      remarks: initialRemarks,
+      attachments: initialAttachments,
+      status: 'pending',
+    });
+
+    await task.populate([
+      { path: 'assignedTo', select: 'name email role reportingManager' },
+      { path: 'assignedBy', select: 'name email role' },
+    ]);
+
+    // Send notifications to creator and assignee asynchronously
+    notifyTaskCreated(task, req.user).catch(() => { });
+
+    res.status(201).json({
+      success: true,
+      message: 'Task created successfully',
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get all tasks (scoped automatically by role)
+ * @route   GET /api/tasks
+ * @access  Private
+ */
+const getTasks = async (req, res, next) => {
+  try {
+    const {
+      status,
+      assignedTo,
+      priority,
+      frequency,
+      attachmentRule,
+      dueDateFrom,
+      dueDateTo,
+      search,
+      page = 1,
+      limit = 20,
+      sortBy = 'dueDate',
+      order = 'asc',
+    } = req.query;
+
+    // Combine role-injected scope with query filters
+    const query = { ...(req.taskScope || {}) };
+
+    if (status) query.status = status.toLowerCase();
+    if (priority) query.priority = priority.toLowerCase();
+    if (frequency) query.frequency = frequency.toLowerCase();
+    if (attachmentRule) query.attachmentRule = attachmentRule.toLowerCase();
+    if (assignedTo) query.assignedTo = assignedTo;
+
+    if (dueDateFrom || dueDateTo) {
+      query.dueDate = {};
+      if (dueDateFrom) query.dueDate.$gte = new Date(dueDateFrom);
+      if (dueDateTo) query.dueDate.$lte = new Date(dueDateTo);
+    }
+
+    if (search) {
+      query.$or = [
+        { title: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const pageNum = parseInt(page, 10);
+    const limitNum = parseInt(limit, 10);
+    const skip = (pageNum - 1) * limitNum;
+    const sortOrder = order === 'desc' ? -1 : 1;
+
+    const [tasks, total] = await Promise.all([
+      Task.find(query)
+        .populate('assignedTo', 'name email role reportingManager')
+        .populate('assignedBy', 'name email role')
+        .populate('remarks.addedBy', 'name role')
+        .sort({ [sortBy]: sortOrder })
+        .skip(skip)
+        .limit(limitNum),
+      Task.countDocuments(query),
+    ]);
+
+    res.json({
+      success: true,
+      count: tasks.length,
+      total,
+      totalPages: Math.ceil(total / limitNum),
+      currentPage: pageNum,
+      data: tasks,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get logged-in user's tasks ("My Tasks")
+ * @route   GET /api/tasks/my-tasks
+ * @access  Private
+ */
+const getMyTasks = async (req, res, next) => {
+  try {
+    const { status, priority, page = 1, limit = 20 } = req.query;
+    const query = { assignedTo: req.user._id };
+
+    if (status) query.status = status.toLowerCase();
+    if (priority) query.priority = priority.toLowerCase();
+
+    const pageNum = parseInt(page, 10);
+    const limitNum = parseInt(limit, 10);
+    const skip = (pageNum - 1) * limitNum;
+
+    const [tasks, total] = await Promise.all([
+      Task.find(query)
+        .populate('assignedBy', 'name email role')
+        .populate('remarks.addedBy', 'name role')
+        .sort({ dueDate: 1 })
+        .skip(skip)
+        .limit(limitNum),
+      Task.countDocuments(query),
+    ]);
+
+    res.json({
+      success: true,
+      count: tasks.length,
+      total,
+      totalPages: Math.ceil(total / limitNum),
+      currentPage: pageNum,
+      data: tasks,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get task by ID
+ * @route   GET /api/tasks/:id
+ * @access  Private
+ */
+const getTaskById = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id)
+      .populate('assignedTo', 'name email role reportingManager')
+      .populate('assignedBy', 'name email role')
+      .populate('remarks.addedBy', 'name role')
+      .populate('parentTaskId', 'title frequency');
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to view this task',
+      });
+    }
+
+    res.json({
+      success: true,
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Edit task details
+ * @route   PUT /api/tasks/:id
+ * @access  Private (Admin, Sales Manager: only tasks they created)
+ */
+const updateTask = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    if (req.user.role === 'sales_manager') {
+      // Sales Manager can only edit tasks they created
+      if (task.assignedBy.toString() !== req.user._id.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Sales Managers can only edit tasks they created',
+        });
+      }
+    } else if (req.user.role !== 'admin') {
+      const isAssignee = task.assignedTo && task.assignedTo.toString() === req.user._id.toString();
+      const isRevising = req.body.isRevised !== undefined || req.body.revisions !== undefined || req.body.dueDate !== undefined;
+      if (!isAssignee && !isRevising) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have permission to edit this task',
+        });
+      }
+    }
+
+    const allowedFields = [
+      'title',
+      'description',
+      'assignedTo',
+      'dueDate',
+      'priority',
+      'frequency',
+      'frequencyConfig',
+      'attachmentRule',
+      'isRevised',
+      'revisedDate',
+      'revisionCount',
+      'revisionReason',
+      'revisions',
+    ];
+
+    allowedFields.forEach((field) => {
+      if (req.body[field] !== undefined) {
+        if (field === 'priority') {
+          task[field] = req.body[field].toLowerCase();
+        } else if (field === 'attachmentRule') {
+          task[field] = req.body[field].toLowerCase();
+        } else if (field === 'frequency') {
+          task[field] = req.body[field].toLowerCase();
+        } else {
+          task[field] = req.body[field];
+        }
+      }
+    });
+
+    // Append any newly uploaded files to task attachments
+    const newAttachments = await handleAllUploadedFiles(req);
+    if (newAttachments && newAttachments.length > 0) {
+      task.attachments.push(...newAttachments);
+    }
+
+    await task.save();
+    await task.populate([
+      { path: 'assignedTo', select: 'name email role' },
+      { path: 'assignedBy', select: 'name email role' },
+    ]);
+
+    res.json({
+      success: true,
+      message: 'Task updated successfully',
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Update task status (pending/in_progress/completed/delayed/cancelled)
+ * @route   PUT /api/tasks/:id/status
+ * @access  Private
+ */
+const updateTaskStatus = async (req, res, next) => {
+  try {
+    const { status, remarks } = req.body;
+    const task = await Task.findById(req.params.id);
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to update status for this task',
+      });
+    }
+
+    const validStatuses = ['pending', 'in_progress', 'completed', 'delayed', 'cancelled'];
+    const newStatus = status ? status.toLowerCase() : '';
+
+    if (!validStatuses.includes(newStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status. Must be one of: ${validStatuses.join(', ')}`,
+      });
+    }
+
+    // Sales Executive cannot cancel tasks
+    if (newStatus === 'cancelled' && req.user.role === 'sales_executive') {
+      return res.status(403).json({
+        success: false,
+        message: 'Sales Executives are not allowed to cancel tasks',
+      });
+    }
+
+    if (remarks) {
+      task.remarks.push({
+        text: typeof remarks === 'string' ? remarks : remarks.text,
+        addedBy: req.user._id,
+        addedAt: new Date(),
+      });
+    }
+
+    // Capture any proof file uploaded during status update to Cloudinary
+    const uploadedFiles = await handleAllUploadedFiles(req);
+    if (uploadedFiles && uploadedFiles.length > 0) {
+      task.attachments.push(...uploadedFiles);
+    }
+
+    if (newStatus === 'completed') {
+      if (task.attachmentRule === 'compulsory' && (!task.attachments || task.attachments.length === 0)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Proof attachment is required before completing this task',
+        });
+      }
+      task.completionDate = new Date();
+      task.isOnTime = task.completionDate.getTime() <= new Date(task.dueDate).getTime();
+    }
+
+    const oldStatus = task.status;
+    task.status = newStatus;
+    await task.save();
+
+    // Recalculate score asynchronously
+    computeUserScore(task.assignedTo).catch(() => { });
+
+    // Trigger notification
+    notifyTaskStatusChanged(task, req.user, oldStatus, newStatus).catch(() => { });
+
+    res.json({
+      success: true,
+      message: `Task status updated to '${newStatus}'`,
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Complete task (with remarks, proof verification, and isOnTime calculation)
+ * @route   PUT /api/tasks/:id/complete
+ * @access  Private
+ */
+const completeTask = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to complete this task',
+      });
+    }
+
+    if (task.status === 'completed') {
+      return res.status(400).json({
+        success: false,
+        message: 'Task is already marked as completed',
+      });
+    }
+
+    if (task.status === 'cancelled') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cancelled tasks cannot be marked as completed',
+      });
+    }
+
+    // Handle file upload if sent via multipart form, Base64, or direct URL to Cloudinary
+    const filesData = await handleAllUploadedFiles(req);
+    if (filesData && filesData.length > 0) {
+      task.attachments.push(...filesData);
+    }
+
+    // Attachment Rule check
+    if (task.attachmentRule === 'compulsory' && (!task.attachments || task.attachments.length === 0)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Proof attachment is required to complete this task',
+        field: 'proofFile',
+      });
+    }
+
+    const remarksText = req.body.completionRemarks || req.body.remarks || req.body.text;
+    if (remarksText) {
+      task.remarks.push({
+        text: typeof remarksText === 'string' ? remarksText : remarksText.text,
+        addedBy: req.user._id,
+        addedAt: new Date(),
+      });
+    }
+
+    const now = new Date();
+    const isOnTime = now.getTime() <= new Date(task.dueDate).getTime();
+
+    task.status = 'completed';
+    task.completionDate = now;
+    task.isOnTime = isOnTime;
+
+    await task.save();
+    await task.populate([
+      { path: 'assignedTo', select: 'name email role' },
+      { path: 'assignedBy', select: 'name email role' },
+      { path: 'remarks.addedBy', select: 'name role' },
+    ]);
+
+    // Recalculate score asynchronously
+    computeUserScore(task.assignedTo).catch(() => { });
+
+    // Trigger notification
+    notifyTaskCompleted(task, req.user).catch(() => { });
+
+    res.json({
+      success: true,
+      message: `Task marked as completed (${isOnTime ? 'On Time' : 'Delayed'})`,
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Cancel task
+ * @route   PUT /api/tasks/:id/cancel
+ * @access  Private (Admin, Sales Manager)
+ */
+const cancelTask = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    if (req.user.role === 'sales_executive') {
+      return res.status(403).json({
+        success: false,
+        message: 'Sales Executives are not allowed to cancel tasks',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to cancel this task',
+      });
+    }
+
+    const remarksText = req.body.remarks || req.body.text;
+    if (remarksText) {
+      task.remarks.push({
+        text: typeof remarksText === 'string' ? remarksText : remarksText.text,
+        addedBy: req.user._id,
+        addedAt: new Date(),
+      });
+    }
+
+    task.status = 'cancelled';
+    await task.save();
+
+    // Trigger notification
+    notifyTaskCancelled(task, req.user).catch(() => { });
+
+    res.json({
+      success: true,
+      message: 'Task marked as cancelled',
+      data: task,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Add remark to task
+ * @route   POST /api/tasks/:id/remarks
+ * @access  Private
+ */
+const addRemark = async (req, res, next) => {
+  try {
+    const { text } = req.body;
+    if (!text || text.trim() === '') {
+      return res.status(400).json({
+        success: false,
+        message: 'Remark text is required',
+      });
+    }
+
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to add remarks to this task',
+      });
+    }
+
+    task.remarks.push({
+      text: text.trim(),
+      addedBy: req.user._id,
+      addedAt: new Date(),
+    });
+
+    await task.save();
+    await task.populate('remarks.addedBy', 'name role');
+
+    // Trigger notification
+    notifyTaskRemarkAdded(task, req.user, text.trim()).catch(() => { });
+
+    res.status(201).json({
+      success: true,
+      message: 'Remark added successfully',
+      data: task.remarks,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**uploadProofFile
+ * @desc    Upload & add attachment to task
+ * @route   POST /api/tasks/:id/attachments
+ * @access  Private
+ */
+const addAttachment = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to add attachments to this task',
+      });
+    }
+
+    const filesData = await handleAllUploadedFiles(req);
+    if (!filesData || filesData.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'File or fileUrl is required',
+      });
+    }
+
+    task.attachments.push(...filesData);
+    await task.save();
+
+    // Trigger notification
+    notifyTaskAttachmentAdded(task, req.user).catch(() => { });
+
+    res.status(201).json({
+      success: true,
+      message: filesData.some((f) => f.publicId)
+        ? 'Attachment(s) uploaded to Cloudinary successfully'
+        : 'Attachment(s) uploaded successfully',
+      data: task.attachments,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Delete/Cancel task
+ * @route   DELETE /api/tasks/:id
+ * @access  Private (Admin, Sales Manager)
+ */
+const deleteTask = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    if (req.user.role === 'sales_manager') {
+      const hasAccess = await hasTaskAccess(req.user, task);
+      if (!hasAccess) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Sales Managers can only delete tasks of their own team or tasks they created',
+        });
+      }
+    } else if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to delete this task',
+      });
+    }
+
+    await task.deleteOne();
+
+    res.json({
+      success: true,
+      message: 'Task deleted successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Task Dashboard overview (auto-scoped by role)
+ * @route   GET /api/tasks/dashboard
+ * @access  Private
+ */
+const getTaskDashboard = async (req, res, next) => {
+  try {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+
+    const filter = req.taskScope || {};
+
+    const [statusCounts, todayDueTasks, overdueTasks, recentTasks] = await Promise.all([
+      Task.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } },
+            inProgress: { $sum: { $cond: [{ $eq: ['$status', 'in_progress'] }, 1, 0] } },
+            completed: { $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] } },
+            delayed: { $sum: { $cond: [{ $eq: ['$status', 'delayed'] }, 1, 0] } },
+            cancelled: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
+            onTimeCompleted: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$status', 'completed'] }, { $eq: ['$isOnTime', true] }] }, 1, 0] },
+            },
+            delayedCompleted: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$status', 'completed'] }, { $eq: ['$isOnTime', false] }] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+      Task.find({
+        ...filter,
+        dueDate: { $gte: startOfToday, $lte: endOfToday },
+        status: { $in: ['pending', 'in_progress'] },
+      })
+        .populate('assignedTo', 'name email role')
+        .populate('assignedBy', 'name email role')
+        .sort({ dueDate: 1 })
+        .limit(10),
+      Task.find({
+        ...filter,
+        dueDate: { $lt: startOfToday },
+        status: { $in: ['pending', 'in_progress', 'delayed'] },
+      })
+        .populate('assignedTo', 'name email role')
+        .populate('assignedBy', 'name email role')
+        .sort({ dueDate: 1 })
+        .limit(10),
+      Task.find(filter)
+        .populate('assignedTo', 'name email role')
+        .populate('assignedBy', 'name email role')
+        .sort({ createdAt: -1 })
+        .limit(10),
+    ]);
+
+    const counts = statusCounts[0] || {
+      total: 0,
+      pending: 0,
+      inProgress: 0,
+      completed: 0,
+      delayed: 0,
+      cancelled: 0,
+      onTimeCompleted: 0,
+      delayedCompleted: 0,
+    };
+
+    const completionRate = counts.total > 0 ? Math.round((counts.completed / counts.total) * 100 * 10) / 10 : 0;
+    const onTimeRate = counts.completed > 0 ? Math.round((counts.onTimeCompleted / counts.completed) * 100 * 10) / 10 : 0;
+
+    res.json({
+      success: true,
+      data: {
+        summary: {
+          ...counts,
+          completionRate,
+          onTimeRate,
+        },
+        todayDueTasks,
+        overdueTasks,
+        recentTasks,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Direct standalone file upload (Cloudinary / local fallback)
+ * @route   POST /api/tasks/upload
+ * @access  Private
+ */
+const uploadProofFile = async (req, res, next) => {
+  try {
+    const fileData = await handleUploadedFile(req);
+    if (!fileData) {
+      return res.status(400).json({
+        success: false,
+        message: 'No file uploaded or fileUrl provided',
+      });
+    }
+
+    res.status(201).json({
+      success: true,
+      message: fileData.publicId
+        ? 'File uploaded to Cloudinary successfully'
+        : 'File uploaded locally successfully',
+      storage: fileData.publicId ? 'cloudinary' : 'local',
+      fileUrl: fileData.fileUrl,
+      url: fileData.fileUrl,
+      secure_url: fileData.fileUrl,
+      data: fileData,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Upload Camera Photo Proof directly to Cloudinary
+ * @route   POST /api/tasks/camera-upload (or /upload-camera)
+ * @access  Private
+ */
+const uploadCameraProof = async (req, res, next) => {
+  try {
+    req.body.sourceType = 'camera';
+    const folder = process.env.CLOUDINARY_FOLDER
+      ? `${process.env.CLOUDINARY_FOLDER}/camera`
+      : 'niltone/task-proof/camera';
+
+    const fileData = await handleUploadedFile(req, folder);
+    if (!fileData) {
+      return res.status(400).json({
+        success: false,
+        message: 'No camera photo provided. Please send cameraPhoto (Base64 data URI or file), cameraImage, or capturedImage.',
+      });
+    }
+
+    res.status(201).json({
+      success: true,
+      message: 'Camera photo uploaded to Cloudinary successfully',
+      sourceType: 'camera',
+      storage: fileData.publicId ? 'cloudinary' : 'local',
+      fileUrl: fileData.fileUrl,
+      url: fileData.fileUrl,
+      secure_url: fileData.fileUrl,
+      data: fileData,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Attach Camera Photo Proof directly to a Task in Cloudinary
+ * @route   POST /api/tasks/:id/camera-proof
+ * @access  Private
+ */
+const addCameraProofToTask = async (req, res, next) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: 'Task not found',
+      });
+    }
+
+    const hasAccess = await hasTaskAccess(req.user, task);
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to attach proof to this task',
+      });
+    }
+
+    req.body.sourceType = 'camera';
+    const folder = process.env.CLOUDINARY_FOLDER
+      ? `${process.env.CLOUDINARY_FOLDER}/camera`
+      : 'niltone/task-proof/camera';
+
+    const fileData = await handleUploadedFile(req, folder);
+    if (!fileData) {
+      return res.status(400).json({
+        success: false,
+        message: 'No camera photo provided. Please send cameraPhoto (Base64 data URI or file), cameraImage, or capturedImage.',
+      });
+    }
+
+    task.attachments.push(fileData);
+
+    const remarkText = req.body.remark || req.body.remarks || req.body.text;
+    if (remarkText) {
+      task.remarks.push({
+        text: typeof remarkText === 'string' ? remarkText.trim() : remarkText.text,
+        addedBy: req.user._id,
+        addedAt: new Date(),
+      });
+    }
+
+    await task.save();
+
+    // Trigger notification
+    notifyTaskAttachmentAdded(task, req.user).catch(() => { });
+
+    res.status(201).json({
+      success: true,
+      message: 'Camera photo proof attached to task and stored in Cloudinary successfully',
+      sourceType: 'camera',
+      data: {
+        attachment: fileData,
+        attachments: task.attachments,
+        taskId: task._id,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Manually trigger 24-hour reminder email scanner (Admin only)
+ * @route   POST /api/tasks/alerts/trigger-24h-reminders
+ * @access  Private (Admin)
+ */
+const trigger24hRemindersNow = async (req, res, next) => {
+  try {
+    const { checkDueSoonTasks } = require('../jobs/recurringTaskJob');
+    const processedCount = await checkDueSoonTasks();
+    return res.status(200).json({
+      success: true,
+      message: `24-hour due date reminder scan executed successfully. Processed ${processedCount} task(s).`,
+      processedCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Send instant email alert for a specific task (24h reminder or overdue)
+ * @route   POST /api/tasks/:id/send-email-alert
+ * @access  Private (Admin, Sales Manager)
+ */
+const sendTaskEmailAlertNow = async (req, res, next) => {
+  try {
+    const { type } = req.body; // '24h_reminder' or 'overdue'
+    const task = await Task.findById(req.params.id)
+      .populate('assignedTo', 'name email')
+      .populate('assignedBy', 'name email');
+
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Task not found' });
+    }
+
+    const {
+      sendTask24hReminderEmail,
+      sendTaskOverdueEmail,
+    } = require('../utils/taskEmailService');
+
+    let result;
+    if (type === 'overdue') {
+      result = await sendTaskOverdueEmail(task, task.assignedTo, task.assignedBy);
+    } else {
+      result = await sendTask24hReminderEmail(task, task.assignedTo, task.assignedBy);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Email alert dispatched successfully to ${task.assignedTo?.email}`,
+      data: {
+        taskTitle: task.title,
+        recipient: task.assignedTo?.email,
+        result,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = {
+  createTask,
+  getTasks,
+  getMyTasks,
+  getTaskById,
+  updateTask,
+  updateTaskStatus,
+  completeTask,
+  cancelTask,
+  addRemark,
+  addAttachment,
+  uploadProofFile,
+  uploadCameraProof,
+  addCameraProofToTask,
+  deleteTask,
+  getTaskDashboard,
+  trigger24hRemindersNow,
+  sendTaskEmailAlertNow,
+};

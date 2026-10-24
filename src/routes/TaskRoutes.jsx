@@ -1,0 +1,335 @@
+import React from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { ProtectedRoute } from './ProtectedRoute.jsx';
+import { TaskLayout } from '../components/layout/TaskLayout.jsx';
+import { useTaskContext } from '../context/TaskContext.jsx';
+
+// Auth Page
+import { LoginPage } from '../pages/auth/LoginPage.jsx';
+
+// Task Management Pages
+import { TaskDashboard } from '../pages/taskManagement/TaskDashboard.jsx';
+import { MyTasks } from '../pages/taskManagement/MyTasks.jsx';
+import { TeamTasks } from '../pages/taskManagement/TeamTasks.jsx';
+import { AllTasks } from '../pages/taskManagement/AllTasks.jsx';
+import { CreateTask } from '../pages/taskManagement/CreateTask.jsx';
+import { TaskDetails } from '../pages/taskManagement/TaskDetails.jsx';
+import { TaskCalendar } from '../pages/taskManagement/TaskCalendar.jsx';
+import { TaskTypes } from '../pages/taskManagement/TaskTypes.jsx';
+import { Holidays } from '../pages/taskManagement/Holidays.jsx';
+import { Performance } from '../pages/taskManagement/Performance.jsx';
+import { ScoreHistory } from '../pages/taskManagement/ScoreHistory.jsx';
+import { Reports } from '../pages/taskManagement/Reports.jsx';
+
+// Doer Score View
+import { DoerScoreView } from '../components/views/DoerScoreView.jsx';
+
+// Task Settings View
+import { SettingsView } from '../components/views/SettingsView.jsx';
+
+// Public Pages
+import { PublicQrVerificationPage } from '../pages/public/PublicQrVerificationPage.jsx';
+
+// User Management & Company Management Pages
+import { UserManagement } from '../pages/taskManagement/UserManagement.jsx';
+import { CompanyDirectory } from '../pages/taskManagement/CompanyDirectory.jsx';
+import { CompanyDetails } from '../pages/taskManagement/CompanyDetails.jsx';
+
+
+
+export const TaskRoutes = () => {
+  const { currentUser, isAuthChecking } = useTaskContext();
+
+  if (isAuthChecking) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#0f172a', color: '#94a3b8' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+          <div style={{ width: '32px', height: '32px', border: '3px solid #334155', borderTopColor: '#6366f1', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+          <style>{`@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`}</style>
+          <span style={{ fontSize: '14px', fontWeight: 500, color: '#cbd5e1' }}>Loading...</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Routes>
+      {/* Public Routes */}
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/qr/:qrCodeValue" element={<PublicQrVerificationPage />} />
+
+      {/* Root redirects: strictly redirect to /login if unauthenticated */}
+      <Route
+        path="/"
+        element={
+          isAuthChecking ? null : currentUser ? (
+            <Navigate to="/tasks/dashboard" replace />
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
+        path="/tasks"
+        element={
+          isAuthChecking ? null : currentUser ? (
+            <Navigate to="/tasks/dashboard" replace />
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      {/* Doer Score — accessible by all authenticated roles */}
+      <Route
+        path="/tasks/doer-score"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <DoerScoreView />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Core Task Management Routes (Protected) */}
+      <Route
+        path="/tasks/dashboard"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <TaskDashboard />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/my-tasks"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <MyTasks />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/team"
+        element={
+          <ProtectedRoute requiredRole="manager">
+            <TaskLayout>
+              <TeamTasks />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/all"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <AllTasks />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      {/* Create Task */}
+      <Route
+        path="/tasks/create"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <CreateTask />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/calendar"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <TaskCalendar />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/types"
+        element={
+          <ProtectedRoute requiredRole="admin">
+            <TaskLayout>
+              <TaskTypes />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/holidays"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <Holidays />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/performance"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <Performance />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/score-history"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <ScoreHistory />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/reports"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <Reports />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/settings"
+        element={
+          <ProtectedRoute requiredRole="admin">
+            <TaskLayout>
+              <SettingsView />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      {/* Company Management (Super Admin & Enterprise Directory strictly) */}
+      <Route
+        path="/tasks/companies"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              {currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' ? (
+                <CompanyDirectory />
+              ) : (
+                <Navigate to="/tasks/dashboard" replace />
+              )}
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/companies/:id"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              {currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' ? (
+                <CompanyDetails />
+              ) : (
+                <Navigate to="/tasks/dashboard" replace />
+              )}
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/users"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              {currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' ? (
+                <Navigate to="/tasks/companies" replace />
+              ) : currentUser?.company?.hideUsers ? (
+                <Navigate to="/tasks/dashboard" replace />
+              ) : (
+                <UserManagement />
+              )}
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/roles"
+        element={<Navigate to="/tasks/settings" replace />}
+      />
+      <Route
+        path="/tasks/departments"
+        element={<Navigate to="/tasks/settings?tab=departments" replace />}
+      />
+      <Route
+        path="/tasks/designations"
+        element={<Navigate to="/tasks/settings?tab=designations" replace />}
+      />
+      <Route
+        path="/tasks/areas"
+        element={<Navigate to="/tasks/settings?tab=areas" replace />}
+      />
+      <Route
+        path="/admin/areas"
+        element={<Navigate to="/tasks/settings?tab=areas" replace />}
+      />
+      <Route
+        path="/tasks/plants"
+        element={<Navigate to="/tasks/settings?tab=plants" replace />}
+      />
+      <Route
+        path="/admin/plants"
+        element={<Navigate to="/tasks/settings?tab=plants" replace />}
+      />
+      <Route
+        path="/admin/plant-master"
+        element={<Navigate to="/tasks/settings?tab=plants" replace />}
+      />
+      <Route
+        path="/tasks/approvals"
+        element={<Navigate to="/tasks/settings?tab=approvals" replace />}
+      />
+      <Route
+        path="/admin/approvals"
+        element={<Navigate to="/tasks/settings?tab=approvals" replace />}
+      />
+      <Route
+        path="/admin"
+        element={<Navigate to="/tasks/settings?tab=approvals" replace />}
+      />
+      <Route
+        path="/tasks/:id"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <TaskDetails />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Legacy Module Redirects */}
+      <Route path="/crm/*" element={<Navigate to="/tasks/dashboard" replace />} />
+      <Route path="/erp/*" element={<Navigate to="/tasks/dashboard" replace />} />
+      <Route path="/quotations/*" element={<Navigate to="/tasks/dashboard" replace />} />
+
+      {/* Wildcard Fallback */}
+      <Route
+        path="*"
+        element={
+          isAuthChecking ? null : currentUser ? (
+            <Navigate to="/tasks/dashboard" replace />
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+    </Routes>
+  );
+};

@@ -1,0 +1,517 @@
+/* ==========================================================================
+   TASK MANAGEMENT MODULE DESIGN SYSTEM
+   Professional Enterprise Styling for Form Steppers, Modals, Badges & Tables
+   ========================================================================== */
+
+/* Modal Backdrop & Dialog */
+.task-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 1rem;
+  animation: taskFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.task-modal-card {
+  background-color: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+  width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  animation: taskSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Animations */
+@keyframes taskFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes taskSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-fadeIn {
+  animation: taskFadeIn 0.25s ease-out;
+}
+
+.animate-slideUp {
+  animation: taskSlideUp 0.25s ease-out;
+}
+
+/* Custom Clean Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
+/* Stepper Custom Visuals */
+.task-stepper-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Score Indicators */
+.score-badge-positive {
+  color: #059669;
+  background-color: #ecfdf5;
+  border: 1px solid #a7f3d0;
+}
+
+.score-badge-negative {
+  color: #e11d48;
+  background-color: #fff1f2;
+  border: 1px solid #fecdd3;
+}
+
+/* Focus and input states */
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: #6366f1 !important;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15) !important;
+}
+
+/* Table Hover and Micro-interactions */
+.task-table-row {
+  transition: all 0.15s ease-in-out;
+}
+
+.task-table-row:hover {
+  background-color: #f8fafc;
+}
+
+/* ── KPI Summary Cards Single Line Responsive Grids ── */
+.kpi-cards-grid-8 {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+@media (max-width: 1240px) {
+  .kpi-cards-grid-8 {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    gap: 10px;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+  .kpi-cards-grid-8 > * {
+    min-width: 135px;
+    flex: 1 0 135px;
+  }
+}
+
+.kpi-cards-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .kpi-cards-grid-6 {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    gap: 10px;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+  .kpi-cards-grid-6 > * {
+    min-width: 145px;
+    flex: 1 0 145px;
+  }
+}
+
+/* ── Mobile Responsive Table-to-Card Display Utilities ── */
+.task-desktop-only {
+  display: block;
+}
+.task-mobile-only {
+  display: none !important;
+}
+
+@media (max-width: 768px) {
+  .task-desktop-only {
+    display: none !important;
+  }
+  .task-mobile-only {
+    display: block !important;
+  }
+}
+
+/* Touch-friendly horizontal scrollbar */
+.touch-scroll-row {
+  display: flex;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.touch-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile Task Card Styling */
+.task-mobile-card {
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: all 0.15s ease;
+  position: relative;
+}
+
+.task-mobile-card:active {
+  transform: scale(0.99);
+}
+
+.task-mobile-card.delayed {
+  border-left: 4px solid #ef4444;
+}
+
+.task-mobile-card.completed {
+  border-left: 4px solid #10b981;
+}
+
+.task-mobile-card.in-progress {
+  border-left: 4px solid #0284c7;
+}
+
+.task-mobile-card.pending {
+  border-left: 4px solid #2E6FA0;
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+   MOBILE SCREEN RESPONSIVE ENHANCEMENTS (SCREEN <= 768px)
+   ═════════════════════════════════════════════════════════════════════════ */
+
+/* Mobile Viewport Safety - Strictly Prevent Horizontal Bleed */
+@media (max-width: 768px) {
+  html, body {
+    overflow-x: hidden !important;
+    max-width: 100vw !important;
+  }
+  
+  .landify-main-container,
+  .landify-main-content,
+  .content-body {
+    max-width: 100vw !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Weekly Off Corporate Card Mobile Responsive */
+  .weekly-off-header-card {
+    padding: 14px 14px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 14px !important;
+  }
+
+  .weekly-off-selector-wrap {
+    width: 100% !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .weekly-off-days-pill-row {
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(7, 1fr) !important;
+    gap: 2px !important;
+    padding: 3px !important;
+    box-sizing: border-box !important;
+  }
+
+  .weekly-off-days-pill-row button {
+    padding: 6px 2px !important;
+    font-size: 11px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    text-align: center !important;
+  }
+
+  /* Dashboard Two-Column Grid (Today's Tasks & Overdue Alert) */
+  .dashboard-two-col-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  /* Role Master / Settings View Navigation & Toolbar */
+  .role-master-nav-header {
+    padding: 0 12px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+
+  .role-master-toolbar {
+    width: 100% !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    padding: 8px 0 12px 0 !important;
+  }
+
+  .role-master-search-box {
+    width: 100% !important;
+    min-width: 100% !important;
+  }
+
+  .role-master-action-btn {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+
+  /* Task Creation & Assignment Form Mobile Responsiveness */
+  .create-task-card-header {
+    padding: 14px 14px !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+  }
+
+  .create-task-form-grid {
+    grid-template-columns: 1fr !important;
+    padding: 14px 12px !important;
+    gap: 14px !important;
+  }
+
+  .create-task-datetime-row {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .create-task-datetime-row input[type="date"],
+  .create-task-datetime-row .create-task-time-picker {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    max-height: 42px !important;
+    flex: none !important;
+    box-sizing: border-box !important;
+  }
+
+  .create-task-time-picker {
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+
+  .create-task-footer {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+    padding: 14px 12px !important;
+  }
+
+  .create-task-footer-btns {
+    width: 100% !important;
+    display: flex !important;
+    gap: 8px !important;
+  }
+
+  .create-task-footer-btns button {
+    flex: 1 !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 11px 10px !important;
+    font-size: 12.5px !important;
+  }
+}
+
+/* ==========================================================================
+   TASK DETAILS VIEW RESPONSIVE DESIGN SYSTEM
+   Clean top bar, adaptive 2-col button grid on mobile, and flex-safe cards
+   ========================================================================== */
+.task-details-container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding-bottom: 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.task-details-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.task-details-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.task-details-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-details-actions button {
+  white-space: nowrap;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+.task-details-card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  padding: 24px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.task-details-section-card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  padding: 20px 22px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.02);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.task-details-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .task-details-container {
+    gap: 14px;
+  }
+
+  .task-details-top-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .task-details-back-btn {
+    align-self: flex-start !important;
+    padding: 7px 12px !important;
+    font-size: 12px !important;
+  }
+
+  .task-details-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+
+  .task-details-actions button {
+    width: 100% !important;
+    justify-content: center !important;
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+    min-height: 38px !important;
+  }
+
+  /* When Complete Task is present, give it full row prominence */
+  .task-details-actions .btn-complete-task {
+    grid-column: 1 / -1 !important;
+    padding: 10px 14px !important;
+    font-size: 13px !important;
+    font-weight: 800 !important;
+    min-height: 42px !important;
+  }
+
+  .task-details-card {
+    padding: 16px 14px !important;
+  }
+
+  .task-details-section-card {
+    padding: 16px 14px !important;
+  }
+
+  .task-details-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  .task-attachment-card {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 12px 14px !important;
+  }
+
+  .task-attachment-actions {
+    display: flex !important;
+    width: 100% !important;
+    gap: 8px !important;
+  }
+
+  .task-attachment-actions a,
+  .task-attachment-actions button {
+    flex: 1 !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 8px 10px !important;
+  }
+}

@@ -1,0 +1,200 @@
+const dns = require('dns');
+
+// Fix for Windows / ISP DNS blocking MongoDB Atlas SRV records
+if (process.platform === 'win32' && !process.env.VERCEL) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+    if (dns.setDefaultResultOrder) {
+      dns.setDefaultResultOrder('ipv4first');
+    }
+  } catch (e) { }
+}
+
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const dotenv = require('dotenv');
+const cors = require('cors');
+const morgan = require('morgan');
+
+// Load environment variables from server directory
+dotenv.config({ path: path.join(__dirname, '.env') });
+
+const connectDB = require('./src/config/db');
+const { errorHandler, notFound } = require('./src/middlewares/errorHandler');
+const { initCronJobs } = require('./src/jobs/recurringTaskJob');
+const { setupSwagger } = require('./src/config/swagger');
+
+// Route imports for Task Management Module
+const authRoutes = require('./src/routes/authRoutes');
+const taskRoutes = require('./src/routes/taskRoutes');
+const frequencyRoutes = require('./src/routes/frequencyRoutes');
+const holidayRoutes = require('./src/routes/holidayRoutes');
+const weeklyOffRoutes = require('./src/routes/weeklyOffRoutes');
+const doerScoreRoutes = require('./src/routes/doerScoreRoutes');
+const reportRoutes = require('./src/routes/reportRoutes');
+const settingsRoutes = require('./src/routes/settingsRoutes');
+const userRoutes = require('./src/routes/userRoutes');
+const notificationRoutes = require('./src/routes/notificationRoutes');
+const departmentRoutes = require('./src/routes/departmentRoutes');
+const designationRoutes = require('./src/routes/designationRoutes');
+const roleRoutes = require('./src/routes/roleRoutes');
+const plantMasterRoutes = require('./src/routes/plantMasterRoutes');
+const customerRoutes = require('./src/routes/customerRoutes');
+const cityRoutes = require('./src/routes/cityRoutes');
+const registrationRequestRoutes = require('./src/routes/registrationRequestRoutes');
+const companyRoutes = require('./src/routes/companyRoutes');
+
+// Connect to MongoDB
+const mongoose = require('mongoose');
+connectDB();
+
+const app = express();
+
+// Ensure MongoDB connection is established on serverless request invocations
+app.use(async (req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    try {
+      await connectDB();
+    } catch (e) {
+      console.error('[DB Middleware] MongoDB connection error:', e.message);
+    }
+  }
+  next();
+});
+
+// Middlewares (allow up to 50mb for high-res camera captures in Base64 / multipart)
+app.use(cors());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+if (process.env.NODE_ENV === 'development') {
+  app.use(morgan('dev'));
+}
+
+// Ensure directories exist
+const publicPath = path.join(__dirname, 'public');
+if (!fs.existsSync(publicPath)) {
+  fs.mkdirSync(publicPath, { recursive: true });
+}
+
+const uploadsPath = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsPath)) {
+  fs.mkdirSync(uploadsPath, { recursive: true });
+}
+const taskProofPath = path.join(uploadsPath, 'task-proof');
+if (!fs.existsSync(taskProofPath)) {
+  fs.mkdirSync(taskProofPath, { recursive: true });
+}
+
+// Serve static public folder (frontend assets and SPA files)
+app.use(express.static(publicPath));
+app.use('/public', express.static(publicPath));
+
+// Serve uploaded proof files statically
+app.use('/uploads', express.static(uploadsPath));
+
+// Universal viewer / redirector for Cloudinary PDFs and documents
+app.get('/api/view-file', (req, res) => {
+  const fileUrl = req.query.url;
+  if (!fileUrl) {
+    return res.status(400).json({ success: false, message: 'url query parameter is required' });
+  }
+  const { resolvePdfUrl } = require('./src/config/cloudinary');
+  const deliverableUrl = resolvePdfUrl(fileUrl);
+  return res.redirect(deliverableUrl);
+});
+
+// Swagger API Documentation UI (/api/docs)
+setupSwagger(app);
+
+// Root API Information endpoint
+app.get('/api', (req, res) => {
+  res.json({
+    success: true,
+    name: 'NEXTONE - Task Management System API',
+    status: 'ONLINE',
+    version: '1.0.0',
+    documentation: '/api/docs',
+    endpoints: {
+      health: '/api/health',
+      swaggerDocs: '/api/docs',
+      auth: '/api/auth',
+      users: '/api/users',
+      departments: '/api/departments',
+      designations: '/api/designations',
+      roles: '/api/roles',
+      tasks: '/api/tasks',
+      taskFrequency: '/api/task-frequency',
+      holidays: '/api/holidays',
+      weeklyOff: '/api/weekly-off',
+      doerScore: '/api/doer-score',
+      reports: '/api/reports',
+      taskSettings: '/api/task-settings',
+      notifications: '/api/notifications',
+      plantMaster: '/api/plant-master',
+      customers: '/api/customers',
+      cities: '/api/cities',
+      registrationRequests: '/api/registration-requests',
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Health check API
+app.get('/api/health', (req, res) => {
+  res.json({
+    success: true,
+    status: 'ONLINE',
+    message: 'NEXTONE Task Management Module Backend is running smoothly',
+    documentation: '/api/docs',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Mount Routes
+app.use('/api/auth', authRoutes);
+app.use('/auth', authRoutes);
+app.use('/', authRoutes); // Allows POST /forgot-password, /verify-reset-otp, /reset-password directly at root
+app.use('/api/companies', companyRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/departments', departmentRoutes);
+app.use('/api/designations', designationRoutes);
+app.use('/api/roles', roleRoutes);
+app.use('/api/role-master', roleRoutes);
+app.use('/api/tasks', taskRoutes);
+app.use('/api/task-frequency', frequencyRoutes);
+app.use('/api/holidays', holidayRoutes);
+app.use('/api/weekly-off', weeklyOffRoutes);
+app.use('/api/doer-score', doerScoreRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/task-settings', settingsRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/plant-master', plantMasterRoutes);
+app.use('/api/customers', customerRoutes);
+app.use('/api/cities', cityRoutes);
+app.use('/api/city-master', cityRoutes);
+app.use('/api/registration-requests', registrationRequestRoutes);
+app.use('/api/approvals', registrationRequestRoutes);
+
+// Catch 404 for undefined API routes
+app.use('/api/*', notFound);
+
+// Global Error Handler
+app.use(errorHandler);
+
+// Initialize Background Automation Cron Jobs (overdue scanner, recurring generator, 24h reminders)
+initCronJobs();
+
+const PORT = process.env.PORT || 5000;
+let server;
+
+// Start server if run directly
+if (process.env.NODE_ENV !== 'test' || require.main === module) {
+  server = app.listen(PORT, () => {
+    console.log(`[NEXTONE Server] Task Management Backend running on port ${PORT}`);
+    console.log(`[NEXTONE Server] Swagger Docs: http://localhost:${PORT}/api/docs`);
+  });
+}
+
+module.exports = { app, server };

@@ -1,0 +1,154 @@
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+
+const DEFAULT_JWT_SECRET = 'super_secret_jwt_key_task_mgmt_2026_secure';
+
+/**
+ * Authentication Middleware
+ * Enforces valid Bearer JWT token on protected routes.
+ */
+const authenticate = async (req, res, next) => {
+  let token;
+  const authHeader = req.headers.authorization || req.headers.Authorization;
+
+  // 1. Extract Bearer token cleanly (header or query param for browser PDF viewing)
+  if (authHeader && typeof authHeader === 'string') {
+    const parts = authHeader.trim().split(/\s+/);
+    if (parts.length === 2 && /^Bearer$/i.test(parts[0])) {
+      token = parts[1];
+    }
+  } else if (req.query && req.query.token) {
+    token = req.query.token;
+  }
+
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized, no bearer token provided in header',
+    });
+  }
+
+  // 2. Verify JWT signature & expiration
+  let decoded;
+  try {
+    const secret = process.env.JWT_SECRET || DEFAULT_JWT_SECRET;
+    decoded = jwt.verify(token, secret);
+  } catch (jwtError) {
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized, token failed or expired',
+      error: jwtError.message,
+    });
+  }
+
+  // 3. Query User from Database (pass DB errors to global handler, do not mask as 401)
+  try {
+    const user = await User.findById(decoded.id)
+      .select('-password')
+      .populate('company', 'name email mobile isActive startDate endDate mongoDbIdentifier mongoDbUri cloudinaryCloudName')
+      .populate('reportingManager', 'name email role')
+      .populate('department', 'departmentName departmentCode')
+      .populate('designation', 'designationName designationCode level')
+      .populate('roleRef', 'roleName roleCode permissions module');
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'User belonging to this token no longer exists',
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'User account is inactive. Please contact administrator',
+      });
+    }
+
+    // Enforce Company Validity and Expiration (Inclusive Start and End Date)
+    if (user.company) {
+      const company = user.company;
+      if (company.isActive === false) {
+        return res.status(403).json({
+          success: false,
+          isCompanyInactive: true,
+          message: 'Company account is currently inactive. Please contact system administrator.',
+        });
+      }
+
+      const now = new Date();
+      if (company.endDate) {
+        const endOfDay = new Date(company.endDate);
+        endOfDay.setHours(23, 59, 59, 999);
+        if (now > endOfDay) {
+          return res.status(403).json({
+            success: false,
+            isCompanyExpired: true,
+            message: `Company validity expired on ${new Date(company.endDate).toLocaleDateString()}. Please contact Super Administrator to renew.`,
+          });
+        }
+      }
+
+      if (company.startDate) {
+        const startOfDay = new Date(company.startDate);
+        startOfDay.setHours(0, 0, 0, 0);
+        if (now < startOfDay) {
+          return res.status(403).json({
+            success: false,
+            message: `Company access period starts on ${new Date(company.startDate).toLocaleDateString()}.`,
+          });
+        }
+      }
+
+      req.companyId = company._id;
+    } else {
+      // For Super Admin: allow optional tenant scoping via header or query param
+      const headerCompanyId = req.headers['x-company-id'] || req.query.companyId;
+      if (headerCompanyId && /^[0-9a-fA-F]{24}$/.test(headerCompanyId)) {
+        req.companyId = headerCompanyId;
+      }
+    }
+
+    req.user = user;
+
+    // Route to Company Tenant MongoDB connection if company has a custom mongoDbUri
+    const { getTenantConnection, tenantStorage } = require('../config/tenantManager');
+    const tenantUri = user.company?.mongoDbUri?.trim();
+
+    if (tenantUri) {
+      try {
+        const tenantConnection = await getTenantConnection(tenantUri);
+        return tenantStorage.run(
+          { tenantConnection, companyId: user.company._id, company: user.company },
+          () => next()
+        );
+      } catch (connErr) {
+        console.error(`[Auth] Failed to route to tenant database (${tenantUri}):`, connErr.message);
+        return res.status(503).json({
+          success: false,
+          message: `Unable to connect to company database: ${connErr.message}. Please check company database configuration or network access.`,
+        });
+      }
+    }
+
+    return next();
+  } catch (dbError) {
+    return next(dbError);
+  }
+};
+
+const requireSuperAdmin = (req, res, next) => {
+  if (req.user?.role !== 'super_admin') {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. Super Administrator privileges required.',
+    });
+  }
+  next();
+};
+
+module.exports = {
+  authenticate,
+  protect: authenticate,
+  requireSuperAdmin,
+};
