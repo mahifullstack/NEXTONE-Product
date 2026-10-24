@@ -21,7 +21,7 @@ export const LoginPage = () => {
   const [mode, setMode] = useState('login');
 
   // Login State - start completely empty, no pre-filled credentials
-  const [email, setEmail] = useState('admin@nextone.com');
+  const [email, setEmail] = useState('admin@nexton.com');
   const [password, setPassword] = useState('adminPassword123');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -528,24 +528,7 @@ export const LoginPage = () => {
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="auth-mode-switcher">
-                <button
-                  type="button"
-                  onClick={() => { setMode('login'); setError(''); setSuccessMsg(''); }}
-                  className={`auth-mode-btn ${mode === 'login' ? 'active' : ''}`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setMode('register'); setError(''); setSuccessMsg(''); }}
-                  className={`auth-mode-btn ${mode === 'register' ? 'active' : ''}`}
-                >
-                  Register User
-                </button>
-              </div>
-            )}
+            ) : null}
 
             {/* Success Banner */}
             {successMsg && (
@@ -579,7 +562,7 @@ export const LoginPage = () => {
                         value={email}
                         required
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="admin@nextone.com or 9876543210"
+                        placeholder="admin@nexton.com or 9876543210"
                         autoComplete="off"
                         className="auth-input"
                       />
@@ -672,104 +655,8 @@ export const LoginPage = () => {
                   </button>
                 </form>
               </>
-            ) : mode === 'register' ? (
-              /* ── MODE 2: REGISTER USER FORM (Submitted for Admin Approval) ── */
-              <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  background: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  fontSize: 12,
-                  color: '#1e40af',
-                  lineHeight: 1.45,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  marginBottom: 2
-                }}>
-                  <ShieldCheck size={16} color="#2563eb" style={{ flexShrink: 0 }} />
-                  <span>
-                    <strong>Admin Approval Required:</strong> New registrations are sent to the Admin Panel for review before account activation.
-                  </span>
-                </div>
-
-                {/* Full Name */}
-                <div className="auth-input-group">
-                  <label className="auth-label">
-                    Full Name <span style={{ color: '#e11d48' }}>*</span>
-                  </label>
-                  <div className="auth-input-wrapper">
-                    <User size={16} className="auth-input-icon" />
-                    <input
-                      type="text"
-                      value={regName}
-                      required
-                      placeholder="e.g. Aarav Sharma"
-                      onChange={e => setRegName(e.target.value)}
-                      className="auth-input"
-                    />
-                  </div>
-                </div>
-
-                {/* Email Address */}
-                <div className="auth-input-group">
-                  <label className="auth-label">
-                    Official Email <span style={{ color: '#e11d48' }}>*</span>
-                  </label>
-                  <div className="auth-input-wrapper">
-                    <Mail size={16} className="auth-input-icon" />
-                    <input
-                      type="email"
-                      value={regEmail}
-                      required
-                      placeholder="aarav@niltone.com"
-                      onChange={e => setRegEmail(e.target.value)}
-                      className="auth-input"
-                    />
-                  </div>
-                </div>
-
-                {/* Password */}
-                <div className="auth-input-group">
-                  <label className="auth-label">
-                    Password <span style={{ color: '#e11d48' }}>*</span> (min 6 chars)
-                  </label>
-                  <div className="auth-input-wrapper">
-                    <Lock size={16} className="auth-input-icon" />
-                    <input
-                      type={showRegPassword ? 'text' : 'password'}
-                      value={regPassword}
-                      required
-                      minLength={6}
-                      placeholder="••••••••"
-                      onChange={e => setRegPassword(e.target.value)}
-                      className="auth-input auth-input-password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRegPassword(prev => !prev)}
-                      className="auth-password-toggle"
-                      title={showRegPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Submit Register Button */}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="auth-submit-btn"
-                  style={{ marginTop: 4 }}
-                >
-                  <UserPlus size={16} />
-                  <span>{loading ? 'Submitting Request…' : 'Submit Registration for Admin Approval'}</span>
-                </button>
-              </form>
             ) : (
-              /* ── MODE 3: FORGOT PASSWORD 3-STEP FLOW ── */
+              /* ── FORGOT PASSWORD 3-STEP FLOW ── */
               <div style={{ width: '100%' }}>
                 {/* Step 1: Send OTP */}
                 {forgotStep === 1 && (

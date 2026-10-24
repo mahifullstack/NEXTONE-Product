@@ -20,6 +20,7 @@ export const CompanyDetails = () => {
   const { currentUser, addToast } = useTaskContext();
 
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+  const canCreateUsers = isSuperAdmin || Boolean(company?.allowCompanyUserCreation);
 
   // Active Tab: 'info' | 'users' | 'tasks' | 'reports'
   const [activeTab, setActiveTab] = useState('info');
@@ -176,6 +177,48 @@ export const CompanyDetails = () => {
       setFormError(err.message || 'An error occurred while creating user');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // Handle Approve Company User (Super Admin only)
+  const handleApproveCompanyUser = async (targetUser) => {
+    if (!isSuperAdmin) {
+      addToast?.('Only Super Admin can approve users', 'error');
+      return;
+    }
+    const userId = targetUser._id || targetUser.id;
+    try {
+      const res = await companyApi.approveCompanyUser(companyId, userId);
+      if (res?.success) {
+        addToast?.(res.message || `User "${targetUser.name}" approved successfully!`, 'success');
+        setUsers(prev => prev.map(u => (u._id === userId || u.id === userId) ? { ...u, approvalStatus: 'Approved', isActive: true } : u));
+        loadCompanyUsers();
+      } else {
+        addToast?.(res?.message || 'Failed to approve user', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error approving user', 'error');
+    }
+  };
+
+  // Handle Reject Company User (Super Admin only)
+  const handleRejectCompanyUser = async (targetUser) => {
+    if (!isSuperAdmin) {
+      addToast?.('Only Super Admin can reject users', 'error');
+      return;
+    }
+    const userId = targetUser._id || targetUser.id;
+    try {
+      const res = await companyApi.rejectCompanyUser(companyId, userId, 'Declined by Super Administrator');
+      if (res?.success) {
+        addToast?.(res.message || `User "${targetUser.name}" registration was rejected.`, 'info');
+        setUsers(prev => prev.map(u => (u._id === userId || u.id === userId) ? { ...u, approvalStatus: 'Rejected', isActive: false } : u));
+        loadCompanyUsers();
+      } else {
+        addToast?.(res?.message || 'Failed to reject user', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error rejecting user', 'error');
     }
   };
 
@@ -520,6 +563,7 @@ export const CompanyDetails = () => {
             </div>
           </div>
 
+
           {/* Card 2: Subscription Validity & Renewal */}
           <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
             <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -547,6 +591,24 @@ export const CompanyDetails = () => {
                 </span>
               </div>
               <div>
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>User Creation Permission</span>
+                <span style={{
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '3px 8px',
+                  borderRadius: 6,
+                  fontSize: '12px',
+                  marginTop: 3,
+                  backgroundColor: company.allowCompanyUserCreation ? '#dcfce7' : '#fef3c7',
+                  color: company.allowCompanyUserCreation ? '#15803d' : '#b45309',
+                }}>
+                  {company.allowCompanyUserCreation ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                  <span>{company.allowCompanyUserCreation ? 'Allowed by Company Admin' : 'Restricted (Super Admin Only)'}</span>
+                </span>
+              </div>
+              <div>
                 <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Enforcement Rule</span>
                 <span style={{ fontSize: '13px', color: '#64748b' }}>
                   Start Date and End Date are inclusive. If End Date is 01-01-2026, login and API access block immediately on 02-01-2026.
@@ -559,75 +621,21 @@ export const CompanyDetails = () => {
           <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
             <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Database size={18} color={BRAND} />
-              <span>MongoDB Database Connection</span>
+              <span>Database Storage Configuration</span>
             </h3>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '14px' }}>
               <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Connection String (URI)</span>
-                {company.mongoDbUri ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                    <span style={{
-                      fontWeight: 600,
-                      color: '#0f172a',
-                      fontFamily: 'monospace',
-                      fontSize: '12.5px',
-                      backgroundColor: '#f8fafc',
-                      padding: '4px 8px',
-                      borderRadius: 6,
-                      border: '1px solid #e2e8f0',
-                      wordBreak: 'break-all',
-                      flex: 1,
-                    }}>
-                      {showMongoUri
-                        ? company.mongoDbUri
-                        : company.mongoDbUri.replace(/:([^@]+)@/, ':••••••••@')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowMongoUri(!showMongoUri)}
-                      style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
-                      title={showMongoUri ? 'Hide credentials' : 'Show credentials'}
-                    >
-                      {showMongoUri ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                ) : (
-                  <span style={{ fontWeight: 500, color: '#64748b', fontStyle: 'italic', display: 'block', marginTop: 4 }}>
-                    Default Database (Master Cluster)
-                  </span>
-                )}
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Database Scope</span>
+                <span style={{ fontWeight: 600, color: '#059669', display: 'block', marginTop: 4 }}>
+                  Environment Database (Master Storage)
+                </span>
               </div>
               <div>
                 <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Storage Scope</span>
-                <span style={{ fontWeight: 500, color: company.mongoDbUri ? '#059669' : '#334155', fontSize: '13px' }}>
-                  {company.mongoDbUri
-                    ? 'Dedicated isolated tenant database'
-                    : 'System shared database'}
+                <span style={{ fontWeight: 500, color: '#334155', fontSize: '13px' }}>
+                  Company-wise partitioned users and records
                 </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Cloudinary Storage Configuration */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Cloud size={18} color={BRAND} />
-              <span>Cloudinary Storage Configuration</span>
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '14px' }}>
-              <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>CLOUDINARY_CLOUD_NAME</span>
-                <span style={{ fontWeight: 600, color: '#0f172a' }}>{company.cloudinaryCloudName || 'System Default Cloudinary'}</span>
-              </div>
-              <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>CLOUDINARY_API_KEY</span>
-                <span style={{ fontWeight: 500, color: '#334155', fontFamily: 'monospace' }}>{company.cloudinaryApiKey || 'Configured via Environment'}</span>
-              </div>
-              <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>CLOUDINARY_API_SECRET</span>
-                <span style={{ fontWeight: 500, color: '#94a3b8', letterSpacing: '0.1em' }}>••••••••••••••••</span>
               </div>
             </div>
           </div>
@@ -637,6 +645,26 @@ export const CompanyDetails = () => {
       {/* ── TAB 2: COMPANY USERS ── */}
       {activeTab === 'users' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Permission Notice if company admin cannot create users */}
+          {!canCreateUsers && (
+            <div style={{
+              padding: '12px 16px',
+              borderRadius: 8,
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
+              color: '#92400e',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}>
+              <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0 }} />
+              <span>
+                User creation is restricted for your company by Super Administrator. Only Super Admin can add users for this company.
+              </span>
+            </div>
+          )}
+
           {/* Users Header Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 300px', maxWidth: '420px' }}>
@@ -675,6 +703,36 @@ export const CompanyDetails = () => {
                 <option value="active">Active Only</option>
                 <option value="inactive">Inactive Only</option>
               </select>
+
+              {/* Add User to Company Button (Available to Super Admin, or Company Admin if permitted) */}
+              {canCreateUsers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormError('');
+                    setUserFormData(initialUserState);
+                    setIsAddUserModalOpen(true);
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 16px',
+                    borderRadius: 8,
+                    backgroundColor: BRAND,
+                    color: '#ffffff',
+                    fontWeight: 600,
+                    fontSize: '13px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 4px rgba(46, 111, 160, 0.2)',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  <Plus size={16} />
+                  <span>Add User</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -686,7 +744,33 @@ export const CompanyDetails = () => {
               <div style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>
                 <Users size={40} style={{ color: '#cbd5e1', marginBottom: 10 }} />
                 <h4 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: 600 }}>No users found</h4>
-                <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8' }}>No users created by this company yet.</p>
+                <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#94a3b8' }}>No users created for this company yet.</p>
+                {canCreateUsers && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormError('');
+                      setUserFormData(initialUserState);
+                      setIsAddUserModalOpen(true);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '8px 18px',
+                      borderRadius: 8,
+                      backgroundColor: BRAND,
+                      color: '#ffffff',
+                      fontWeight: 600,
+                      fontSize: '13px',
+                      border: 'none',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Plus size={16} />
+                    <span>Add First User</span>
+                  </button>
+                )}
               </div>
             ) : (
               <table style={{ width: '100%', minWidth: '650px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
@@ -747,9 +831,63 @@ export const CompanyDetails = () => {
                         </td>
 
                         <td style={{ padding: '14px 16px' }}>
-                          {u.isActive !== false ? (
+                          {u.approvalStatus === 'Pending Approval' ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#d97706', backgroundColor: '#fef3c7', padding: '3px 8px', borderRadius: 6, fontSize: '11.5px', fontWeight: 600 }}>
+                                <Clock size={12} /> {isSuperAdmin ? 'Pending Approval' : 'Pending Super Admin Approval'}
+                              </span>
+                              {isSuperAdmin && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveCompanyUser(u)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3,
+                                      padding: '3px 8px',
+                                      borderRadius: 5,
+                                      border: '1px solid #86efac',
+                                      backgroundColor: '#dcfce7',
+                                      color: '#15803d',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer'
+                                    }}
+                                    title="Approve User Account (Super Admin only)"
+                                  >
+                                    <Check size={12} /> Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectCompanyUser(u)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3,
+                                      padding: '3px 8px',
+                                      borderRadius: 5,
+                                      border: '1px solid #fca5a5',
+                                      backgroundColor: '#fee2e2',
+                                      color: '#b91c1c',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer'
+                                    }}
+                                    title="Reject User Account (Super Admin only)"
+                                  >
+                                    <X size={12} /> Reject
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ) : u.approvalStatus === 'Rejected' ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#e11d48', backgroundColor: '#ffe4e6', padding: '3px 8px', borderRadius: 6, fontSize: '11.5px', fontWeight: 600 }}>
+                              <XCircle size={12} /> Rejected
+                            </span>
+                          ) : u.isActive !== false ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#059669', fontSize: '12px', fontWeight: 600 }}>
-                              <CheckCircle2 size={13} /> Active
+                              <CheckCircle2 size={13} /> Active (Approved)
                             </span>
                           ) : (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#64748b', fontSize: '12px', fontWeight: 600 }}>
@@ -993,6 +1131,12 @@ export const CompanyDetails = () => {
               {formError && (
                 <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
                   {formError}
+                </div>
+              )}
+
+              {!isSuperAdmin && (
+                <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
+                  <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in. The company cannot approve users.
                 </div>
               )}
 

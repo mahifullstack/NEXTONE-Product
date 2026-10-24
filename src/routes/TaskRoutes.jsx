@@ -250,8 +250,6 @@ export const TaskRoutes = () => {
             <TaskLayout>
               {currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' ? (
                 <Navigate to="/tasks/companies" replace />
-              ) : currentUser?.company?.hideUsers ? (
-                <Navigate to="/tasks/dashboard" replace />
               ) : (
                 <UserManagement />
               )}

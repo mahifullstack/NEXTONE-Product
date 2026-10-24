@@ -3,7 +3,7 @@ import {
   Users, UserPlus, Search, Filter, Edit3, Trash2, Check, X, Eye, EyeOff,
   Shield, ShieldAlert, ShieldCheck, Building, Award, RefreshCw, Key,
   Lock, CheckCircle2, AlertTriangle, ChevronDown, UserCheck, UserX,
-  Sparkles, Mail, Phone, Calendar, ArrowUpDown
+  Sparkles, Mail, Phone, Calendar, ArrowUpDown, Clock
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { userApi } from '../../utils/api.js';
@@ -45,6 +45,7 @@ export const UserManagement = () => {
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
   const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
+  const canCompanyCreateUser = isSuperAdmin || Boolean(currentUser?.company?.allowCompanyUserCreation);
 
   // Local state
   // Local state - initialize with context users if already loaded to eliminate any first-render empty blink
@@ -171,6 +172,10 @@ export const UserManagement = () => {
 
   // Open Create Modal
   const handleOpenCreateModal = () => {
+    if (!canCompanyCreateUser) {
+      addToast?.('Permission Restricted: This company cannot create users. Company users must be created exclusively by Super Admin.', 'error');
+      return;
+    }
     setFormError('');
     setShowPassword(true);
     setFormData({
@@ -274,7 +279,10 @@ export const UserManagement = () => {
       });
 
       if (res?.success) {
-        addToast?.(`User ${formData.name} created successfully!`, 'success');
+        const msg = isSuperAdmin
+          ? `User ${formData.name} created successfully!`
+          : `User "${formData.name}" created! Awaiting Super Admin approval before user can log in.`;
+        addToast?.(msg, 'success');
         setIsCreateModalOpen(false);
         loadUsers();
         if (refreshData) refreshData();
@@ -340,8 +348,58 @@ export const UserManagement = () => {
     }
   };
 
+  // Approve user (Super Admin only)
+  const handleApproveUser = async (user) => {
+    if (!isSuperAdmin) {
+      addToast?.('Only Super Admin can approve users', 'error');
+      return;
+    }
+    const userId = user._id || user.id;
+    try {
+      const res = await userApi.approveUser(userId);
+      if (res?.success) {
+        addToast?.(res.message || `User "${user.name}" approved successfully!`, 'success');
+        setUserList(prev => prev.map(u => (u._id === userId || u.id === userId) ? { ...u, approvalStatus: 'Approved', isActive: true } : u));
+        if (refreshData) refreshData();
+      } else {
+        addToast?.(res?.message || 'Failed to approve user', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error approving user', 'error');
+    }
+  };
+
+  // Reject user (Super Admin only)
+  const handleRejectUser = async (user) => {
+    if (!isSuperAdmin) {
+      addToast?.('Only Super Admin can reject users', 'error');
+      return;
+    }
+    const userId = user._id || user.id;
+    try {
+      const res = await userApi.rejectUser(userId, 'Declined by Super Administrator');
+      if (res?.success) {
+        addToast?.(res.message || `User "${user.name}" registration was rejected.`, 'info');
+        setUserList(prev => prev.map(u => (u._id === userId || u.id === userId) ? { ...u, approvalStatus: 'Rejected', isActive: false } : u));
+        if (refreshData) refreshData();
+      } else {
+        addToast?.(res?.message || 'Failed to reject user', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error rejecting user', 'error');
+    }
+  };
+
   // Quick Toggle Active/Inactive
   const handleToggleStatus = async (user) => {
+    if (!isSuperAdmin) {
+      addToast?.('Forbidden: Only Super Administrator can activate or deactivate accounts.', 'warning');
+      return;
+    }
+    if (user.approvalStatus === 'Pending Approval') {
+      addToast?.('This user is pending approval. Please approve the account first.', 'warning');
+      return;
+    }
     const userId = user._id || user.id;
     const newStatus = !(user.isActive !== false);
 
@@ -544,7 +602,7 @@ export const UserManagement = () => {
             <span>Refresh</span>
           </button>
 
-          {isAdmin && (
+          {isSuperAdmin ? (
             <button
               type="button"
               onClick={handleOpenCreateModal}
@@ -569,6 +627,50 @@ export const UserManagement = () => {
               <UserPlus size={16} />
               <span>Create New User</span>
             </button>
+          ) : canCompanyCreateUser ? (
+            <button
+              type="button"
+              onClick={handleOpenCreateModal}
+              style={{
+                padding: '9px 18px',
+                borderRadius: 10,
+                border: 'none',
+                backgroundColor: BRAND,
+                color: '#ffffff',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                boxShadow: '0 3px 12px rgba(46,111,160,0.28)',
+                transition: 'all 0.15s ease'
+              }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = BRAND_HOVER}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = BRAND}
+            >
+              <UserPlus size={16} />
+              <span>Create New User</span>
+            </button>
+          ) : (
+            <div
+              style={{
+                padding: '8px 14px',
+                borderRadius: 8,
+                backgroundColor: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                fontSize: 12,
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6
+              }}
+              title="Super Admin has not permitted this company to create users. Contact Super Admin to add users."
+            >
+              <ShieldAlert size={15} color="#d97706" />
+              <span>User Creation Restricted (Contact Super Admin)</span>
+            </div>
           )}
         </div>
       </div>
@@ -904,33 +1006,137 @@ export const UserManagement = () => {
 
                       {/* Status */}
                       <td style={{ padding: '14px 18px' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(u)}
-                          style={{
+                        {u.approvalStatus === 'Pending Approval' ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '4px 10px',
+                              borderRadius: 99,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              border: '1px solid #fde68a',
+                              backgroundColor: '#fffbeb',
+                              color: '#b45309',
+                            }}>
+                              <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#d97706' }} />
+                              <span>{isSuperAdmin ? 'Pending Approval' : 'Pending Super Admin Approval'}</span>
+                            </span>
+
+                            {isSuperAdmin && (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleApproveUser(u)}
+                                  title="Approve User (Super Admin only)"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 3,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #86efac',
+                                    backgroundColor: '#dcfce7',
+                                    color: '#15803d',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <Check size={12} /> Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRejectUser(u)}
+                                  title="Reject User (Super Admin only)"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 3,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #fca5a5',
+                                    backgroundColor: '#fee2e2',
+                                    color: '#b91c1c',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <X size={12} /> Reject
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : u.approvalStatus === 'Rejected' ? (
+                          <span style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: 6,
+                            gap: 5,
                             padding: '4px 10px',
                             borderRadius: 99,
                             fontSize: 11.5,
                             fontWeight: 700,
-                            border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
-                            backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
-                            color: isActive ? '#15803d' : '#64748b',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease'
-                          }}
-                          title={`Click to ${isActive ? 'Deactivate' : 'Activate'}`}
-                        >
-                          <span style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: '50%',
-                            backgroundColor: isActive ? '#16a34a' : '#94a3b8'
-                          }} />
-                          <span>{isActive ? 'Active' : 'Inactive'}</span>
-                        </button>
+                            border: '1px solid #fecdd3',
+                            backgroundColor: '#fff1f2',
+                            color: '#e11d48',
+                          }}>
+                            <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#e11d48' }} />
+                            <span>Rejected</span>
+                          </span>
+                        ) : isSuperAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(u)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '4px 10px',
+                              borderRadius: 99,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
+                              backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
+                              color: isActive ? '#15803d' : '#64748b',
+                              cursor: 'pointer',
+                              transition: 'all 0.15s ease'
+                            }}
+                            title={`Click to ${isActive ? 'Deactivate' : 'Activate'}`}
+                          >
+                            <span style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: '50%',
+                              backgroundColor: isActive ? '#16a34a' : '#94a3b8'
+                            }} />
+                            <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
+                          </button>
+                        ) : (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '4px 10px',
+                              borderRadius: 99,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
+                              backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
+                              color: isActive ? '#15803d' : '#64748b',
+                            }}
+                          >
+                            <span style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: '50%',
+                              backgroundColor: isActive ? '#16a34a' : '#94a3b8'
+                            }} />
+                            <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
+                          </span>
+                        )}
                       </td>
 
                       {/* Actions */}
@@ -1081,6 +1287,25 @@ export const UserManagement = () => {
                 </div>
               )}
 
+              {!isSuperAdmin && (
+                <div style={{
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1e40af',
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                  marginBottom: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8
+                }}>
+                  <ShieldCheck size={16} />
+                  <span><strong>Super Admin Approval Required:</strong> Company users are added with pending approval. ONLY Super Admin can approve the user before they can log in.</span>
+                </div>
+              )}
+
               {/* Basic Fields Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
                 <div>
@@ -1220,19 +1445,28 @@ export const UserManagement = () => {
               </div>
 
               {/* Status Checkbox */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={formData.isActive}
-                    onChange={e => setFormData({ ...formData, isActive: e.target.checked })}
-                    style={{ width: 16, height: 16, accentColor: BRAND }}
-                  />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>
-                    Active User (can log in immediately)
+              {isSuperAdmin ? (
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={formData.isActive}
+                      onChange={e => setFormData({ ...formData, isActive: e.target.checked })}
+                      style={{ width: 16, height: 16, accentColor: BRAND }}
+                    />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>
+                      Active User (can log in immediately)
+                    </span>
+                  </label>
+                </div>
+              ) : (
+                <div style={{ marginBottom: 16, padding: '8px 12px', borderRadius: 8, backgroundColor: '#fffbeb', border: '1px solid #fde68a', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Clock size={15} color="#d97706" />
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: '#92400e' }}>
+                    Status: <strong>Pending Super Admin Approval</strong> (User can log in once approved by Super Admin)
                   </span>
-                </label>
-              </div>
+                </div>
+              )}
 
               {/* Modular Action Permissions */}
               <div style={{

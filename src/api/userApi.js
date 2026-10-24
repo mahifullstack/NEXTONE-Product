@@ -41,6 +41,22 @@ export const userApi = {
       throw err.response?.data || err;
     }
   },
+  approveUser: async (id) => {
+    try {
+      const response = await crmApiClient.patch(`/users/${id}/approve`);
+      return response.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+  rejectUser: async (id, reason = '') => {
+    try {
+      const response = await crmApiClient.patch(`/users/${id}/reject`, { reason });
+      return response.data;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
 };
 
 export default userApi;

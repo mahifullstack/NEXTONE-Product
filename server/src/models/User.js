@@ -80,6 +80,12 @@ const userSchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    approvalStatus: {
+      type: String,
+      enum: ['Approved', 'Pending Approval', 'Rejected'],
+      default: 'Pending Approval',
+      index: true,
+    },
     resetPasswordOtp: {
       type: String,
       default: null,

@@ -35,21 +35,11 @@ const register = async (req, res, next) => {
     const adminCount = await User.countDocuments({ role: { $in: ['super_admin', 'admin'] } });
     let assignedRole = (role || 'employee').toLowerCase();
 
-    // Prevent anyone from registering as super_admin via public endpoint
-    if (assignedRole === 'super_admin' || assignedRole === 'admin') {
-      if (adminCount > 0 && req.user?.role !== 'super_admin') {
-        assignedRole = 'employee';
-      }
-    }
-
-    if (adminCount > 0) {
-      // If admins exist, public self-registration without admin token defaults to employee
-      if (!req.user || !['super_admin', 'admin'].includes(req.user.role)) {
-        assignedRole = 'employee';
-      }
-    } else {
-      // First initialized system user becomes super_admin
-      assignedRole = 'super_admin';
+    if (adminCount > 0 && (!req.user || req.user.role !== 'super_admin')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Public registration is disabled. User accounts must be created by an Administrator inside the application.',
+      });
     }
 
     const user = await User.create({
@@ -109,7 +99,7 @@ const login = async (req, res, next) => {
       ],
     })
       .select('+password')
-      .populate('company', 'name email mobile isActive startDate endDate mongoDbIdentifier cloudinaryCloudName hideUsers addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
@@ -122,10 +112,22 @@ const login = async (req, res, next) => {
       });
     }
 
+    // STRICT SECURITY: Only Super Admin can approve company users. Non-super_admin users CANNOT log in unless approved by Super Admin.
+    if (user.role !== 'super_admin' && user.approvalStatus !== 'Approved') {
+      return res.status(403).json({
+        success: false,
+        isPendingApproval: user.approvalStatus === 'Pending Approval',
+        isRejected: user.approvalStatus === 'Rejected',
+        message: user.approvalStatus === 'Rejected'
+          ? 'Your account was declined by Super Administrator.'
+          : 'Your account is pending Super Administrator approval. Only Super Admin can approve your account before you can log in.',
+      });
+    }
+
     if (user.isActive === false) {
       return res.status(403).json({
         success: false,
-        message: 'Account is inactive. Please contact administrator.',
+        message: 'Account is inactive. Please contact Super Administrator to activate your account.',
       });
     }
 
@@ -207,7 +209,7 @@ const login = async (req, res, next) => {
 const getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id)
-      .populate('company', 'name email mobile isActive startDate endDate mongoDbIdentifier cloudinaryCloudName hideUsers addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')

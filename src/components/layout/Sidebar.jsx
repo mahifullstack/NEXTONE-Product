@@ -351,7 +351,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   }, BRAND)}
                 </ul>
               </div>
-            ) : !currentUser?.company?.hideUsers && (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
                 <div style={{
                   padding: '6px 8px 2px',
@@ -439,7 +439,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   <Building size={18} />
                 </NavLink>
               </div>
-            ) : !currentUser?.company?.hideUsers && (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
                 <NavLink
                   to="/tasks/users"

@@ -9,6 +9,8 @@ const {
   assignRole,
   getUserPermissions,
   updateUserPermissions,
+  approveUser,
+  rejectUser,
 } = require('../controllers/userController');
 const { authenticate } = require('../middlewares/authMiddleware');
 const { authorize } = require('../middlewares/roleMiddleware');
@@ -35,6 +37,9 @@ router
     validateRequest,
     createUser
   );
+
+router.patch('/:id/approve', authorize('super_admin'), approveUser);
+router.patch('/:id/reject', authorize('super_admin'), rejectUser);
 
 router
   .route('/:id')

@@ -215,7 +215,7 @@ const seedData = async () => {
     // 2.1 Admins & Super Admins
     const superAdminNextone = await upsertUser({
       name: 'Super Admin',
-      email: 'admin@nextone.com',
+      email: 'admin@nexton.com',
       password: 'adminPassword123',
       role: 'super_admin',
       roleRef: roleAdmin._id,
@@ -224,6 +224,7 @@ const seedData = async () => {
       reportingManager: null,
       isActive: true,
     });
+    const superAdmin = superAdminNextone;
 
     const opsAdmin = await upsertUser({
       name: 'Operations Admin',
@@ -767,7 +768,7 @@ const seedData = async () => {
     console.log('┌───────────────────────┬───────────────────────────────┬────────────────────────────┬───────────────────────┐');
     console.log('│ Role                  │ Name                          │ Email                      │ Password              │');
     console.log('├───────────────────────┼───────────────────────────────┼────────────────────────────┼───────────────────────┤');
-    console.log('│ Super Admin           │ Super Admin                   │ admin@nextone.com          │ adminPassword123      │');
+    console.log('│ Super Admin           │ Super Admin                   │ admin@nexton.com           │ adminPassword123      │');
     console.log('│ Operations Admin      │ Operations Admin              │ operations@nextone.com     │ adminPassword123      │');
     console.log('│ Sales Manager (North) │ Vikram Singh                  │ salesmanager@nextone.com   │ managerPassword123    │');
     console.log('│ Sales Manager (South) │ Neha Sharma                   │ manager2@nextone.com       │ managerPassword123    │');

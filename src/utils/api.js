@@ -312,7 +312,18 @@ export const userApi = {
       method: 'PUT',
       body: JSON.stringify({ role: backendRole })
     });
-  }
+  },
+
+  approveUser: (id) =>
+    apiRequest(`/users/${id}/approve`, {
+      method: 'PATCH'
+    }),
+
+  rejectUser: (id, reason = '') =>
+    apiRequest(`/users/${id}/reject`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason })
+    })
 };
 
 // -------------------------------------------------------------
@@ -931,6 +942,15 @@ export const companyApi = {
     apiRequest(`/companies/${id}/users`, {
       method: 'POST',
       body: JSON.stringify(userData),
+    }),
+  approveCompanyUser: (companyId, userId) =>
+    apiRequest(`/companies/${companyId}/users/${userId}/approve`, {
+      method: 'PATCH',
+    }),
+  rejectCompanyUser: (companyId, userId, reason = '') =>
+    apiRequest(`/companies/${companyId}/users/${userId}/reject`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
     }),
   getCompanyTasks: (id, params = {}) => {
     const query = new URLSearchParams();

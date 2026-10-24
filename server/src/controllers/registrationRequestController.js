@@ -26,6 +26,7 @@ const getRegistrationRequests = async (req, res, next) => {
     }
 
     const requests = await RegistrationRequest.find(filter)
+      .populate('company', 'name email mobile')
       .populate('departmentId', 'departmentName departmentCode')
       .populate('designationId', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode')
@@ -155,6 +156,13 @@ const createRegistrationRequest = async (req, res, next) => {
  */
 const approveRegistrationRequest = async (req, res, next) => {
   try {
+    if (req.user?.role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Super Admin privilege required to approve user requests. Company admins cannot approve users.',
+      });
+    }
+
     const request = await RegistrationRequest.findById(req.params.id);
 
     if (!request) {
@@ -179,14 +187,18 @@ const approveRegistrationRequest = async (req, res, next) => {
         email: request.email.toLowerCase(),
         password: request.password || 'password123',
         role: request.role || 'sales_executive',
+        company: request.company || null,
         roleRef: request.roleRef || null,
         department: request.departmentId || null,
         designation: request.designationId || null,
         mobile: request.mobile || null,
         isActive: true,
+        approvalStatus: 'Approved',
       });
     } else {
       user.isActive = true;
+      user.approvalStatus = 'Approved';
+      if (request.company) user.company = request.company;
       if (request.role) user.role = request.role;
       if (request.departmentId) user.department = request.departmentId;
       if (request.designationId) user.designation = request.designationId;
@@ -215,6 +227,13 @@ const approveRegistrationRequest = async (req, res, next) => {
  */
 const rejectRegistrationRequest = async (req, res, next) => {
   try {
+    if (req.user?.role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Super Admin privilege required to reject user requests. Company admins cannot reject users.',
+      });
+    }
+
     const request = await RegistrationRequest.findById(req.params.id);
 
     if (!request) {
@@ -227,6 +246,14 @@ const rejectRegistrationRequest = async (req, res, next) => {
     request.status = 'Rejected';
     request.rejectionReason = req.body.reason || 'Declined by Administrator';
     await request.save();
+
+    // Also update User record if present
+    const user = await User.findOne({ email: request.email.toLowerCase() });
+    if (user) {
+      user.isActive = false;
+      user.approvalStatus = 'Rejected';
+      await user.save();
+    }
 
     return res.status(200).json({
       success: true,

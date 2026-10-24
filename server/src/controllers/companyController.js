@@ -293,6 +293,7 @@ const createCompany = async (req, res, next) => {
       cloudinaryCloudName: cloudinaryCloudName?.trim() || '',
       cloudinaryApiKey: cloudinaryApiKey?.trim() || '',
       cloudinaryApiSecret: cloudinaryApiSecret?.trim() || '',
+      allowCompanyUserCreation: req.body.allowCompanyUserCreation !== undefined ? Boolean(req.body.allowCompanyUserCreation) : false,
     });
 
     // 2. Provision initial Company Admin User (Root Tenant Account)
@@ -305,6 +306,7 @@ const createCompany = async (req, res, next) => {
       company: company._id,
       isCompanyAccount: true,
       isActive: true,
+      approvalStatus: 'Approved',
       permissions: [
         'view_task',
         'create_task',
@@ -327,31 +329,7 @@ const createCompany = async (req, res, next) => {
     company.adminUser = adminUser._id;
     await company.save();
 
-    // If company specified a custom MongoDB URL, seed the company admin into that tenant database as well
-    if (company.mongoDbUri) {
-      try {
-        await withTenantContext(company, async () => {
-          const tenantAdmin = await User.findOne({ email: cleanEmail });
-          if (!tenantAdmin) {
-            await User.create({
-              _id: adminUser._id,
-              name: `${name.trim()} Admin`,
-              email: cleanEmail,
-              mobile: cleanMobile,
-              password,
-              role: 'admin',
-              company: company._id,
-              isCompanyAccount: true,
-              isActive: true,
-              permissions: adminUser.permissions,
-            });
-            console.log(`[CompanyCreate] Seeded company admin user into tenant DB (${company.mongoDbUri})`);
-          }
-        });
-      } catch (tenantSeedErr) {
-        console.warn(`[CompanyCreate] Notice: Admin user master record created, but tenant DB seed returned: ${tenantSeedErr.message}`);
-      }
-    }
+
 
     const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
 
@@ -461,6 +439,9 @@ const updateCompany = async (req, res, next) => {
       if (startDate) company.startDate = new Date(startDate);
       if (endDate) company.endDate = new Date(endDate);
       if (isActive !== undefined) company.isActive = Boolean(isActive);
+      if (req.body.allowCompanyUserCreation !== undefined) {
+        company.allowCompanyUserCreation = Boolean(req.body.allowCompanyUserCreation);
+      }
       if (email && email.toLowerCase().trim() !== company.email) {
         const cleanEmail = email.toLowerCase().trim();
         const existing = await Company.findOne({ email: cleanEmail, _id: { $ne: company._id } });
@@ -658,12 +639,7 @@ const getCompanyUsers = async (req, res, next) => {
         .sort({ createdAt: -1 });
     };
 
-    let users;
-    if (companyRec?.mongoDbUri) {
-      users = await withTenantContext(companyRec, executeUserQuery);
-    } else {
-      users = await executeUserQuery();
-    }
+    const users = await executeUserQuery();
 
     res.json({
       success: true,
@@ -683,25 +659,28 @@ const getCompanyUsers = async (req, res, next) => {
 const createCompanyUser = async (req, res, next) => {
   try {
     const { id } = req.params;
-
-    // Super admin cannot create users inside a company. Only the company itself can create its users.
-    if (req.user.role === 'super_admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Super Admin cannot create company users. Company users can only be created by the company itself.',
-      });
-    }
-
-    if (!req.user.company || req.user.company._id?.toString() !== id && req.user.company.toString() !== id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied. You can only create users in your own company.',
-      });
-    }
-
     const company = await Company.findById(id);
     if (!company) {
       return res.status(404).json({ success: false, message: 'Company not found' });
+    }
+
+    // Access check: Super Admin can ALWAYS create users in ANY company
+    if (req.user.role !== 'super_admin') {
+      const userCompId = req.user.company?._id?.toString() || req.user.company?.toString();
+      if (!userCompId || userCompId !== id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. You can only create users in your own company.',
+        });
+      }
+
+      // Strictly enforce: If Super Admin has NOT ticked allowCompanyUserCreation, company CANNOT create users!
+      if (!company.allowCompanyUserCreation) {
+        return res.status(403).json({
+          success: false,
+          message: 'Permission Restricted: Your company is not allowed to create users. Please contact Super Administrator to add users.',
+        });
+      }
     }
 
     const { name, email, mobile, password, role = 'sales_executive', isActive = true, permissions = [] } = req.body;
@@ -735,6 +714,13 @@ const createCompanyUser = async (req, res, next) => {
       }
     }
 
+    const isSuperAdmin = req.user.role === 'super_admin';
+    // If Super Admin adds user -> directly Approved and Active
+    // If Company Admin adds user -> Pending Approval and Inactive until Super Admin approves
+    const isApproved = isSuperAdmin;
+    const approvalStatus = isApproved ? 'Approved' : 'Pending Approval';
+    const activeState = isApproved ? Boolean(isActive) : false;
+
     const newUser = await User.create({
       name: name.trim(),
       email: cleanEmail,
@@ -742,13 +728,35 @@ const createCompanyUser = async (req, res, next) => {
       password,
       role: targetRole,
       company: company._id,
-      isActive: Boolean(isActive),
+      isActive: activeState,
+      approvalStatus: approvalStatus,
       permissions: Array.isArray(permissions) ? permissions : ['view_task', 'change_status', 'complete_task'],
     });
 
+    // If added by Company Admin, also create a RegistrationRequest for Super Admin approval queue
+    if (!isSuperAdmin) {
+      const RegistrationRequest = require('../models/RegistrationRequest');
+      await RegistrationRequest.create({
+        company: company._id,
+        name: name.trim(),
+        email: cleanEmail,
+        password,
+        role: targetRole,
+        mobile: mobile?.trim() || '',
+        status: 'Pending Approval',
+        reason: `User creation request submitted by Company Admin of "${company.name}". Awaiting Super Admin approval.`,
+      });
+    }
+
+    const responseMsg = isSuperAdmin
+      ? `User "${newUser.name}" added to company "${company.name}" successfully (Directly Approved).`
+      : `User "${newUser.name}" created successfully and submitted to Super Admin for approval!`;
+
     res.status(201).json({
       success: true,
-      message: `User "${newUser.name}" added to company "${company.name}" successfully!`,
+      message: responseMsg,
+      isApproved,
+      approvalStatus,
       data: {
         _id: newUser._id,
         name: newUser.name,
@@ -757,6 +765,7 @@ const createCompanyUser = async (req, res, next) => {
         role: newUser.role,
         company: company._id,
         isActive: newUser.isActive,
+        approvalStatus: newUser.approvalStatus,
         permissions: newUser.permissions,
         createdAt: newUser.createdAt,
       },
@@ -792,12 +801,7 @@ const getCompanyTasks = async (req, res, next) => {
         .limit(300);
     };
 
-    let tasks;
-    if (companyRec?.mongoDbUri) {
-      tasks = await withTenantContext(companyRec, executeTaskQuery);
-    } else {
-      tasks = await executeTaskQuery();
-    }
+    const tasks = await executeTaskQuery();
 
     res.json({
       success: true,
@@ -932,6 +936,103 @@ const testDbConnection = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Approve a company user (Super Admin only)
+ * @route   PATCH /api/companies/:id/users/:userId/approve
+ * @access  Private (Super Admin)
+ */
+const approveCompanyUser = async (req, res, next) => {
+  try {
+    const { id, userId } = req.params;
+    if (req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Super Admin privilege required to approve users' });
+    }
+
+    const user = await User.findOne({ _id: userId, company: id });
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found in this company' });
+    }
+
+    user.approvalStatus = 'Approved';
+    user.isActive = true;
+    await user.save();
+
+    // Also mark any corresponding registration request as Approved
+    try {
+      const RegistrationRequest = require('../models/RegistrationRequest');
+      await RegistrationRequest.updateMany(
+        { email: user.email.toLowerCase() },
+        { status: 'Approved', approvedAt: new Date(), approvedBy: req.user._id }
+      );
+    } catch (e) {
+      console.warn('[ApproveUser] RegistrationRequest sync note:', e.message);
+    }
+
+    res.json({
+      success: true,
+      message: `User "${user.name}" has been approved & activated successfully!`,
+      data: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Reject a company user registration (Super Admin only)
+ * @route   PATCH /api/companies/:id/users/:userId/reject
+ * @access  Private (Super Admin)
+ */
+const rejectCompanyUser = async (req, res, next) => {
+  try {
+    const { id, userId } = req.params;
+    if (req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Super Admin privilege required to reject users' });
+    }
+
+    const user = await User.findOne({ _id: userId, company: id });
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found in this company' });
+    }
+
+    user.approvalStatus = 'Rejected';
+    user.isActive = false;
+    await user.save();
+
+    try {
+      const RegistrationRequest = require('../models/RegistrationRequest');
+      await RegistrationRequest.updateMany(
+        { email: user.email.toLowerCase() },
+        { status: 'Rejected', rejectionReason: req.body.reason || 'Declined by Super Administrator' }
+      );
+    } catch (e) {
+      console.warn('[RejectUser] RegistrationRequest sync note:', e.message);
+    }
+
+    res.json({
+      success: true,
+      message: `User "${user.name}" registration was rejected.`,
+      data: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getCompanies,
   getCompanyById,
@@ -942,6 +1043,8 @@ module.exports = {
   deleteCompany,
   getCompanyUsers,
   createCompanyUser,
+  approveCompanyUser,
+  rejectCompanyUser,
   getCompanyTasks,
   getCompanyReports,
   testDbConnection,

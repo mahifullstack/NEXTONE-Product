@@ -2,6 +2,8 @@ const User = require('../models/User');
 const Department = require('../models/Department');
 const Designation = require('../models/Designation');
 const Role = require('../models/Role');
+const Company = require('../models/Company');
+const RegistrationRequest = require('../models/RegistrationRequest');
 
 /**
  * @desc    Get all users (Admin only)
@@ -23,14 +25,7 @@ const getUsers = async (req, res, next) => {
       const userCompany = req.companyId || req.user?.company;
       if (userCompany) {
         const Company = require('../models/Company');
-        const companyRec = await Company.findById(userCompany).select('hideUsers adminUser email');
-        if (companyRec?.hideUsers) {
-          return res.json({
-            success: true,
-            count: 0,
-            data: [],
-          });
-        }
+        const companyRec = await Company.findById(userCompany).select('adminUser email');
         query.company = userCompany;
         // The company account itself is not an employee user; users are created by the company
         query.isCompanyAccount = { $ne: true };
@@ -207,16 +202,43 @@ const createUser = async (req, res, next) => {
     let targetCompany = null;
     if (req.user?.role === 'super_admin') {
       targetCompany = req.body.company || req.body.companyId || null;
-      // Super Admin cannot create users for a company - only the company itself can create its users
       if (targetCompany) {
-        return res.status(403).json({
-          success: false,
-          message: 'Super Admin cannot create users inside a company. Company users can only be created by the company itself.',
-        });
+        const compExists = await Company.findById(targetCompany);
+        if (!compExists) {
+          return res.status(404).json({
+            success: false,
+            message: 'Specified company not found',
+          });
+        }
       }
     } else {
-      targetCompany = req.companyId || req.user?.company || null;
+      targetCompany = req.companyId || req.user?.company?._id || req.user?.company || null;
+      if (!targetCompany) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: No company assigned to your account.',
+        });
+      }
+      const comp = await Company.findById(targetCompany);
+      if (!comp) {
+        return res.status(404).json({
+          success: false,
+          message: 'Company not found for your account.',
+        });
+      }
+      // Strictly enforce: If Super Admin has NOT ticked allowCompanyUserCreation, company CANNOT create users!
+      if (!comp.allowCompanyUserCreation) {
+        return res.status(403).json({
+          success: false,
+          message: 'Permission Restricted: Your company is not allowed to create users. Please contact Super Administrator to add users.',
+        });
+      }
     }
+
+    const isSuperAdmin = req.user?.role === 'super_admin';
+    const isApproved = isSuperAdmin;
+    const approvalStatus = isApproved ? 'Approved' : 'Pending Approval';
+    const activeState = isApproved ? (isActive !== undefined ? Boolean(isActive) : true) : false;
 
     const user = await User.create({
       name,
@@ -230,30 +252,35 @@ const createUser = async (req, res, next) => {
       reportingManager: reportingManager || null,
       mobile: mobile || null,
       permissions: Array.isArray(permissions) ? permissions : [],
-      isActive: isActive !== undefined ? isActive : true,
+      isActive: activeState,
+      approvalStatus: approvalStatus,
     });
 
-    // Sync to Master DB for global authentication if created in tenant context
-    try {
-      const masterConn = require('mongoose').connection;
-      if (masterConn && masterConn.readyState === 1 && targetCompany) {
-        const masterUser = await masterConn.models.User.findOne({ email: email.toLowerCase() });
-        if (!masterUser) {
-          await masterConn.models.User.create({
-            _id: user._id,
-            name,
-            email: email.toLowerCase(),
-            password,
-            role: targetRole,
-            company: targetCompany,
-            mobile: mobile || null,
-            permissions: user.permissions || [],
-            isActive: isActive !== undefined ? isActive : true,
-          });
+    // If created by Company Admin, also submit to RegistrationRequest for Super Admin approval
+    if (!isSuperAdmin) {
+      try {
+        const RegistrationRequest = require('../models/RegistrationRequest');
+        let compName = 'Company';
+        if (targetCompany) {
+          const comp = await Company.findById(targetCompany).select('name');
+          if (comp) compName = comp.name;
         }
+        await RegistrationRequest.create({
+          company: targetCompany || null,
+          name: name.trim(),
+          email: email.toLowerCase().trim(),
+          password,
+          role: targetRole,
+          roleRef: roleRef || null,
+          departmentId: department || null,
+          designationId: designation || null,
+          mobile: mobile ? mobile.trim() : '',
+          status: 'Pending Approval',
+          reason: `User creation submitted by ${compName} Admin. Awaiting Super Admin approval.`,
+        });
+      } catch (errReq) {
+        console.warn('[RegistrationRequest] Queue notice:', errReq.message);
       }
-    } catch (syncErr) {
-      console.warn('[UserSync] Master DB user sync note:', syncErr.message);
     }
 
     await user.populate([
@@ -263,9 +290,15 @@ const createUser = async (req, res, next) => {
       { path: 'roleRef', select: 'roleName roleCode permissions module' },
     ]);
 
+    const responseMsg = isSuperAdmin
+      ? `User "${user.name}" created successfully (Directly Approved).`
+      : `User "${user.name}" created successfully and submitted to Super Admin for approval.`;
+
     res.status(201).json({
       success: true,
-      message: 'User created successfully',
+      message: responseMsg,
+      isApproved,
+      approvalStatus: user.approvalStatus,
       data: {
         _id: user._id,
         name: user.name,
@@ -278,6 +311,7 @@ const createUser = async (req, res, next) => {
         mobile: user.mobile,
         permissions: user.permissions,
         isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
         createdAt: user.createdAt,
       },
     });
@@ -406,7 +440,29 @@ const updateUser = async (req, res, next) => {
       }
     }
     if (reportingManager !== undefined) user.reportingManager = reportingManager;
-    if (isActive !== undefined) user.isActive = Boolean(isActive);
+    if (isActive !== undefined) {
+      // Strictly enforce: Only Super Admin can approve / activate users or change active status
+      if (req.user?.role !== 'super_admin') {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Only Super Administrator can approve or activate user accounts.',
+        });
+      }
+      user.isActive = Boolean(isActive);
+    }
+    if (req.body.approvalStatus !== undefined) {
+      // Strictly enforce: Only Super Admin can change approval status
+      if (req.user?.role !== 'super_admin') {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Only Super Administrator can approve company users.',
+        });
+      }
+      user.approvalStatus = req.body.approvalStatus;
+      if (user.approvalStatus === 'Approved') {
+        user.isActive = true;
+      }
+    }
     if (password && password.trim()) user.password = password.trim();
     if (mobile !== undefined) user.mobile = mobile;
     if (Array.isArray(permissions)) user.permissions = permissions;
@@ -658,6 +714,96 @@ const updateUserPermissions = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Approve user account (Super Admin only)
+ * @route   PATCH /api/users/:id/approve
+ * @access  Private (Super Admin)
+ */
+const approveUser = async (req, res, next) => {
+  try {
+    if (req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Super Admin privilege required to approve users' });
+    }
+
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    user.approvalStatus = 'Approved';
+    user.isActive = true;
+    await user.save();
+
+    try {
+      const RegistrationRequest = require('../models/RegistrationRequest');
+      await RegistrationRequest.updateMany(
+        { email: user.email.toLowerCase() },
+        { status: 'Approved', approvedAt: new Date(), approvedBy: req.user._id }
+      );
+    } catch (e) { }
+
+    res.json({
+      success: true,
+      message: `User "${user.name}" approved and activated successfully!`,
+      data: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Reject user registration (Super Admin only)
+ * @route   PATCH /api/users/:id/reject
+ * @access  Private (Super Admin)
+ */
+const rejectUser = async (req, res, next) => {
+  try {
+    if (req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Super Admin privilege required to reject users' });
+    }
+
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    user.approvalStatus = 'Rejected';
+    user.isActive = false;
+    await user.save();
+
+    try {
+      const RegistrationRequest = require('../models/RegistrationRequest');
+      await RegistrationRequest.updateMany(
+        { email: user.email.toLowerCase() },
+        { status: 'Rejected', rejectionReason: req.body.reason || 'Declined by Super Administrator' }
+      );
+    } catch (e) { }
+
+    res.json({
+      success: true,
+      message: `User "${user.name}" registration was rejected.`,
+      data: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getUsers,
   getUserById,
@@ -667,4 +813,6 @@ module.exports = {
   assignRole,
   getUserPermissions,
   updateUserPermissions,
+  approveUser,
+  rejectUser,
 };

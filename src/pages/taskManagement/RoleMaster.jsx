@@ -136,6 +136,8 @@ export const RoleMaster = ({ embedded = false }) => {
     submitRegistrationRequest
   } = useTaskContext();
 
+  const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
+
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
   const validTabs = ['credentials', 'approvals', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system'];
@@ -879,6 +881,11 @@ export const RoleMaster = ({ embedded = false }) => {
         reportingManager: approvalForm.reportingManager || undefined
       };
 
+      if (!isSuperAdmin) {
+        addToast('Only Super Administrator can approve registration requests', 'error');
+        return;
+      }
+
       const res = await approveRegistrationRequest(approvalTarget.id, overrides);
       if (res?.success) {
         setShowApprovalModal(false);
@@ -893,6 +900,10 @@ export const RoleMaster = ({ embedded = false }) => {
   };
 
   const handleDeclineApproval = async (requestId, name) => {
+    if (!isSuperAdmin) {
+      addToast('Only Super Administrator can decline registration requests', 'error');
+      return;
+    }
     if (window.confirm(`Are you sure you want to decline registration for "${name}"? This request will be deleted.`)) {
       await rejectRegistrationRequest(requestId);
     }
@@ -3405,6 +3416,24 @@ export const RoleMaster = ({ embedded = false }) => {
                                       <Mail size={11} />
                                       <span>{reg.email}</span>
                                     </div>
+                                    {(reg.company?.name || reg.companyName) && (
+                                      <div style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 4,
+                                        marginTop: 3,
+                                        padding: '1px 6px',
+                                        borderRadius: 4,
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        backgroundColor: '#f0fdf4',
+                                        color: '#166534',
+                                        border: '1px solid #bbf7d0'
+                                      }}>
+                                        <Building2 size={10} />
+                                        <span>Company: {reg.company?.name || reg.companyName}</span>
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               </td>
@@ -3471,53 +3500,72 @@ export const RoleMaster = ({ embedded = false }) => {
                               {/* Actions */}
                               <td style={{ padding: '12px 18px', textAlign: 'right' }}>
                                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                  {/* Review & Approve Button */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenApprovalModal(reg)}
-                                    style={{
-                                      padding: '6px 14px',
-                                      borderRadius: 7,
-                                      border: 'none',
-                                      backgroundColor: '#059669',
-                                      color: '#ffffff',
-                                      fontSize: 12,
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 5,
-                                      boxShadow: '0 1px 3px rgba(5,150,105,0.25)',
-                                      transition: 'all 0.15s ease'
-                                    }}
-                                    title="Review details and assign department/designation to approve"
-                                  >
-                                    <CheckCircle2 size={13} />
-                                    <span>Review &amp; Approve</span>
-                                  </button>
+                                  {isSuperAdmin ? (
+                                    <>
+                                      {/* Review & Approve Button */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenApprovalModal(reg)}
+                                        style={{
+                                          padding: '6px 14px',
+                                          borderRadius: 7,
+                                          border: 'none',
+                                          backgroundColor: '#059669',
+                                          color: '#ffffff',
+                                          fontSize: 12,
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 5,
+                                          boxShadow: '0 1px 3px rgba(5,150,105,0.25)',
+                                          transition: 'all 0.15s ease'
+                                        }}
+                                        title="Review details and assign department/designation to approve"
+                                      >
+                                        <CheckCircle2 size={13} />
+                                        <span>Review &amp; Approve</span>
+                                      </button>
 
-                                  {/* Decline Button */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeclineApproval(reg.id, reg.name)}
-                                    style={{
-                                      padding: '6px 10px',
-                                      borderRadius: 7,
-                                      border: '1px solid #fecaca',
-                                      backgroundColor: '#fef2f2',
-                                      color: '#dc2626',
-                                      fontSize: 12,
-                                      fontWeight: 600,
-                                      cursor: 'pointer',
+                                      {/* Decline Button */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeclineApproval(reg.id, reg.name)}
+                                        style={{
+                                          padding: '6px 10px',
+                                          borderRadius: 7,
+                                          border: '1px solid #fecaca',
+                                          backgroundColor: '#fef2f2',
+                                          color: '#dc2626',
+                                          fontSize: 12,
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4
+                                        }}
+                                        title="Decline and remove registration request"
+                                      >
+                                        <X size={13} />
+                                        <span>Decline</span>
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span style={{
                                       display: 'inline-flex',
                                       alignItems: 'center',
-                                      gap: 4
-                                    }}
-                                    title="Decline and remove registration request"
-                                  >
-                                    <X size={13} />
-                                    <span>Decline</span>
-                                  </button>
+                                      gap: 4,
+                                      padding: '4px 10px',
+                                      borderRadius: 6,
+                                      fontSize: 11.5,
+                                      fontWeight: 600,
+                                      backgroundColor: '#fef3c7',
+                                      color: '#92400e',
+                                      border: '1px solid #fde68a'
+                                    }}>
+                                      Awaiting Super Admin Approval
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -3606,6 +3654,24 @@ export const RoleMaster = ({ embedded = false }) => {
                                     <Mail size={11} />
                                     <span>{reg.email}</span>
                                   </div>
+                                  {(reg.company?.name || reg.companyName) && (
+                                    <div style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      marginTop: 3,
+                                      padding: '1px 6px',
+                                      borderRadius: 4,
+                                      fontSize: 10.5,
+                                      fontWeight: 600,
+                                      backgroundColor: '#f0fdf4',
+                                      color: '#166534',
+                                      border: '1px solid #bbf7d0'
+                                    }}>
+                                      <Building2 size={10} />
+                                      <span>Company: {reg.company?.name || reg.companyName}</span>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                               <span style={{

@@ -84,6 +84,12 @@ const companySchema = new mongoose.Schema(
       default: false,
     },
 
+    // User creation permission: if true, company admin can create users; if false, only Super Admin can create users
+    allowCompanyUserCreation: {
+      type: Boolean,
+      default: false,
+    },
+
     adminUser: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

@@ -9,6 +9,8 @@ const {
   deleteCompany,
   getCompanyUsers,
   createCompanyUser,
+  approveCompanyUser,
+  rejectCompanyUser,
   getCompanyTasks,
   getCompanyReports,
   testDbConnection,
@@ -42,6 +44,9 @@ router.patch('/:id/status', requireSuperAdmin, toggleCompanyStatus);
 router.route('/:id/users')
   .get(getCompanyUsers)
   .post(createCompanyUser);
+
+router.patch('/:id/users/:userId/approve', requireSuperAdmin, approveCompanyUser);
+router.patch('/:id/users/:userId/reject', requireSuperAdmin, rejectCompanyUser);
 
 // Company-wise Tasks & Reports
 router.get('/:id/tasks', getCompanyTasks);

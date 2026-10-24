@@ -125,10 +125,10 @@ export function TaskProvider({ children }) {
     }
   }, []);
 
-  // Load registration requests once for admin
+  // Load registration requests once for admin / super_admin
   useEffect(() => {
     const role = currentUser?.role || currentUser?.backendRole;
-    if (!currentUser || (role !== 'admin')) return;
+    if (!currentUser || (role !== 'admin' && role !== 'super_admin')) return;
     fetchPendingRegistrations();
   }, [currentUser, fetchPendingRegistrations]);
 

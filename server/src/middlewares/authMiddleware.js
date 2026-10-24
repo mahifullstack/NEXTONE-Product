@@ -45,7 +45,7 @@ const authenticate = async (req, res, next) => {
   try {
     const user = await User.findById(decoded.id)
       .select('-password')
-      .populate('company', 'name email mobile isActive startDate endDate mongoDbIdentifier mongoDbUri cloudinaryCloudName')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier mongoDbUri')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
@@ -55,6 +55,15 @@ const authenticate = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'User belonging to this token no longer exists',
+      });
+    }
+
+    // STRICT SECURITY: Non-super_admin users MUST be approved by Super Admin
+    if (user.role !== 'super_admin' && user.approvalStatus !== 'Approved') {
+      return res.status(403).json({
+        success: false,
+        isPendingApproval: user.approvalStatus === 'Pending Approval',
+        message: 'Your account is pending Super Administrator approval. You cannot access the system until Super Admin approves.',
       });
     }
 
@@ -110,26 +119,6 @@ const authenticate = async (req, res, next) => {
     }
 
     req.user = user;
-
-    // Route to Company Tenant MongoDB connection if company has a custom mongoDbUri
-    const { getTenantConnection, tenantStorage } = require('../config/tenantManager');
-    const tenantUri = user.company?.mongoDbUri?.trim();
-
-    if (tenantUri) {
-      try {
-        const tenantConnection = await getTenantConnection(tenantUri);
-        return tenantStorage.run(
-          { tenantConnection, companyId: user.company._id, company: user.company },
-          () => next()
-        );
-      } catch (connErr) {
-        console.error(`[Auth] Failed to route to tenant database (${tenantUri}):`, connErr.message);
-        return res.status(503).json({
-          success: false,
-          message: `Unable to connect to company database: ${connErr.message}. Please check company database configuration or network access.`,
-        });
-      }
-    }
 
     return next();
   } catch (dbError) {

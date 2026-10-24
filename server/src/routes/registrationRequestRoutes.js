@@ -21,7 +21,7 @@ router
   .get(authenticate, getRegistrationRequestById)
   .delete(authenticate, authorize('admin'), deleteRegistrationRequest);
 
-router.post('/:id/approve', authenticate, authorize('admin'), approveRegistrationRequest);
-router.post('/:id/reject', authenticate, authorize('admin'), rejectRegistrationRequest);
+router.post('/:id/approve', authenticate, authorize('super_admin'), approveRegistrationRequest);
+router.post('/:id/reject', authenticate, authorize('super_admin'), rejectRegistrationRequest);
 
 module.exports = router;

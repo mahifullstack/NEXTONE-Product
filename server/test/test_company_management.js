@@ -52,7 +52,7 @@ async function runTests() {
   const superAdminLogin = await fetchJson('/auth/login', {
     method: 'POST',
     body: JSON.stringify({
-      identifier: 'admin@nextone.com',
+      identifier: 'admin@nexton.com',
       password: 'adminPassword123',
     }),
   });
