@@ -1,5 +1,5 @@
 /**
- * NILTONE — Colour Inventory Management API Client
+ * NEXTON — Colour Inventory Management API Client
  * Fully aligned with backend (/api/colour-inventory) controller and models:
  * - Colour Master (CRUD, status, batch details)
  * - Stock Receiving & Batches (/batches/receive, /batches, /batches/:id, /batches/:id/transactions)

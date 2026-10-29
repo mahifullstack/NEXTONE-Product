@@ -5,7 +5,7 @@ import path from 'path';
 // Vite configuration for NEXTONE-PRODUCT Task Management Module
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const backendTarget = env.VITE_BACKEND_URL || 'http://127.0.0.1:5000';
+  const backendTarget = env.VITE_BACKEND_URL || 'http://127.0.0.1:5001';
 
   return {
     plugins: [react()],

@@ -5,7 +5,7 @@ export const USERS = [
   {
     id: 1,
     name: 'Rajesh Mehta',
-    email: 'admin@niltone.com',
+    email: 'admin@nexton.com',
     password: 'adminPassword123',
     role: 'admin',
     backendRole: 'admin',
@@ -26,8 +26,8 @@ export const USERS = [
   {
     id: 2,
     name: 'Priya Sharma',
-    email: 'manager@niltone.com',
-    aliasEmail: 'salesmanager@niltone.com',
+    email: 'manager@nexton.com',
+    aliasEmail: 'salesmanager@nexton.com',
     password: 'managerPassword123',
     role: 'manager',
     backendRole: 'sales_manager',
@@ -49,8 +49,8 @@ export const USERS = [
   {
     id: 3,
     name: 'Rahul Sharma',
-    email: 'executive@niltone.com',
-    aliasEmail: 'salesexecutive@niltone.com',
+    email: 'executive@nexton.com',
+    aliasEmail: 'salesexecutive@nexton.com',
     password: 'executivePassword123',
     role: 'user',
     backendRole: 'sales_executive',
@@ -75,7 +75,7 @@ export const USERS = [
   {
     id: 4,
     name: 'Priya Patel',
-    email: 'priya.patel@niltone.com',
+    email: 'priya.patel@nexton.com',
     role: 'user',
     roleLabel: 'Procurement Specialist',
     designation: 'Procurement & Inventory Officer',
@@ -97,7 +97,7 @@ export const USERS = [
   {
     id: 5,
     name: 'Amit Verma',
-    email: 'amit.verma@niltone.com',
+    email: 'amit.verma@nexton.com',
     role: 'user',
     roleLabel: 'Safety & Quality Inspector',
     designation: 'Field Inspection Engineer',

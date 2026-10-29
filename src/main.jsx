@@ -47,6 +47,6 @@ if (typeof window !== 'undefined') {
 
 
 const container = document.getElementById('root');
-if (!container) throw new Error('[Niltone] Root element #root not found in document.');
+if (!container) throw new Error('[Nexton] Root element #root not found in document.');
 
 createRoot(container).render(<App />);

@@ -88,6 +88,7 @@ const createHoliday = async (req, res, next) => {
       scope: effectiveScope,
       applicableUsers: effectiveScope === 'specific_users' ? applicableUsers : [],
       taskRule: taskRule || 'move_to_next_working_day',
+      company: req.companyId || req.user?.company || req.body.companyId || null,
     });
 
     res.status(201).json({
@@ -128,6 +129,10 @@ const getHolidays = async (req, res, next) => {
           holidayType: { $ne: 'FIXED_YEARLY' },
         };
         if (effectiveScope) oneTimeQuery.scope = effectiveScope;
+        const targetComp = req.companyId || req.user?.company || req.query.companyId;
+        if (targetComp) {
+          oneTimeQuery.$or = [{ company: targetComp }, { company: null }];
+        }
 
         const oneTimeHolidays = await HolidayCalendar.find(oneTimeQuery)
           .populate('applicableUsers', 'name email role')
@@ -143,6 +148,9 @@ const getHolidays = async (req, res, next) => {
         };
         if (effectiveScope) fixedQuery.scope = effectiveScope;
         if (monthNum) fixedQuery.month = monthNum;
+        if (targetComp) {
+          fixedQuery.$or = [{ company: targetComp }, { company: null }];
+        }
 
         const fixedHolidays = await HolidayCalendar.find(fixedQuery)
           .populate('applicableUsers', 'name email role')

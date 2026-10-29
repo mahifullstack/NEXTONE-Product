@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 
 /**
@@ -70,11 +71,19 @@ const scopeTasksByRole = async (req, res, next) => {
     }
 
     const role = (user.role || '').toLowerCase();
-    const companyId = req.companyId || user.company;
-    const companyFilter = companyId ? { company: companyId } : {};
+    const rawCompanyId = req.companyId || user.company;
+    let companyFilter = {};
+    if (rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId)) {
+      companyFilter = { company: new mongoose.Types.ObjectId(rawCompanyId) };
+    }
 
     if (role === 'super_admin') {
-      req.taskScope = req.query.companyId ? { company: req.query.companyId } : {};
+      const targetCompany = req.companyId || req.query.companyId;
+      if (targetCompany && mongoose.Types.ObjectId.isValid(targetCompany)) {
+        req.taskScope = { company: new mongoose.Types.ObjectId(targetCompany) };
+      } else {
+        req.taskScope = {};
+      }
       return next();
     }
 
@@ -83,11 +92,36 @@ const scopeTasksByRole = async (req, res, next) => {
       return next();
     }
 
-    if (role === 'manager' || role === 'sales_manager') {
-      // Find all team members reporting to this manager within same company
-      const teamMembers = await User.find({ reportingManager: user._id, isActive: true, ...companyFilter }).select('_id');
+    if (role === 'manager' || role === 'sales_manager' || user.isHod) {
+      // Find all team members reporting to this manager or belonging to departments managed by this HOD
+      let deptUserIds = [];
+      try {
+        const Department = require('../models/Department');
+        const managedDepts = await Department.find({
+          $or: [{ hodId: user._id }, { hod: user._id }],
+          ...companyFilter,
+        }).select('_id users');
+        const deptIds = managedDepts.map((d) => d._id);
+        const directUsers = managedDepts.flatMap((d) => d.users || []);
+        const usersInDepts = await User.find({
+          $or: [{ departmentIds: { $in: deptIds } }, { department: { $in: deptIds } }],
+          ...companyFilter,
+        }).select('_id');
+        deptUserIds = [...directUsers, ...usersInDepts.map((u) => u._id)];
+      } catch (e) {
+        console.warn('[scopeTasksByRole] HOD lookup notice:', e.message);
+      }
+
+      const teamMembers = await User.find({
+        $or: [
+          { reportingManager: user._id },
+          { _id: { $in: deptUserIds } },
+        ],
+        isActive: true,
+        ...companyFilter,
+      }).select('_id');
       const teamMemberIds = teamMembers.map((m) => m._id);
-      teamMemberIds.push(user._id); // Include manager's own tasks
+      teamMemberIds.push(user._id); // Include manager's/HOD's own tasks
 
       req.teamMemberIds = teamMemberIds;
       req.taskScope = {

@@ -1146,7 +1146,168 @@ export const CompanyDirectory = () => {
                 </div>
               </div>
 
-              {/* Section 4: Company User Creation Permission */}
+              {/* Section 4: MongoDB Connection URL */}
+              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                  <h4 style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Database size={16} color={BRAND} />
+                    <span>4. MongoDB Connection URL</span>
+                  </h4>
+                  {formData.mongoDbUri?.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleTestMongoConnection}
+                      disabled={isTestingDb}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        backgroundColor: '#f1f5f9',
+                        color: BRAND,
+                        border: `1px solid ${BRAND}40`,
+                        borderRadius: 6,
+                        cursor: isTestingDb ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                      }}
+                    >
+                      {isTestingDb ? <RefreshCw size={12} className="spin" /> : <CheckCircle2 size={12} />}
+                      <span>{isTestingDb ? 'Testing Connection...' : 'Test Connection'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                      MongoDB Connection URI / URL
+                    </label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showDbPassword ? 'text' : 'password'}
+                        name="tenant_mongo_uri"
+                        id="tenant_mongo_uri"
+                        autoComplete="new-password"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck="false"
+                        data-lpignore="true"
+                        data-form-type="other"
+                        value={formData.mongoDbUri}
+                        onChange={(e) => {
+                          setFormData({ ...formData, mongoDbUri: e.target.value, mongoDbIdentifier: e.target.value });
+                          setDbTestResult(null);
+                        }}
+                        placeholder="e.g., mongodb+srv://username:password@cluster0.abcde.mongodb.net/company_db"
+                        style={{
+                          width: '100%',
+                          padding: '9px 36px 9px 12px',
+                          borderRadius: 8,
+                          border: dbTestResult?.success ? '1.5px solid #10b981' : dbTestResult?.success === false ? '1.5px solid #ef4444' : '1px solid #cbd5e1',
+                          fontSize: '13.5px',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box',
+                          backgroundColor: '#ffffff',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowDbPassword(!showDbPassword)}
+                        style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                        title={showDbPassword ? 'Hide URI' : 'Show URI'}
+                      >
+                        {showDbPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                    Enter this company's MongoDB connection string. All tasks, users, and module records for this company will be saved directly into this database. Super Admin data remains in master environment database.
+                  </span>
+
+                  {dbTestResult && (
+                    <div
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 6,
+                        fontSize: '12px',
+                        fontWeight: 500,
+                        backgroundColor: dbTestResult.success ? '#ecfdf5' : '#fef2f2',
+                        color: dbTestResult.success ? '#047857' : '#b91c1c',
+                        border: dbTestResult.success ? '1px solid #a7f3d0' : '1px solid #fecaca',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      {dbTestResult.success ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+                      <span>{dbTestResult.message}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 5: Cloudinary Storage Credentials */}
+              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                <h4 style={{ margin: '0 0 12px 0', fontSize: '13.5px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Cloud size={16} color={BRAND} />
+                  <span>5. Cloudinary Storage Configuration</span>
+                </h4>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '14px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>CLOUDINARY_CLOUD_NAME</label>
+                    <input
+                      type="text"
+                      name="comp_cld_name"
+                      autoComplete="off"
+                      value={formData.cloudinaryCloudName}
+                      onChange={(e) => setFormData({ ...formData, cloudinaryCloudName: e.target.value })}
+                      placeholder="e.g., djn7ivlo7"
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>CLOUDINARY_API_KEY</label>
+                    <input
+                      type="text"
+                      name="comp_cld_key"
+                      autoComplete="off"
+                      value={formData.cloudinaryApiKey}
+                      onChange={(e) => setFormData({ ...formData, cloudinaryApiKey: e.target.value })}
+                      placeholder="e.g., 278376822492173"
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>CLOUDINARY_API_SECRET</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showCloudinarySecret ? 'text' : 'password'}
+                        name="comp_cld_secret"
+                        autoComplete="new-password"
+                        data-lpignore="true"
+                        data-form-type="other"
+                        value={formData.cloudinaryApiSecret}
+                        onChange={(e) => setFormData({ ...formData, cloudinaryApiSecret: e.target.value })}
+                        placeholder="••••••••••••••••"
+                        style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCloudinarySecret(!showCloudinarySecret)}
+                        style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                      >
+                        {showCloudinarySecret ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 6: Company User Creation Permission */}
               <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
                 <div style={{
                   padding: '14px 16px',

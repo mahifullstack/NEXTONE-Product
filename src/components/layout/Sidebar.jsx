@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, CalendarClock, FileCheck, ShoppingBag,
@@ -6,10 +6,11 @@ import {
   ChevronRight, ChevronLeft, ChevronDown, Layers, Award, PlusCircle,
   LogOut, FolderLock, Settings, TrendingDown, ClipboardList, ShieldCheck,
   Briefcase, X, Shield, Package, Truck, Flame, Box, QrCode, Factory, CheckSquare, Building, History,
-  MessageSquare, MapPin, Thermometer, FlaskConical
+  MessageSquare, MapPin, Thermometer, FlaskConical, Search, RotateCcw, Building2, Check, ArrowRight
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { hasModuleAccess, checkUserPermission } from '../../utils/permissions.js';
+import { companyApi } from '../../utils/api.js';
 import logoImg from '../../assets/images.png';
 
 const BRAND = '#2E6FA0';
@@ -21,7 +22,20 @@ const MODULE_CONFIG = [
 export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, setIsMobileOpen }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentUser, tasks = [], logout, checkPermission, pendingRegistrations = [], rolePermissions, userPermissions, designationPermissions } = useTaskContext();
+  const {
+    currentUser,
+    tasks = [],
+    logout,
+    checkPermission,
+    pendingRegistrations = [],
+    rolePermissions,
+    userPermissions,
+    designationPermissions,
+    activeCompanyContext,
+    selectCompanyContext,
+    clearCompanyContext,
+    openCompanySearchModal
+  } = useTaskContext();
 
   // User & Role
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
@@ -53,7 +67,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     return checkPermission ? checkPermission(permKey) : checkUserPermission(currentUser, permKey, rolePermissions, userPermissions, designationPermissions);
   };
 
-  // 1. Task Items - All task management modules for authenticated users
+  // 1. Task Items - All task management modules
   const taskMenuItems = useMemo(() => {
     return [
       { id: 'task-dash', to: '/tasks/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
@@ -66,9 +80,11 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
   }, [pendingCount, myPendingCount]);
 
   // Available modules: Task Management only
+  // Super Admin only sees Task Management when an activeCompanyContext is chosen!
+  const showTaskManagement = !isSuperAdmin || Boolean(activeCompanyContext);
   const availableModules = useMemo(() => {
-    return taskMenuItems.length > 0 ? MODULE_CONFIG : [];
-  }, [taskMenuItems]);
+    return showTaskManagement && taskMenuItems.length > 0 ? MODULE_CONFIG : [];
+  }, [showTaskManagement, taskMenuItems]);
 
   const isItemActive = (item) => {
     if (!item || !item.to) return false;
@@ -189,11 +205,15 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
             <div
               style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
               onClick={() => {
-                navigate('/tasks/dashboard');
+                if (isSuperAdmin && !activeCompanyContext) {
+                  navigate('/tasks/companies');
+                } else {
+                  navigate('/tasks/dashboard');
+                }
                 setIsMobileOpen?.(false);
               }}
             >
-              <img src={logoImg} alt="Nexton Logo" className="niltone-logo-img" style={{ height: 42, maxWidth: 175, objectFit: 'contain' }} />
+              <img src={logoImg} alt="Nexton Logo" className="nexton-logo-img" style={{ height: 42, maxWidth: 175, objectFit: 'contain' }} />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
@@ -217,9 +237,15 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
         ) : (
           <>
             <div
-              onClick={() => setIsCollapsed(false)}
+              onClick={() => {
+                if (isSuperAdmin && !activeCompanyContext) {
+                  navigate('/tasks/companies');
+                } else {
+                  setIsCollapsed(false);
+                }
+              }}
               style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              title="Expand Sidebar"
+              title="Nexton"
             >
               <img src={logoImg} alt="Nexton" style={{ maxWidth: 46, height: 32, objectFit: 'contain' }} />
             </div>
@@ -240,6 +266,116 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
       <div className="landify-sidebar-nav" style={{ overflowY: 'auto', flex: 1, padding: '12px 10px' }}>
         {!isCollapsed ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+
+            {/* ── Super Admin: Company Workspace Selector / Active Company Banner ── */}
+            {isSuperAdmin && (
+              <div style={{ marginBottom: 10 }}>
+                {activeCompanyContext ? (
+                  <div style={{
+                    background: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 8,
+                    padding: '6px 9px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6
+                  }}>
+                    <div
+                      onClick={openCompanySearchModal}
+                      style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, cursor: 'pointer', flex: 1 }}
+                      title={`Active: ${activeCompanyContext.name} (Click to switch)`}
+                    >
+                      <div style={{
+                        width: 22, height: 22, borderRadius: 5,
+                        background: '#2563eb', color: '#ffffff',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: 11, fontWeight: 700, flexShrink: 0
+                      }}>
+                        {(activeCompanyContext.name || 'C').charAt(0).toUpperCase()}
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{
+                          fontSize: 12, fontWeight: 700, color: '#0f172a',
+                          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+                        }}>
+                          {activeCompanyContext.name}
+                        </div>
+                        <div style={{ fontSize: 9.5, color: '#2563eb', fontWeight: 600 }}>
+                          Company Active
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await clearCompanyContext();
+                        navigate('/tasks/companies');
+                      }}
+                      title="Exit company workspace"
+                      style={{
+                        width: 20, height: 20, borderRadius: 4,
+                        border: 'none', background: '#fee2e2', color: '#dc2626',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        cursor: 'pointer', flexShrink: 0
+                      }}
+                    >
+                      <X size={12} strokeWidth={2.5} />
+                    </button>
+                  </div>
+                ) : (
+                  /* Clean, simple search button that opens Center Search Modal */
+                  <button
+                    type="button"
+                    onClick={openCompanySearchModal}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '7px 10px',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 8,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.15s ease',
+                      color: '#64748b'
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.borderColor = BRAND;
+                      e.currentTarget.style.background = '#ffffff';
+                      e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.04)';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.borderColor = '#e2e8f0';
+                      e.currentTarget.style.background = '#f8fafc';
+                      e.currentTarget.style.boxShadow = 'none';
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                      <Search size={14} color="#64748b" />
+                      <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>
+                        Search company...
+                      </span>
+                    </div>
+                    <kbd style={{
+                      fontSize: 10,
+                      fontWeight: 600,
+                      background: '#e2e8f0',
+                      color: '#64748b',
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                      fontFamily: 'inherit'
+                    }}>
+                      Ctrl K
+                    </kbd>
+                  </button>
+                )}
+              </div>
+            )}
+
             {availableModules.map(mod => {
               const Icon = mod.icon;
               const isActive = activeModuleId === mod.id;
@@ -330,7 +466,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
 
             {/* Enterprise / User Management Section */}
             {isSuperAdmin ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: activeCompanyContext ? 10 : 2 }}>
                 <div style={{
                   padding: '6px 8px 2px',
                   fontSize: 10,
@@ -339,7 +475,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   letterSpacing: '0.06em',
                   textTransform: 'uppercase'
                 }}>
-                  Enterprise Management
+                  Company Management
                 </div>
                 <ul className="nav-item-list" style={{ padding: 0, margin: 0, listStyle: 'none' }}>
                   {renderNavItem({
@@ -349,6 +485,15 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                     icon: Building,
                     color: BRAND
                   }, BRAND)}
+                  {activeCompanyContext && (
+                    renderNavItem({
+                      id: 'company-users',
+                      to: '/tasks/users',
+                      label: `${activeCompanyContext.name} Users`,
+                      icon: Users,
+                      color: BRAND
+                    }, BRAND)
+                  )}
                 </ul>
               </div>
             ) : (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
@@ -378,6 +523,29 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
         ) : (
           /* Collapsed View Icons */
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+            {isSuperAdmin && (
+              <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  onClick={openCompanySearchModal}
+                  title={activeCompanyContext ? `Active: ${activeCompanyContext.name} (Click to switch)` : "Search Company Workspace"}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 10,
+                    border: activeCompanyContext ? '1.5px solid #2563eb' : '1.5px dashed #cbd5e1',
+                    backgroundColor: activeCompanyContext ? '#eff6ff' : '#f8fafc',
+                    color: activeCompanyContext ? '#2563eb' : '#64748b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {activeCompanyContext ? <Building size={18} /> : <Search size={16} />}
+                </button>
+              </div>
+            )}
             {availableModules.map(mod => {
               const Icon = mod.icon;
               const isActive = activeModuleId === mod.id;
@@ -466,6 +634,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
         )}
       </div>
 
+
       {/* ── Footer: User Profile + Logout ── */}
       <div className="landify-sidebar-footer">
         {!isCollapsed ? (
@@ -525,7 +694,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   }}
                   title={currentUser?.email || ''}
                 >
-                  {currentUser?.email || 'admin@niltone.com'}
+                  {currentUser?.email || 'admin@nexton.com'}
                 </div>
               </div>
             </div>

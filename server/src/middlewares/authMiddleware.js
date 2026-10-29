@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Company = require('../models/Company');
+const { withTenantContext } = require('../config/tenantManager');
 
 const DEFAULT_JWT_SECRET = 'super_secret_jwt_key_task_mgmt_2026_secure';
 
@@ -115,10 +117,26 @@ const authenticate = async (req, res, next) => {
       const headerCompanyId = req.headers['x-company-id'] || req.query.companyId;
       if (headerCompanyId && /^[0-9a-fA-F]{24}$/.test(headerCompanyId)) {
         req.companyId = headerCompanyId;
+        user.company = headerCompanyId;
       }
     }
 
     req.user = user;
+
+    // Multi-tenant per-company MongoDB connection routing
+    let targetMongoUri = (user.company && typeof user.company === "object") ? user.company.mongoDbUri : null;
+    if (!targetMongoUri && req.companyId && user.role === 'super_admin') {
+      try {
+        const tenantComp = await Company.findById(req.companyId).select('mongoDbUri');
+        if (tenantComp?.mongoDbUri) {
+          targetMongoUri = tenantComp.mongoDbUri;
+        }
+      } catch (e) { }
+    }
+
+    if (targetMongoUri && typeof targetMongoUri === 'string' && targetMongoUri.trim()) {
+      return withTenantContext(targetMongoUri.trim(), () => next());
+    }
 
     return next();
   } catch (dbError) {

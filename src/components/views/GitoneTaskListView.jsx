@@ -126,7 +126,7 @@ export const GitoneTaskListView = () => {
           </div>
           <div>
             <h1 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
-              Niltone Daily Task Execution Checklist
+              Nexton Daily Task Execution Checklist
             </h1>
             <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#64748b' }}>
               Operational checklist · Update status &amp; click Submit to register completion in real-time

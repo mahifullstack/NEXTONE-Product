@@ -165,7 +165,7 @@ const productionPlanPaths = {
         'Directly queries Module 10 Inbound Challans matching targetColour with live availableQty (acceptedQty - reservedQty > 0). Zero duplication.',
       security: [{ bearerAuth: [] }],
       parameters: [
-        { name: 'targetColour', in: 'query', schema: { type: 'string' }, description: 'Target Niltone Colour Code (e.g. NILTON4)' },
+        { name: 'targetColour', in: 'query', schema: { type: 'string' }, description: 'Target Nexton Colour Code (e.g. NILTON4)' },
         { name: 'planningBy', in: 'query', schema: { type: 'string' }, description: 'CUSTOMER, ITEM, or COLOUR' },
         { name: 'customerId', in: 'query', schema: { type: 'string' }, description: 'Customer ID filter' },
         { name: 'itemId', in: 'query', schema: { type: 'string' }, description: 'Item name substring filter' },
@@ -189,7 +189,7 @@ const productionPlanPaths = {
                         challanNo: { type: 'string' },
                         customerName: { type: 'string' },
                         item: { type: 'string' },
-                        niltoneColourCode: { type: 'string' },
+                        nextonColourCode: { type: 'string' },
                         materialCategory: { type: 'string' },
                         pretreatmentReq: { type: 'boolean' },
                         acceptedQty: { type: 'number' },

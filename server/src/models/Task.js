@@ -164,6 +164,22 @@ const taskSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    reminderConfig: {
+      enabled: { type: Boolean, default: true },
+      daysBefore: { type: Number, default: 1 },
+      sentAt: { type: Date, default: null },
+      isSent: { type: Boolean, default: false },
+    },
+    reminderHistory: [
+      {
+        sentAt: { type: Date, default: Date.now },
+        recipientEmail: { type: String, default: null },
+        recipientName: { type: String, default: null },
+        reminderType: { type: String, default: 'due_date_reminder' },
+        status: { type: String, default: 'sent' },
+        messageId: { type: String, default: null },
+      },
+    ],
   },
   {
     timestamps: true,

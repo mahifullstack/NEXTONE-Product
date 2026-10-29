@@ -14,12 +14,19 @@ const {
   getCompanyTasks,
   getCompanyReports,
   testDbConnection,
+  getCompanyDepartments,
+  createCompanyDepartment,
+  getCompanyHods,
+  getCompanyPublicInfo,
 } = require('../controllers/companyController');
 const { authenticate, requireSuperAdmin } = require('../middlewares/authMiddleware');
 
 const router = express.Router();
 
-// All company routes require authentication
+// Public route to resolve company portal branding by identifier / domain
+router.get('/public/:identifier', getCompanyPublicInfo);
+
+// All subsequent company routes require authentication
 router.use(authenticate);
 
 // Test MongoDB connection
@@ -47,6 +54,13 @@ router.route('/:id/users')
 
 router.patch('/:id/users/:userId/approve', requireSuperAdmin, approveCompanyUser);
 router.patch('/:id/users/:userId/reject', requireSuperAdmin, rejectCompanyUser);
+
+// Company-wise Departments & HODs
+router.route('/:id/departments')
+  .get(getCompanyDepartments)
+  .post(createCompanyDepartment);
+
+router.get('/:id/hods', getCompanyHods);
 
 // Company-wise Tasks & Reports
 router.get('/:id/tasks', getCompanyTasks);

@@ -12,8 +12,8 @@ const buildReportMatch = (req, dateField = 'dueDate', additionalMatch = {}) => {
 
   if (req.user?.role !== 'super_admin' && req.user?.company) {
     match.company = req.user.company;
-  } else if (req.query.companyId && mongoose.Types.ObjectId.isValid(req.query.companyId)) {
-    match.company = new mongoose.Types.ObjectId(req.query.companyId);
+  } else if ((req.companyId || req.query.companyId) && mongoose.Types.ObjectId.isValid(req.companyId || req.query.companyId)) {
+    match.company = new mongoose.Types.ObjectId(req.companyId || req.query.companyId);
   }
 
   if (dateFrom || dateTo) {

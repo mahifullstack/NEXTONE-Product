@@ -114,7 +114,7 @@ const resolvePdfUrl = (urlOrPublicId) => {
  */
 const uploadBufferToCloudinary = (buffer, originalname = 'file', folder = null) => {
   return new Promise((resolve, reject) => {
-    const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'niltone/task-proof';
+    const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'nexton/task-proof';
     const ext = path.extname(originalname);
     const basename = path.basename(originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -164,7 +164,7 @@ const uploadBufferToCloudinary = (buffer, originalname = 'file', folder = null) 
  * @returns {Promise<Object>}
  */
 const uploadFilePathToCloudinary = async (filePath, folder = null, cleanUp = true) => {
-  const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'niltone/task-proof';
+  const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'nexton/task-proof';
   try {
     const result = await cloudinary.uploader.upload(filePath, {
       folder: targetFolder,
@@ -286,7 +286,7 @@ const uploadBase64ToCloudinary = async (base64String, folder = null, filename = 
   }
 
   ensureCloudinaryConfig();
-  const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'niltone/task-proof';
+  const targetFolder = folder || process.env.CLOUDINARY_FOLDER || 'nexton/task-proof';
 
   let payload = base64String.trim();
   if (!payload.startsWith('data:')) {

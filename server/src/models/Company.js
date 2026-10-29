@@ -78,6 +78,19 @@ const companySchema = new mongoose.Schema(
     cloudinaryApiKey: { type: String, trim: true, default: '' },
     cloudinaryApiSecret: { type: String, default: '', select: false },
 
+    // Cloudflare & Custom Domain / Link Mapping
+    customDomain: { type: String, trim: true, default: '' },
+    companyLink: { type: String, trim: true, default: '' },
+    cloudflareDnsRecordId: { type: String, trim: true, default: '' },
+
+    // Subscription Expiration Reminder Tracking (30, 15, 7, 1 days before expiry)
+    subscriptionRemindersSent: {
+      d30: { type: Boolean, default: false },
+      d15: { type: Boolean, default: false },
+      d7: { type: Boolean, default: false },
+      d1: { type: Boolean, default: false },
+    },
+
     // User visibility control for tenant
     hideUsers: {
       type: Boolean,
@@ -181,4 +194,8 @@ companySchema.methods.checkValidity = function () {
   return { isValid: true };
 };
 
+const { registerSchema } = require('../config/tenantManager');
+registerSchema('Company', companySchema);
+
 module.exports = mongoose.model('Company', companySchema);
+

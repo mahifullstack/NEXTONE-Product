@@ -43,7 +43,7 @@ const swaggerDocument = {
           },
           "email": {
             "type": "string",
-            "example": "salesexecutive@niltone.com"
+            "example": "salesexecutive@nexton.com"
           },
           "role": {
             "type": "string",
@@ -501,7 +501,7 @@ const swaggerDocument = {
               },
               "email": {
                 "type": "string",
-                "example": "ramesh@niltone.com"
+                "example": "ramesh@nexton.com"
               },
               "role": {
                 "type": "string",
@@ -523,7 +523,7 @@ const swaggerDocument = {
                 },
                 "email": {
                   "type": "string",
-                  "example": "suresh@niltone.com"
+                  "example": "suresh@nexton.com"
                 },
                 "role": {
                   "type": "string",
@@ -561,7 +561,7 @@ const swaggerDocument = {
             "type": "string",
             "example": "Curtain Wall Section 65mm"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "RAL 7016 Anthracite Grey"
           },
@@ -793,7 +793,7 @@ const swaggerDocument = {
               },
               "email": {
                 "type": "string",
-                "example": "admin@niltone.com"
+                "example": "admin@nexton.com"
               },
               "role": {
                 "type": "string",
@@ -813,7 +813,7 @@ const swaggerDocument = {
               },
               "email": {
                 "type": "string",
-                "example": "admin@niltone.com"
+                "example": "admin@nexton.com"
               },
               "role": {
                 "type": "string",
@@ -857,10 +857,10 @@ const swaggerDocument = {
             "type": "string",
             "example": "C-001"
           },
-          "niltoneCode": {
+          "nextonCode": {
             "type": "string",
             "example": "NILTON1",
-            "description": "Internal Niltone Code linked to customerCode (e.g. C-001 -> NILTON1)"
+            "description": "Internal Nexton Code linked to customerCode (e.g. C-001 -> NILTON1)"
           },
           "customerName": {
             "type": "string",
@@ -962,7 +962,7 @@ const swaggerDocument = {
               },
               "email": {
                 "type": "string",
-                "example": "admin@niltone.com"
+                "example": "admin@nexton.com"
               },
               "role": {
                 "type": "string",
@@ -1164,10 +1164,10 @@ const swaggerDocument = {
                   "example": "NIC.1004",
                   "description": "Customer Colour Code"
                 },
-                "niltoneColourCode": {
+                "nextonColourCode": {
                   "type": "string",
                   "example": "NILTON4",
-                  "description": "Niltone Colour code"
+                  "description": "Nexton Colour code"
                 },
                 "description": {
                   "type": "string",
@@ -1428,7 +1428,7 @@ const swaggerDocument = {
             "type": "string",
             "example": "NIC.1004"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "NILTON4"
           },
@@ -1592,7 +1592,7 @@ const swaggerDocument = {
             "type": "string",
             "example": "RAL 9016"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "NIL-WHT-01"
           },
@@ -2223,10 +2223,10 @@ const swaggerDocument = {
             "type": "string",
             "example": "MR-2026-0001"
           },
-          "niltoneChallanNo": {
+          "nextonChallanNo": {
             "type": "string",
             "example": "MR-2026-0001",
-            "description": "Internal Niltone Challan / Receiving sequence number"
+            "description": "Internal Nexton Challan / Receiving sequence number"
           },
           "receivingDatetime": {
             "type": "string",
@@ -2586,7 +2586,7 @@ const swaggerDocument = {
             "type": "string",
             "example": "CMT TWIN SASH OUTER 85MM X 45MM 3001"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "NILTON4"
           },
@@ -4354,7 +4354,7 @@ const swaggerDocument = {
               "type": "string"
             },
             "example": [
-              "https://res.cloudinary.com/niltone/image/upload/v1/dispatch/loaded_truck_1.jpg"
+              "https://res.cloudinary.com/nexton/image/upload/v1/dispatch/loaded_truck_1.jpg"
             ]
           },
           "remarks": {
@@ -4592,7 +4592,7 @@ const swaggerDocument = {
               "type": "string"
             },
             "example": [
-              "https://res.cloudinary.com/niltone/image/upload/v1/receipts/rec_01.pdf"
+              "https://res.cloudinary.com/nexton/image/upload/v1/receipts/rec_01.pdf"
             ]
           },
           "paymentImages": {
@@ -4601,7 +4601,7 @@ const swaggerDocument = {
               "type": "string"
             },
             "example": [
-              "https://res.cloudinary.com/niltone/image/upload/v1/receipts/cheque_photo_01.jpg"
+              "https://res.cloudinary.com/nexton/image/upload/v1/receipts/cheque_photo_01.jpg"
             ]
           },
           "remarks": {
@@ -5315,7 +5315,7 @@ const swaggerDocument = {
               },
               "email": {
                 "type": "string",
-                "example": "ghanshyam@niltone.com"
+                "example": "ghanshyam@nexton.com"
               },
               "role": {
                 "type": "string",
@@ -5451,7 +5451,7 @@ const swaggerDocument = {
           },
           "fileUrl": {
             "type": "string",
-            "example": "https://res.cloudinary.com/djn7ivlo7/image/upload/v1789366229/niltone/customer-docs/GST_1789366229.pdf"
+            "example": "https://res.cloudinary.com/djn7ivlo7/image/upload/v1789366229/nexton/customer-docs/GST_1789366229.pdf"
           },
           "fileType": {
             "type": "string",
@@ -5463,7 +5463,7 @@ const swaggerDocument = {
           },
           "publicId": {
             "type": "string",
-            "example": "niltone/customer-docs/GST_1789366229"
+            "example": "nexton/customer-docs/GST_1789366229"
           },
           "documentType": {
             "type": "string",
@@ -5512,10 +5512,10 @@ const swaggerDocument = {
             "example": "NIC.1004",
             "description": "Customer Colour Code"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "NILTON4",
-            "description": "Niltone Colour code"
+            "description": "Nexton Colour code"
           },
           "description": {
             "type": "string",
@@ -5791,7 +5791,7 @@ const swaggerDocument = {
             "type": "string",
             "example": "NIC.2001"
           },
-          "niltoneColourCode": {
+          "nextonColourCode": {
             "type": "string",
             "example": "NILTON4"
           },
@@ -6261,7 +6261,7 @@ const swaggerDocument = {
     },
     {
       "name": "Quotation Management",
-      "description": "Complete production-ready Quotation Management for Niltone powder coating: Customer selection, multi-item pricing, server-calculated totals (subtotal, discounts, GST, grand total), approval workflow, PDF generation, revision tracking, customer accept/reject, and auto-expiry."
+      "description": "Complete production-ready Quotation Management for Nexton powder coating: Customer selection, multi-item pricing, server-calculated totals (subtotal, discounts, GST, grand total), approval workflow, PDF generation, revision tracking, customer accept/reject, and auto-expiry."
     },
     {
       "name": "Sales Management",
@@ -6720,7 +6720,7 @@ const swaggerDocument = {
                   },
                   "email": {
                     "type": "string",
-                    "example": "aarav@niltone.com"
+                    "example": "aarav@nexton.com"
                   },
                   "password": {
                     "type": "string",
@@ -6777,7 +6777,7 @@ const swaggerDocument = {
                 "properties": {
                   "email": {
                     "type": "string",
-                    "example": "admin@niltone.com"
+                    "example": "admin@nexton.com"
                   },
                   "password": {
                     "type": "string",
@@ -6830,7 +6830,7 @@ const swaggerDocument = {
                 "properties": {
                   "email": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com",
+                    "example": "salesexecutive@nexton.com",
                     "description": "Registered email address"
                   },
                   "mobile": {
@@ -6840,7 +6840,7 @@ const swaggerDocument = {
                   },
                   "identifier": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com",
+                    "example": "salesexecutive@nexton.com",
                     "description": "Email or mobile (optional alternative)"
                   }
                 }
@@ -6869,11 +6869,11 @@ const swaggerDocument = {
                       "properties": {
                         "identifier": {
                           "type": "string",
-                          "example": "s***e@niltone.com"
+                          "example": "s***e@nexton.com"
                         },
                         "email": {
                           "type": "string",
-                          "example": "s***e@niltone.com"
+                          "example": "s***e@nexton.com"
                         },
                         "mobile": {
                           "type": "string",
@@ -6923,7 +6923,7 @@ const swaggerDocument = {
                 "properties": {
                   "email": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com"
+                    "example": "salesexecutive@nexton.com"
                   },
                   "mobile": {
                     "type": "string",
@@ -6931,7 +6931,7 @@ const swaggerDocument = {
                   },
                   "identifier": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com"
+                    "example": "salesexecutive@nexton.com"
                   },
                   "otp": {
                     "type": "string",
@@ -6964,7 +6964,7 @@ const swaggerDocument = {
                       "properties": {
                         "email": {
                           "type": "string",
-                          "example": "salesexecutive@niltone.com"
+                          "example": "salesexecutive@nexton.com"
                         },
                         "mobile": {
                           "type": "string",
@@ -7006,7 +7006,7 @@ const swaggerDocument = {
                 "properties": {
                   "email": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com"
+                    "example": "salesexecutive@nexton.com"
                   },
                   "mobile": {
                     "type": "string",
@@ -7014,7 +7014,7 @@ const swaggerDocument = {
                   },
                   "identifier": {
                     "type": "string",
-                    "example": "salesexecutive@niltone.com"
+                    "example": "salesexecutive@nexton.com"
                   },
                   "password": {
                     "type": "string",
@@ -8111,7 +8111,7 @@ const swaggerDocument = {
                   },
                   "email": {
                     "type": "string",
-                    "example": "karan@niltone.com"
+                    "example": "karan@nexton.com"
                   },
                   "password": {
                     "type": "string",
@@ -8877,7 +8877,7 @@ const swaggerDocument = {
           "Tasks"
         ],
         "summary": "Standalone Camera Photo Upload directly to Cloudinary",
-        "description": "Upload a live captured photo from device camera directly to Cloudinary (folder: niltone/task-proof/camera). Supports Base64 data URI or multipart file.",
+        "description": "Upload a live captured photo from device camera directly to Cloudinary (folder: nexton/task-proof/camera). Supports Base64 data URI or multipart file.",
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -8972,7 +8972,7 @@ const swaggerDocument = {
                     },
                     "fileUrl": {
                       "type": "string",
-                      "example": "https://res.cloudinary.com/djn7ivlo7/image/upload/v1725960000/niltone/task-proof/camera/camera_photo_1725960000.jpg"
+                      "example": "https://res.cloudinary.com/djn7ivlo7/image/upload/v1725960000/nexton/task-proof/camera/camera_photo_1725960000.jpg"
                     }
                   }
                 }
@@ -13292,7 +13292,7 @@ const swaggerDocument = {
         "tags": [
           "Quotation Management"
         ],
-        "summary": "Generate and stream professional Niltone Quotation PDF",
+        "summary": "Generate and stream professional Nexton Quotation PDF",
         "security": [
           {
             "bearerAuth": []
@@ -14129,7 +14129,7 @@ const swaggerDocument = {
             "schema": {
               "type": "string"
             },
-            "description": "Target Niltone Colour Code (e.g. NILTON4)"
+            "description": "Target Nexton Colour Code (e.g. NILTON4)"
           },
           {
             "name": "planningBy",
@@ -14189,7 +14189,7 @@ const swaggerDocument = {
                           "item": {
                             "type": "string"
                           },
-                          "niltoneColourCode": {
+                          "nextonColourCode": {
                             "type": "string"
                           },
                           "materialCategory": {

@@ -20,7 +20,7 @@ const createCustomer = async (req, res, next) => {
     const {
       customerName,
       companyName,
-      niltoneCode,
+      nextonCode,
       contactPersons,
       gstDetails,
       billingAddress,
@@ -173,11 +173,11 @@ const createCustomer = async (req, res, next) => {
       }
     }
 
-    // Generate next unique customerCode & derive linked niltoneCode (e.g. C-001 -> NILTON1)
+    // Generate next unique customerCode & derive linked nextonCode (e.g. C-001 -> NILTON1)
     const customerCode = await Customer.generateNextCustomerCode();
-    const finalNiltoneCode = niltoneCode && niltoneCode.trim()
-      ? niltoneCode.trim().toUpperCase()
-      : Customer.deriveNiltoneCode(customerCode);
+    const finalNextonCode = nextonCode && nextonCode.trim()
+      ? nextonCode.trim().toUpperCase()
+      : Customer.deriveNextonCode(customerCode);
 
     // Process file uploads if files provided via multipart/multer
     const initialDocuments = [];
@@ -188,7 +188,7 @@ const createCustomer = async (req, res, next) => {
           const uploadResult = await uploadBufferToCloudinary(
             file.buffer,
             file.originalname,
-            'niltone/customer-docs'
+            'nexton/customer-docs'
           );
           initialDocuments.push({
             originalName: file.originalname,
@@ -208,7 +208,7 @@ const createCustomer = async (req, res, next) => {
 
     const customer = await Customer.create({
       customerCode,
-      niltoneCode: finalNiltoneCode,
+      nextonCode: finalNextonCode,
       customerName: customerName.trim(),
       companyName: companyName.trim(),
       contactPersons: formattedContacts,
@@ -341,7 +341,7 @@ const getCustomers = async (req, res, next) => {
       const cleanSearch = search.trim();
       const searchConditions = [
         { customerCode: { $regex: cleanSearch, $options: 'i' } },
-        { niltoneCode: { $regex: cleanSearch, $options: 'i' } },
+        { nextonCode: { $regex: cleanSearch, $options: 'i' } },
         { categoryCode: { $regex: cleanSearch, $options: 'i' } },
         { customerName: { $regex: cleanSearch, $options: 'i' } },
         { companyName: { $regex: cleanSearch, $options: 'i' } },
@@ -414,7 +414,7 @@ const getCustomerById = async (req, res, next) => {
       query = {
         $or: [
           { customerCode: cleanId },
-          { niltoneCode: cleanId },
+          { nextonCode: cleanId },
         ],
       };
     }
@@ -599,7 +599,7 @@ const updateCustomer = async (req, res, next) => {
     const {
       customerName,
       companyName,
-      niltoneCode,
+      nextonCode,
       contactPersons,
       gstDetails,
       billingAddress,
@@ -628,8 +628,8 @@ const updateCustomer = async (req, res, next) => {
       customer.companyName = companyName.trim();
     }
 
-    if (niltoneCode !== undefined) {
-      customer.niltoneCode = niltoneCode.trim().toUpperCase();
+    if (nextonCode !== undefined) {
+      customer.nextonCode = nextonCode.trim().toUpperCase();
     }
 
     if (gstDetails !== undefined) {
@@ -784,7 +784,7 @@ const updateCustomerStatus = async (req, res, next) => {
     } else {
       const cleanId = id.trim().toUpperCase();
       customer = await Customer.findOne({
-        $or: [{ customerCode: cleanId }, { niltoneCode: cleanId }],
+        $or: [{ customerCode: cleanId }, { nextonCode: cleanId }],
       });
     }
 
@@ -831,7 +831,7 @@ const deleteCustomer = async (req, res, next) => {
     } else {
       const cleanId = id.trim().toUpperCase();
       customer = await Customer.findOne({
-        $or: [{ customerCode: cleanId }, { niltoneCode: cleanId }],
+        $or: [{ customerCode: cleanId }, { nextonCode: cleanId }],
       });
     }
 
@@ -889,7 +889,7 @@ const uploadCustomerDocument = async (req, res, next) => {
     } else {
       const cleanId = id.trim().toUpperCase();
       customer = await Customer.findOne({
-        $or: [{ customerCode: cleanId }, { niltoneCode: cleanId }],
+        $or: [{ customerCode: cleanId }, { nextonCode: cleanId }],
       });
     }
 
@@ -905,7 +905,7 @@ const uploadCustomerDocument = async (req, res, next) => {
       const uploadResult = await uploadBufferToCloudinary(
         file.buffer,
         file.originalname,
-        'niltone/customer-docs'
+        'nexton/customer-docs'
       );
 
       const newDoc = {
@@ -1003,9 +1003,9 @@ const convertLeadToCustomer = async (req, res, next) => {
     }
 
     const customerCode = await Customer.generateNextCustomerCode();
-    const finalNiltoneCode = req.body.niltoneCode && req.body.niltoneCode.trim()
-      ? req.body.niltoneCode.trim().toUpperCase()
-      : Customer.deriveNiltoneCode(customerCode);
+    const finalNextonCode = req.body.nextonCode && req.body.nextonCode.trim()
+      ? req.body.nextonCode.trim().toUpperCase()
+      : Customer.deriveNextonCode(customerCode);
 
     // GST & PAN details
     const gstNumber = (req.body.gstNumber || req.body.gstDetails?.gstNumber || '').trim().toUpperCase();
@@ -1035,7 +1035,7 @@ const convertLeadToCustomer = async (req, res, next) => {
 
     const customer = await Customer.create({
       customerCode,
-      niltoneCode: finalNiltoneCode,
+      nextonCode: finalNextonCode,
       customerName,
       companyName,
       contactPersons: formattedContacts,

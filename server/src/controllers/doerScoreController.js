@@ -224,7 +224,12 @@ const getAllScores = async (req, res, next) => {
         { reportingManager: req.user._id }
       ];
     }
-    // Admin views all active users
+    // Filter by company if present (tenant isolation / Super Admin scoped context)
+    const targetComp = req.companyId || req.user?.company || req.query.companyId;
+    if (targetComp) {
+      userQuery.company = targetComp;
+    }
+    // Admin views all active users within scope
 
     const users = await User.find(userQuery).select('_id name email role reportingManager');
 

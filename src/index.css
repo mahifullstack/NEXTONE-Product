@@ -1,8 +1,8 @@
 /* ==========================================================================
-   NILTONE ENTERPRISE DESIGN SYSTEM v4
-   Theme: Niltone Logo Blue (#2E6FA0) on Pure White Background (#ffffff)
+   NEXTON ENTERPRISE DESIGN SYSTEM v4
+   Theme: Nexton Logo Blue (#2E6FA0) on Pure White Background (#ffffff)
    Sidebar: Pure White with Blue Text & Icons (#2E6FA0)
-   Buttons: Niltone Blue (#2E6FA0) with White Text
+   Buttons: Nexton Blue (#2E6FA0) with White Text
    Font: Poppins — Enterprise SaaS Grade
    ========================================================================== */
 
@@ -10,7 +10,7 @@
 :root {
   --font: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 
-  /* Brand Blue (From Niltone Logo) */
+  /* Brand Blue (From Nexton Logo) */
   --blue: #2E6FA0;
   --blue-h: #245a84;
   /* hover */
@@ -24,7 +24,7 @@
   /* border */
   --blue-30: #9dc1d9;
 
-  /* Accent Red (From Niltone Logo "T" and Tagline) */
+  /* Accent Red (From Nexton Logo "T" and Tagline) */
   --logo-red: #e02424;
   --logo-green: #16a34a;
 
@@ -1009,7 +1009,7 @@ div:has(> table) {
   overflow: hidden;
 }
 
-.niltone-logo-img {
+.nexton-logo-img {
   height: 48px;
   max-width: 175px;
   object-fit: contain;
@@ -1017,11 +1017,11 @@ div:has(> table) {
   transition: transform 0.2s ease;
 }
 
-.niltone-logo-img:hover {
+.nexton-logo-img:hover {
   transform: scale(1.02);
 }
 
-.niltone-logo-circle {
+.nexton-logo-circle {
   width: 38px;
   height: 38px;
   border-radius: 10px;
@@ -1035,7 +1035,7 @@ div:has(> table) {
   overflow: hidden;
 }
 
-.niltone-brand-text {
+.nexton-brand-text {
   font-size: 16px;
   font-weight: 900;
   color: var(--blue);
@@ -1044,7 +1044,7 @@ div:has(> table) {
   line-height: 1.1;
 }
 
-.niltone-brand-sub {
+.nexton-brand-sub {
   font-size: 9.5px;
   color: var(--logo-red);
   font-weight: 700;

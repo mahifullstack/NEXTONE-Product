@@ -65,7 +65,7 @@ export const CrmProvider = ({ children }) => {
       id: rawUser.id || rawUser._id || 'usr-1',
       _id: rawUser._id || rawUser.id || 'usr-1',
       name: rawUser.name || 'User',
-      email: rawUser.email || 'admin@niltone.com',
+      email: rawUser.email || 'admin@nexton.com',
       role: mappedRole,
       backendRole: rawUser.backendRole || rawUser.role,
       roleName: rawUser.roleName || rawUser.role,
@@ -85,8 +85,8 @@ export const CrmProvider = ({ children }) => {
       if (mapped) return mapped;
     }
     try {
-      const token = localStorage.getItem('niltone_token');
-      const liveUser = localStorage.getItem('niltone_task_user_v1') || localStorage.getItem('niltone_user');
+      const token = localStorage.getItem('nexton_token');
+      const liveUser = localStorage.getItem('nexton_task_user_v1') || localStorage.getItem('nexton_user');
       if (token && liveUser) {
         const parsed = JSON.parse(liveUser);
         const mapped = mapUserForCrm(parsed);

@@ -1,5 +1,5 @@
 /**
- * NILTONE — Chemical Inventory Management API Client
+ * NEXTON — Chemical Inventory Management API Client
  * Fully aligned with backend (/api/chemical-inventory) controller and models:
  * - Chemical Master (CRUD, lookup, live stock aggregates, deactivation)
  * - Stock Receipts & Batches (Idempotency-Key, FEFO lots, live counters)

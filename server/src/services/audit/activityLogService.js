@@ -412,7 +412,7 @@ const generatePdfExport = (rows, filters = {}) => {
       // Header Banner
       doc.rect(30, 30, 782, 45).fill('#0f172a');
       doc.fillColor('#ffffff').fontSize(16).font('Helvetica-Bold');
-      doc.text('NILTONE BUSINESS MANAGEMENT - AUDIT LOG REPORT', 45, 42);
+      doc.text('NEXTON BUSINESS MANAGEMENT - AUDIT LOG REPORT', 45, 42);
 
       doc.fillColor('#94a3b8').fontSize(9).font('Helvetica');
       doc.text(`Generated: ${new Date().toISOString()} | Total Records: ${rows.length}`, 45, 60);

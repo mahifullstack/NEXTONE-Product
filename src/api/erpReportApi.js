@@ -1,5 +1,5 @@
 /**
- * NILTONE — Enterprise Reporting Engine (Module 32) API Client
+ * NEXTON — Enterprise Reporting Engine (Module 32) API Client
  * Aligned 100% with Swagger / OpenAPI and backend endpoints (/api/reports):
  * 1. GET    /api/reports                                  - List Available Report Types
  * 2. GET    /api/reports/{reportKey}/columns              - Get Column Master for Report
@@ -107,7 +107,7 @@ export const erpReportApi = {
 
       // Synchronous binary download (CSV or PDF)
       const token =
-        localStorage.getItem('niltone_token') ||
+        (localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token')) ||
         localStorage.getItem('token') ||
         localStorage.getItem('crm_token') ||
         '';

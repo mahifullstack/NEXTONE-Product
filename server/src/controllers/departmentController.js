@@ -7,17 +7,26 @@ const User = require('../models/User');
 /**
  * @desc    Get all departments
  * @route   GET /api/departments
- * @access  Private (Admin)
+ * @access  Private
  */
 const getDepartments = async (req, res, next) => {
   try {
-    const { isActive, search } = req.query;
+    const { isActive, search, companyId } = req.query;
     const filter = {};
 
-    if (req.user?.role !== 'super_admin' && req.user?.company) {
-      filter.$or = [{ company: req.user.company }, { company: null }];
-    } else if (req.query.companyId) {
-      filter.company = req.query.companyId;
+    // Strict Company Isolation
+    if (req.user?.role !== 'super_admin') {
+      const userCompany = req.companyId || req.user?.company;
+      if (userCompany) {
+        filter.$or = [{ company: userCompany }, { companyId: userCompany }];
+      } else {
+        return res.status(200).json({ success: true, count: 0, data: [] });
+      }
+    } else {
+      const activeComp = companyId || req.companyId;
+      if (activeComp) {
+        filter.$or = [{ company: activeComp }, { companyId: activeComp }];
+      }
     }
 
     if (isActive !== undefined) {
@@ -28,6 +37,7 @@ const getDepartments = async (req, res, next) => {
       const searchRegex = { $regex: search, $options: 'i' };
       const searchCond = [
         { departmentName: searchRegex },
+        { name: searchRegex },
         { departmentCode: searchRegex },
         { description: searchRegex },
       ];
@@ -39,22 +49,33 @@ const getDepartments = async (req, res, next) => {
       }
     }
 
-    const departments = await Department.find(filter).sort({ departmentName: 1 });
+    const departments = await Department.find(filter)
+      .populate('hodId', 'name email role mobile isHod')
+      .populate('hod', 'name email role mobile isHod')
+      .populate('users', 'name email role mobile isHod departmentIds')
+      .sort({ departmentName: 1 });
 
-    // Fetch counts for designations and roles under each department
+    // Fetch counts for designations, roles, and users under each department
     const departmentsWithCounts = await Promise.all(
       departments.map(async (dept) => {
         const [designationCount, roleCount, userCount] = await Promise.all([
           Designation.countDocuments({ department: dept._id }),
           Role.countDocuments({ department: dept._id }),
-          User.countDocuments({ department: dept._id }),
+          User.countDocuments({
+            $or: [
+              { department: dept._id },
+              { departmentIds: dept._id },
+              { _id: { $in: dept.users || [] } },
+            ],
+            isCompanyAccount: { $ne: true },
+          }),
         ]);
 
         return {
           ...dept.toObject(),
           designationCount,
           roleCount,
-          userCount,
+          userCount: Math.max(userCount, (dept.users || []).length),
         };
       })
     );
@@ -72,7 +93,7 @@ const getDepartments = async (req, res, next) => {
 /**
  * @desc    Get single department by ID
  * @route   GET /api/departments/:id
- * @access  Private (Admin)
+ * @access  Private
  */
 const getDepartmentById = async (req, res, next) => {
   try {
@@ -84,7 +105,11 @@ const getDepartmentById = async (req, res, next) => {
       });
     }
 
-    const department = await Department.findById(id);
+    const department = await Department.findById(id)
+      .populate('hodId', 'name email role mobile isHod')
+      .populate('hod', 'name email role mobile isHod')
+      .populate('users', 'name email role mobile isHod departmentIds');
+
     if (!department) {
       return res.status(404).json({
         success: false,
@@ -92,10 +117,29 @@ const getDepartmentById = async (req, res, next) => {
       });
     }
 
+    // Company isolation check
+    if (req.user?.role !== 'super_admin') {
+      const userCompany = req.companyId || req.user?.company;
+      const deptCompany = department.company || department.companyId;
+      if (userCompany && deptCompany && deptCompany.toString() !== userCompany.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: Department belongs to another company',
+        });
+      }
+    }
+
     const [designations, roles, userCount] = await Promise.all([
       Designation.find({ department: department._id }),
       Role.find({ department: department._id }),
-      User.countDocuments({ department: department._id }),
+      User.countDocuments({
+        $or: [
+          { department: department._id },
+          { departmentIds: department._id },
+          { _id: { $in: department.users || [] } },
+        ],
+        isCompanyAccount: { $ne: true },
+      }),
     ]);
 
     return res.status(200).json({
@@ -104,7 +148,7 @@ const getDepartmentById = async (req, res, next) => {
         ...department.toObject(),
         designations,
         roles,
-        userCount,
+        userCount: Math.max(userCount, (department.users || []).length),
       },
     });
   } catch (error) {
@@ -119,51 +163,163 @@ const getDepartmentById = async (req, res, next) => {
  */
 const createDepartment = async (req, res, next) => {
   try {
-    const { departmentName, departmentCode, description, isActive } = req.body;
+    const {
+      departmentName,
+      name,
+      departmentCode,
+      description,
+      isActive,
+      hodId,
+      hod,
+      users,
+      userIds,
+      companyId,
+    } = req.body;
 
-    if (!departmentName || !departmentName.trim()) {
+    const rawName = departmentName || name;
+    if (!rawName || !rawName.trim()) {
       return res.status(400).json({
         success: false,
         message: 'Department name is required',
       });
     }
 
-    const cleanName = departmentName.trim();
-    const company = req.user?.role === 'super_admin' ? (req.body.companyId || null) : (req.companyId || req.user?.company || null);
+    const cleanName = rawName.trim();
 
+    // Determine target company
+    const company = req.user?.role === 'super_admin'
+      ? (companyId || req.body.company || req.companyId || null)
+      : (req.companyId || req.user?.company || null);
+
+    if (!company && req.user?.role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: No company assigned to account.',
+      });
+    }
+
+    // Check duplicate name within the same company
     const existingName = await Department.findOne({
-      departmentName: { $regex: new RegExp(`^${cleanName}$`, 'i') },
-      company: company || null,
+      $or: [
+        { departmentName: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+        { name: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+      ],
+      $and: [
+        company ? { $or: [{ company }, { companyId: company }] } : { company: null },
+      ],
     });
 
     if (existingName) {
       return res.status(400).json({
         success: false,
-        message: `Department with name '${cleanName}' already exists`,
+        message: `Department with name '${cleanName}' already exists in this company`,
       });
     }
 
+    // Department code check
     if (departmentCode && departmentCode.trim()) {
       const cleanCode = departmentCode.trim().toUpperCase();
       const existingCode = await Department.findOne({
         departmentCode: cleanCode,
-        company: company || null,
+        $and: [
+          company ? { $or: [{ company }, { companyId: company }] } : { company: null },
+        ],
       });
       if (existingCode) {
         return res.status(400).json({
           success: false,
-          message: `Department with code '${cleanCode}' already exists`,
+          message: `Department with code '${cleanCode}' already exists in this company`,
         });
+      }
+    }
+
+    // Validate HOD if provided - MUST belong to the same company
+    let targetHodId = hodId || hod || null;
+    if (targetHodId) {
+      if (!mongoose.Types.ObjectId.isValid(targetHodId)) {
+        return res.status(400).json({ success: false, message: 'Invalid HOD ID format' });
+      }
+      const hodUser = await User.findById(targetHodId);
+      if (!hodUser) {
+        return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
+      }
+      if (company && hodUser.company && hodUser.company.toString() !== company.toString()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cross-company assignment forbidden: HOD must belong to the same company',
+        });
+      }
+      // Flag user as HOD if not set
+      if (!hodUser.isHod) {
+        hodUser.isHod = true;
+        await hodUser.save();
+      }
+    }
+
+    // Validate Users if provided - ALL must belong to the same company
+    const rawUsers = Array.isArray(users) ? users : (Array.isArray(userIds) ? userIds : []);
+    const cleanUserIds = [];
+    for (const u of rawUsers) {
+      const uId = u?._id || u?.id || u;
+      if (uId && mongoose.Types.ObjectId.isValid(uId)) {
+        cleanUserIds.push(new mongoose.Types.ObjectId(uId));
+      }
+    }
+
+    if (cleanUserIds.length > 0) {
+      const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
+      if (company) {
+        const invalidUser = userDocs.find(
+          (u) => u.company && u.company.toString() !== company.toString()
+        );
+        if (invalidUser) {
+          return res.status(400).json({
+            success: false,
+            message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
+          });
+        }
       }
     }
 
     const department = await Department.create({
       company,
+      companyId: company,
       departmentName: cleanName,
+      name: cleanName,
       departmentCode: departmentCode ? departmentCode.trim().toUpperCase() : undefined,
       description: description ? description.trim() : '',
-      isActive: isActive !== undefined ? isActive : true,
+      isActive: isActive !== undefined ? Boolean(isActive) : true,
+      hodId: targetHodId,
+      hod: targetHodId,
+      users: cleanUserIds,
     });
+
+    // Many-to-Many Sync: Link this department to all selected users without duplicating user accounts
+    if (cleanUserIds.length > 0) {
+      await User.updateMany(
+        { _id: { $in: cleanUserIds } },
+        { $addToSet: { departmentIds: department._id } }
+      );
+      // Ensure primary department is set if null
+      const assignedUsers = await User.find({ _id: { $in: cleanUserIds }, department: null });
+      for (const u of assignedUsers) {
+        u.department = department._id;
+        await u.save();
+      }
+    }
+
+    // Tenant DB Sync
+    try {
+      const { syncDepartmentToTenantDb } = require('../config/tenantManager');
+      await syncDepartmentToTenantDb(department, company);
+    } catch (errSync) {
+      console.warn('[Department] Tenant DB sync notice:', errSync.message);
+    }
+
+    await department.populate([
+      { path: 'hodId', select: 'name email role mobile isHod' },
+      { path: 'users', select: 'name email role mobile isHod departmentIds' },
+    ]);
 
     return res.status(201).json({
       success: true,
@@ -198,21 +354,52 @@ const updateDepartment = async (req, res, next) => {
       });
     }
 
-    const { departmentName, departmentCode, description, isActive } = req.body;
+    const deptCompany = department.company || department.companyId;
 
-    if (departmentName && departmentName.trim()) {
-      const cleanName = departmentName.trim();
+    // Company isolation check
+    if (req.user?.role !== 'super_admin') {
+      const userCompany = req.companyId || req.user?.company;
+      if (userCompany && deptCompany && deptCompany.toString() !== userCompany.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: Department belongs to another company',
+        });
+      }
+    }
+
+    const {
+      departmentName,
+      name,
+      departmentCode,
+      description,
+      isActive,
+      hodId,
+      hod,
+      users,
+      userIds,
+    } = req.body;
+
+    const rawName = departmentName || name;
+    if (rawName && rawName.trim()) {
+      const cleanName = rawName.trim();
       const duplicate = await Department.findOne({
         _id: { $ne: id },
-        departmentName: { $regex: new RegExp(`^${cleanName}$`, 'i') },
+        $or: [
+          { departmentName: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+          { name: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+        ],
+        $and: [
+          deptCompany ? { $or: [{ company: deptCompany }, { companyId: deptCompany }] } : { company: null },
+        ],
       });
       if (duplicate) {
         return res.status(400).json({
           success: false,
-          message: `Department with name '${cleanName}' already exists`,
+          message: `Department with name '${cleanName}' already exists in this company`,
         });
       }
       department.departmentName = cleanName;
+      department.name = cleanName;
     }
 
     if (departmentCode !== undefined) {
@@ -221,6 +408,9 @@ const updateDepartment = async (req, res, next) => {
         const duplicateCode = await Department.findOne({
           _id: { $ne: id },
           departmentCode: cleanCode,
+          $and: [
+            deptCompany ? { $or: [{ company: deptCompany }, { companyId: deptCompany }] } : { company: null },
+          ],
         });
         if (duplicateCode) {
           return res.status(400).json({
@@ -233,14 +423,117 @@ const updateDepartment = async (req, res, next) => {
     }
 
     if (description !== undefined) {
-      department.description = description.trim();
+      department.description = description ? description.trim() : '';
     }
 
     if (isActive !== undefined) {
-      department.isActive = isActive;
+      department.isActive = Boolean(isActive);
+    }
+
+    // Update HOD - validate company isolation
+    const targetHodId = hodId !== undefined ? hodId : hod;
+    if (targetHodId !== undefined) {
+      if (targetHodId && mongoose.Types.ObjectId.isValid(targetHodId)) {
+        const hodUser = await User.findById(targetHodId);
+        if (!hodUser) {
+          return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
+        }
+        if (deptCompany && hodUser.company && hodUser.company.toString() !== deptCompany.toString()) {
+          return res.status(400).json({
+            success: false,
+            message: 'Cross-company assignment forbidden: HOD must belong to the same company',
+          });
+        }
+        department.hodId = targetHodId;
+        department.hod = targetHodId;
+        if (!hodUser.isHod) {
+          hodUser.isHod = true;
+          await hodUser.save();
+        }
+      } else {
+        department.hodId = null;
+        department.hod = null;
+      }
+    }
+
+    // Update Users - Many-to-Many Sync
+    const rawUsers = users !== undefined ? users : userIds;
+    if (rawUsers !== undefined && Array.isArray(rawUsers)) {
+      const cleanUserIds = [];
+      for (const u of rawUsers) {
+        const uId = u?._id || u?.id || u;
+        if (uId && mongoose.Types.ObjectId.isValid(uId)) {
+          cleanUserIds.push(new mongoose.Types.ObjectId(uId));
+        }
+      }
+
+      // Validate all users belong to the same company
+      if (cleanUserIds.length > 0 && deptCompany) {
+        const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
+        const invalidUser = userDocs.find(
+          (u) => u.company && u.company.toString() !== deptCompany.toString()
+        );
+        if (invalidUser) {
+          return res.status(400).json({
+            success: false,
+            message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
+          });
+        }
+      }
+
+      const oldUserIds = (department.users || []).map((u) => u.toString());
+      const newUserIds = cleanUserIds.map((u) => u.toString());
+
+      const addedUserIds = newUserIds.filter((uid) => !oldUserIds.includes(uid));
+      const removedUserIds = oldUserIds.filter((uid) => !newUserIds.includes(uid));
+
+      // Add department to newly assigned users
+      if (addedUserIds.length > 0) {
+        await User.updateMany(
+          { _id: { $in: addedUserIds } },
+          { $addToSet: { departmentIds: department._id } }
+        );
+        const usersToSync = await User.find({ _id: { $in: addedUserIds } });
+        for (const u of usersToSync) {
+          if (!u.department) {
+            u.department = department._id;
+            await u.save();
+          }
+        }
+      }
+
+      // Remove department from unassigned users
+      if (removedUserIds.length > 0) {
+        await User.updateMany(
+          { _id: { $in: removedUserIds } },
+          { $pull: { departmentIds: department._id } }
+        );
+        const usersToClean = await User.find({ _id: { $in: removedUserIds } });
+        for (const u of usersToClean) {
+          if (u.department && u.department.toString() === department._id.toString()) {
+            u.department = Array.isArray(u.departmentIds) && u.departmentIds.length > 0 ? u.departmentIds[0] : null;
+            await u.save();
+          }
+        }
+      }
+
+      department.users = cleanUserIds;
     }
 
     await department.save();
+
+    // Tenant DB Sync
+    try {
+      const { syncDepartmentToTenantDb } = require('../config/tenantManager');
+      await syncDepartmentToTenantDb(department, deptCompany);
+    } catch (errSync) {
+      console.warn('[Department] Tenant DB sync notice:', errSync.message);
+    }
+
+    await department.populate([
+      { path: 'hodId', select: 'name email role mobile isHod' },
+      { path: 'users', select: 'name email role mobile isHod departmentIds' },
+    ]);
 
     return res.status(200).json({
       success: true,
@@ -253,7 +546,7 @@ const updateDepartment = async (req, res, next) => {
 };
 
 /**
- * @desc    Delete a department (safe delete)
+ * @desc    Delete a department (safe delete with user unlinking)
  * @route   DELETE /api/departments/:id
  * @access  Private (Admin)
  */
@@ -275,11 +568,23 @@ const deleteDepartment = async (req, res, next) => {
       });
     }
 
-    // Check associations before deletion
-    const [designationCount, roleCount, userCount] = await Promise.all([
+    const deptCompany = department.company || department.companyId;
+
+    // Company isolation check
+    if (req.user?.role !== 'super_admin') {
+      const userCompany = req.companyId || req.user?.company;
+      if (userCompany && deptCompany && deptCompany.toString() !== userCompany.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: Department belongs to another company',
+        });
+      }
+    }
+
+    // Check designations and roles linked
+    const [designationCount, roleCount] = await Promise.all([
       Designation.countDocuments({ department: id }),
       Role.countDocuments({ department: id }),
-      User.countDocuments({ department: id }),
     ]);
 
     if (designationCount > 0) {
@@ -296,18 +601,27 @@ const deleteDepartment = async (req, res, next) => {
       });
     }
 
-    if (userCount > 0) {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot delete department: ${userCount} user(s) are assigned to it. Please reassign them first.`,
-      });
+    // Unlink department from all users' departmentIds & department field
+    await User.updateMany({ departmentIds: id }, { $pull: { departmentIds: id } });
+    const usersWithPrimary = await User.find({ department: id });
+    for (const u of usersWithPrimary) {
+      u.department = Array.isArray(u.departmentIds) && u.departmentIds.length > 0 ? u.departmentIds[0] : null;
+      await u.save();
     }
 
     await Department.findByIdAndDelete(id);
 
+    // Tenant DB Delete
+    try {
+      const { deleteDepartmentFromTenantDb } = require('../config/tenantManager');
+      await deleteDepartmentFromTenantDb(id, deptCompany);
+    } catch (errSync) {
+      console.warn('[Department] Tenant DB delete notice:', errSync.message);
+    }
+
     return res.status(200).json({
       success: true,
-      message: `Department '${department.departmentName}' deleted successfully`,
+      message: `Department '${department.departmentName || department.name}' deleted successfully`,
     });
   } catch (error) {
     next(error);

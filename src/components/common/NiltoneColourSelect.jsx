@@ -27,7 +27,7 @@ export const fetchInventoryColours = async (forceRefresh = false) => {
       listeners.forEach(fn => fn(cachedColours));
       return cachedColours;
     } catch (err) {
-      console.warn('[NiltoneColourSelect] Could not fetch colours from inventory:', err.message);
+      console.warn('[NextonColourSelect] Could not fetch colours from inventory:', err.message);
       return cachedColours || [];
     } finally {
       fetchPromise = null;
@@ -75,12 +75,12 @@ export const useInventoryColours = () => {
 };
 
 /**
- * Dropdown component to select Niltone Colour Code fetched directly from Colour Inventory
+ * Dropdown component to select Nexton Colour Code fetched directly from Colour Inventory
  */
 export const NiltoneColourSelect = ({
   value = '',
   onChange,
-  placeholder = '-- Select Niltone Colour --',
+  placeholder = '-- Select Nexton Colour --',
   style = {},
   className = '',
   disabled = false,

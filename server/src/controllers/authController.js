@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { sendOtpEmail, sendOtpSms } = require('../utils/otpService');
+const { sendPasswordResetEmail } = require('../services/emailService');
 
 const DEFAULT_JWT_SECRET = 'super_secret_jwt_key_task_mgmt_2026_secure';
 
@@ -99,7 +100,7 @@ const login = async (req, res, next) => {
       ],
     })
       .select('+password')
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
@@ -170,6 +171,33 @@ const login = async (req, res, next) => {
           return res.status(403).json({
             success: false,
             message: `Company access period starts on ${new Date(company.startDate).toLocaleDateString()}.`,
+          });
+        }
+      }
+    }
+
+    // Enforce Individual User Validity and Expiration (User-wise Validity)
+    if (user.role !== 'super_admin') {
+      const now = new Date();
+      if (user.validUntil) {
+        const userEndOfDay = new Date(user.validUntil);
+        userEndOfDay.setHours(23, 59, 59, 999);
+        if (now > userEndOfDay) {
+          return res.status(403).json({
+            success: false,
+            isUserExpired: true,
+            message: `Your user account access expired on ${new Date(user.validUntil).toLocaleDateString()}. Access restricted. Please contact your administrator to renew your access.`,
+          });
+        }
+      }
+
+      if (user.validFrom) {
+        const userStartOfDay = new Date(user.validFrom);
+        userStartOfDay.setHours(0, 0, 0, 0);
+        if (now < userStartOfDay) {
+          return res.status(403).json({
+            success: false,
+            message: `Your user account access begins on ${new Date(user.validFrom).toLocaleDateString()}.`,
           });
         }
       }
@@ -301,12 +329,17 @@ const findUserByIdentifier = async ({ identifier, email, mobile }, selectFields 
  * @route   POST /api/auth/forgot-password
  * @access  Public
  */
+/**
+ * @desc    Forgot Password - Generate secure reset token & send real email
+ * @route   POST /api/auth/forgot-password
+ * @access  Public
+ */
 const forgotPassword = async (req, res, next) => {
   try {
     const { email, mobile, identifier } = req.body;
-    const input = (identifier || email || mobile || '').toString().trim();
+    const rawInput = (email || identifier || mobile || '').toString().trim();
 
-    if (!input) {
+    if (!rawInput) {
       return res.status(400).json({
         success: false,
         message: 'Please provide your registered email address or mobile number',
@@ -315,13 +348,13 @@ const forgotPassword = async (req, res, next) => {
 
     const user = await findUserByIdentifier(
       { identifier, email, mobile },
-      '+resetPasswordOtp +resetPasswordOtpExpire +isResetOtpVerified'
+      '+resetPasswordToken +resetPasswordExpire +resetPasswordOtp +resetPasswordOtpExpire'
     );
 
     if (!user) {
       return res.status(404).json({
         success: false,
-        message: 'No account found with this email address or mobile number',
+        message: 'No account found with this email address or mobile number.',
       });
     }
 
@@ -332,47 +365,57 @@ const forgotPassword = async (req, res, next) => {
       });
     }
 
-    // Generate 6-digit OTP and set expiry (10 minutes)
+    // 1. Generate secure random 32-byte token and store SHA256 hashed in DB (valid 30 mins)
+    const resetToken = user.getResetPasswordToken();
+
+    // 2. Generate 6-digit numeric OTP for verification (valid 10 mins)
     const otp = user.generateResetPasswordOtp();
     await user.save({ validateBeforeSave: false });
 
-    // Send OTP to email
     let emailSent = false;
+    let emailError = null;
+
     if (user.email) {
-      const emailResult = await sendOtpEmail({
-        to: user.email,
-        name: user.name,
-        otp,
-      });
-      emailSent = emailResult && emailResult.sent;
+      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+      const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
+
+      try {
+        const mailRes = await sendPasswordResetEmail({
+          to: user.email,
+          name: user.name,
+          resetUrl,
+          otp,
+          expiresInMinutes: 10,
+        });
+        emailSent = mailRes && mailRes.success === true;
+        if (!emailSent && mailRes?.error) {
+          emailError = mailRes.error;
+        }
+      } catch (mailErr) {
+        emailError = mailErr.message;
+        console.error('[authController:forgotPassword] Email send error:', mailErr.message);
+      }
     }
 
-    // Send OTP to mobile if available
-    const targetMobile = user.mobile || (mobile && !user.email.includes(mobile) ? mobile : null);
-    if (targetMobile) {
-      await sendOtpSms({
-        mobile: targetMobile,
-        name: user.name,
-        otp,
+    console.log('\n======================================================');
+    console.log(`🔑 [PASSWORD RESET] User: ${user.name} (${user.email || user.mobile})`);
+    console.log(`✉️ Email Status: ${emailSent ? 'DISPATCHED SUCCESSFULLY' : 'FAILED: ' + (emailError || 'SMTP error')}`);
+    console.log('======================================================\n');
+
+    if (!emailSent) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to send password reset email. Please try again or check SMTP configuration.',
       });
-    }
-
-    const responseData = {
-      identifier: maskEmail(user.email) || maskMobile(user.mobile),
-      email: maskEmail(user.email),
-      mobile: user.mobile ? maskMobile(user.mobile) : undefined,
-      expiresIn: '10 minutes',
-    };
-
-    // In non-production environments or if SMTP not sent, include OTP for testing convenience
-    if (process.env.NODE_ENV !== 'production' || !emailSent) {
-      responseData.otp = otp;
     }
 
     return res.status(200).json({
       success: true,
-      message: 'Password reset OTP has been sent successfully to your registered email/mobile.',
-      data: responseData,
+      message: 'Password reset OTP has been sent to your registered email address. Please check your inbox.',
+      data: {
+        emailSent: true,
+        expiresIn: '10 minutes',
+      },
     });
   } catch (error) {
     next(error);
@@ -462,13 +505,59 @@ const verifyResetOtp = async (req, res, next) => {
 };
 
 /**
- * @desc    Reset Password (using verified OTP session)
+ * @desc    Verify if a reset password token is valid and not expired
+ * @route   GET /api/auth/verify-reset-token/:token
+ * @access  Public
+ */
+const verifyResetToken = async (req, res, next) => {
+  try {
+    const rawToken = req.params.token || req.query.token;
+    if (!rawToken || !rawToken.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Reset token is required',
+      });
+    }
+
+    const hashedToken = crypto
+      .createHash('sha256')
+      .update(rawToken.trim())
+      .digest('hex');
+
+    const user = await User.findOne({
+      resetPasswordToken: hashedToken,
+      resetPasswordExpire: { $gt: Date.now() },
+    }).select('name email resetPasswordExpire');
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired password reset link. Please request a new password reset.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password reset token is valid',
+      data: {
+        email: user.email,
+        name: user.name,
+        expiresAt: user.resetPasswordExpire,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Reset Password (via secure email token OR verified OTP session)
  * @route   POST /api/auth/reset-password
  * @access  Public
  */
 const resetPassword = async (req, res, next) => {
   try {
-    const { email, mobile, identifier } = req.body;
+    const token = req.params.token || req.body.token || req.query.token;
     const password = req.body.password || req.body.newPassword;
     const confirmPassword = req.body.confirmPassword;
 
@@ -493,6 +582,42 @@ const resetPassword = async (req, res, next) => {
       });
     }
 
+    // 1. TOKEN-BASED REAL EMAIL RESET FLOW
+    if (token && token.trim()) {
+      const hashedToken = crypto
+        .createHash('sha256')
+        .update(token.trim())
+        .digest('hex');
+
+      const user = await User.findOne({
+        resetPasswordToken: hashedToken,
+        resetPasswordExpire: { $gt: Date.now() },
+      }).select('+password +resetPasswordToken +resetPasswordExpire');
+
+      if (!user) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid or expired password reset link. Please request a new link.',
+        });
+      }
+
+      // Single-use: Update password and immediately invalidate the token
+      user.password = password;
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpire = undefined;
+      user.resetPasswordOtp = undefined;
+      user.resetPasswordOtpExpire = undefined;
+      user.isResetOtpVerified = false;
+      await user.save();
+
+      return res.status(200).json({
+        success: true,
+        message: 'Password has been reset successfully. You can now log in with your new password.',
+      });
+    }
+
+    // 2. OTP-BASED FALLBACK (if token not provided)
+    const { email, mobile, identifier } = req.body;
     const user = await findUserByIdentifier(
       { identifier, email, mobile },
       '+resetPasswordOtp +resetPasswordOtpExpire +isResetOtpVerified'
@@ -505,7 +630,6 @@ const resetPassword = async (req, res, next) => {
       });
     }
 
-    // Check if OTP was verified
     if (!user.isResetOtpVerified) {
       return res.status(400).json({
         success: false,
@@ -513,7 +637,6 @@ const resetPassword = async (req, res, next) => {
       });
     }
 
-    // Check if OTP session expired (10 mins)
     if (user.resetPasswordOtpExpire && user.resetPasswordOtpExpire < Date.now()) {
       return res.status(400).json({
         success: false,
@@ -521,15 +644,13 @@ const resetPassword = async (req, res, next) => {
       });
     }
 
-    // Set new password (will be automatically hashed by User pre-save hook)
     user.password = password;
     user.resetPasswordOtp = undefined;
     user.resetPasswordOtpExpire = undefined;
     user.isResetOtpVerified = false;
     await user.save();
 
-    // Generate fresh JWT token so user is automatically logged in
-    const token = generateToken(user._id);
+    const tokenJwt = generateToken(user._id);
 
     return res.status(200).json({
       success: true,
@@ -540,7 +661,7 @@ const resetPassword = async (req, res, next) => {
         email: user.email,
         mobile: user.mobile,
         role: user.role,
-        token,
+        token: tokenJwt,
       },
     });
   } catch (error) {
@@ -555,5 +676,7 @@ module.exports = {
   logout,
   forgotPassword,
   verifyResetOtp,
+  verifyResetToken,
   resetPassword,
 };
+

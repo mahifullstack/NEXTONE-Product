@@ -16,26 +16,36 @@ const getUsers = async (req, res, next) => {
     const query = {};
 
     // Tenant isolation: Super Admin can see all or filter by company; others can only see their own company's users
+    const activeCompany = req.companyId || companyId;
     if (req.user?.role === 'super_admin') {
-      if (companyId) {
-        query.company = companyId;
-        query.isCompanyAccount = { $ne: true };
+      if (activeCompany) {
+        query.company = activeCompany;
+        if (req.query.excludeCompanyAccount === 'true') {
+          query.isCompanyAccount = { $ne: true };
+          const Company = require('../models/Company');
+          const companyRec = await Company.findById(activeCompany).select('adminUser email');
+          if (companyRec?.adminUser) {
+            query._id = { $ne: companyRec.adminUser };
+          }
+          if (companyRec?.email) {
+            query.email = { $ne: companyRec.email.toLowerCase() };
+          }
+        }
       }
     } else {
       const userCompany = req.companyId || req.user?.company;
       if (userCompany) {
-        const Company = require('../models/Company');
-        const companyRec = await Company.findById(userCompany).select('adminUser email');
         query.company = userCompany;
-        // The company account itself is not an employee user; users are created by the company
-        query.isCompanyAccount = { $ne: true };
-        if (companyRec?.adminUser) {
-          query._id = { $ne: companyRec.adminUser };
-        }
-        if (companyRec?.email) {
-          query.email = { $ne: companyRec.email.toLowerCase() };
-          // Ensure database flag is also synced
-          await User.updateOne({ email: companyRec.email.toLowerCase(), isCompanyAccount: { $ne: true } }, { $set: { isCompanyAccount: true } });
+        if (req.query.excludeCompanyAccount === 'true') {
+          query.isCompanyAccount = { $ne: true };
+          const Company = require('../models/Company');
+          const companyRec = await Company.findById(userCompany).select('adminUser email');
+          if (companyRec?.adminUser) {
+            query._id = { $ne: companyRec.adminUser };
+          }
+          if (companyRec?.email) {
+            query.email = { $ne: companyRec.email.toLowerCase() };
+          }
         }
       }
     }
@@ -54,7 +64,8 @@ const getUsers = async (req, res, next) => {
     const users = await User.find(query)
       .select('-password')
       .populate('reportingManager', 'name email role')
-      .populate('department', 'departmentName departmentCode')
+      .populate('department', 'departmentName name departmentCode')
+      .populate('departmentIds', 'departmentName name departmentCode')
       .populate('designation', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode permissions module')
       .sort({ createdAt: -1 });
@@ -79,7 +90,8 @@ const getUserById = async (req, res, next) => {
     const user = await User.findById(req.params.id)
       .select('-password')
       .populate('reportingManager', 'name email role')
-      .populate('department', 'departmentName departmentCode')
+      .populate('department', 'departmentName name departmentCode')
+      .populate('departmentIds', 'departmentName name departmentCode')
       .populate('designation', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode permissions module');
 
@@ -165,14 +177,37 @@ const createUser = async (req, res, next) => {
       }
     }
 
-    // Validate department if supplied
-    if (department) {
-      const deptExists = await Department.findById(department);
-      if (!deptExists) {
+    // Parse and validate departmentIds with Company Isolation
+    const rawDeptIds = Array.isArray(req.body.departmentIds)
+      ? req.body.departmentIds
+      : (department ? [department] : []);
+    const cleanDeptIds = [];
+    const mongoose = require('mongoose');
+    for (const d of rawDeptIds) {
+      const dId = d?._id || d?.id || d;
+      if (dId && mongoose.Types.ObjectId.isValid(dId)) {
+        cleanDeptIds.push(new mongoose.Types.ObjectId(dId));
+      }
+    }
+
+    if (cleanDeptIds.length > 0) {
+      const depts = await Department.find({ _id: { $in: cleanDeptIds } });
+      if (depts.length !== cleanDeptIds.length) {
         return res.status(404).json({
           success: false,
-          message: 'Specified department not found',
+          message: 'One or more specified departments not found',
         });
+      }
+      if (targetCompany) {
+        const invalidDept = depts.find(
+          (d) => (d.company || d.companyId) && (d.company || d.companyId).toString() !== targetCompany.toString()
+        );
+        if (invalidDept) {
+          return res.status(400).json({
+            success: false,
+            message: `Cross-company assignment forbidden: Department "${invalidDept.departmentName || invalidDept.name}" belongs to another company`,
+          });
+        }
       }
     }
 
@@ -247,14 +282,40 @@ const createUser = async (req, res, next) => {
       role: targetRole,
       company: targetCompany,
       roleRef: roleRef || null,
-      department: department || null,
+      department: cleanDeptIds.length > 0 ? cleanDeptIds[0] : (department || null),
+      departmentIds: cleanDeptIds,
+      isHod: Boolean(req.body.isHod),
       designation: designation || null,
       reportingManager: reportingManager || null,
       mobile: mobile || null,
       permissions: Array.isArray(permissions) ? permissions : [],
       isActive: activeState,
       approvalStatus: approvalStatus,
+      validFrom: req.body.validFrom ? new Date(req.body.validFrom) : null,
+      validUntil: req.body.validUntil ? new Date(req.body.validUntil) : null,
     });
+
+    // Many-to-Many Sync: Add this user to all assigned departments without creating duplicates
+    if (cleanDeptIds.length > 0) {
+      await Department.updateMany(
+        { _id: { $in: cleanDeptIds } },
+        { $addToSet: { users: user._id } }
+      );
+    }
+
+    // Replicate and store user directly in the company's custom Tenant Database
+    if (targetCompany) {
+      try {
+        const { syncUserToTenantDb } = require('../config/tenantManager');
+        const comp = await Company.findById(targetCompany).select('mongoDbUri');
+        if (comp?.mongoDbUri) {
+          await syncUserToTenantDb(user, password, comp.mongoDbUri);
+          console.log(`[CreateUser] Replicated user "${user.email}" to tenant database`);
+        }
+      } catch (syncErr) {
+        console.error('[CreateUser] Tenant database sync note:', syncErr.message);
+      }
+    }
 
     // If created by Company Admin, also submit to RegistrationRequest for Super Admin approval
     if (!isSuperAdmin) {
@@ -272,7 +333,7 @@ const createUser = async (req, res, next) => {
           password,
           role: targetRole,
           roleRef: roleRef || null,
-          departmentId: department || null,
+          departmentId: cleanDeptIds.length > 0 ? cleanDeptIds[0] : (department || null),
           designationId: designation || null,
           mobile: mobile ? mobile.trim() : '',
           status: 'Pending Approval',
@@ -285,7 +346,8 @@ const createUser = async (req, res, next) => {
 
     await user.populate([
       { path: 'reportingManager', select: 'name email role' },
-      { path: 'department', select: 'departmentName departmentCode' },
+      { path: 'department', select: 'departmentName name departmentCode' },
+      { path: 'departmentIds', select: 'departmentName name departmentCode' },
       { path: 'designation', select: 'designationName designationCode level' },
       { path: 'roleRef', select: 'roleName roleCode permissions module' },
     ]);
@@ -306,6 +368,8 @@ const createUser = async (req, res, next) => {
         role: user.role,
         roleRef: user.roleRef,
         department: user.department,
+        departmentIds: user.departmentIds,
+        isHod: user.isHod,
         designation: user.designation,
         reportingManager: user.reportingManager,
         mobile: user.mobile,
@@ -387,18 +451,64 @@ const updateUser = async (req, res, next) => {
       user.email = email.toLowerCase();
     }
 
-    if (department !== undefined) {
-      if (department) {
-        const deptExists = await Department.findById(department);
-        if (!deptExists) {
-          return res.status(404).json({
-            success: false,
-            message: 'Specified department not found',
-          });
+    if (req.body.departmentIds !== undefined || department !== undefined) {
+      const rawDeptIds = req.body.departmentIds !== undefined
+        ? (Array.isArray(req.body.departmentIds) ? req.body.departmentIds : [])
+        : (department !== undefined ? (department ? [department] : []) : null);
+
+      if (rawDeptIds !== null) {
+        const cleanDeptIds = [];
+        const mongoose = require('mongoose');
+        for (const d of rawDeptIds) {
+          const dId = d?._id || d?.id || d;
+          if (dId && mongoose.Types.ObjectId.isValid(dId)) {
+            cleanDeptIds.push(new mongoose.Types.ObjectId(dId));
+          }
         }
-        user.department = department;
-      } else {
-        user.department = null;
+
+        // Validate company isolation
+        const userCompany = user.company;
+        if (cleanDeptIds.length > 0 && userCompany) {
+          const depts = await Department.find({ _id: { $in: cleanDeptIds } });
+          const invalidDept = depts.find(
+            (d) => (d.company || d.companyId) && (d.company || d.companyId).toString() !== userCompany.toString()
+          );
+          if (invalidDept) {
+            return res.status(400).json({
+              success: false,
+              message: `Cross-company assignment forbidden: Department "${invalidDept.departmentName || invalidDept.name}" belongs to another company`,
+            });
+          }
+        }
+
+        const oldDeptIds = (user.departmentIds || []).map((d) => d.toString());
+        const newDeptIds = cleanDeptIds.map((d) => d.toString());
+
+        const addedDepts = newDeptIds.filter((id) => !oldDeptIds.includes(id));
+        const removedDepts = oldDeptIds.filter((id) => !newDeptIds.includes(id));
+
+        // Sync Department.users array
+        if (addedDepts.length > 0) {
+          await Department.updateMany(
+            { _id: { $in: addedDepts } },
+            { $addToSet: { users: user._id } }
+          );
+        }
+        if (removedDepts.length > 0) {
+          await Department.updateMany(
+            { _id: { $in: removedDepts } },
+            { $pull: { users: user._id } }
+          );
+        }
+
+        user.departmentIds = cleanDeptIds;
+        if (cleanDeptIds.length > 0) {
+          if (!user.department || !cleanDeptIds.some(d => d.toString() === user.department.toString())) {
+            user.department = cleanDeptIds[0];
+          }
+        } else {
+          user.department = null;
+        }
       }
     }
 
@@ -466,11 +576,21 @@ const updateUser = async (req, res, next) => {
     if (password && password.trim()) user.password = password.trim();
     if (mobile !== undefined) user.mobile = mobile;
     if (Array.isArray(permissions)) user.permissions = permissions;
+    if (req.body.validUntil !== undefined) {
+      user.validUntil = req.body.validUntil ? new Date(req.body.validUntil) : null;
+    }
+    if (req.body.validFrom !== undefined) {
+      user.validFrom = req.body.validFrom ? new Date(req.body.validFrom) : null;
+    }
+    if (req.body.isHod !== undefined) {
+      user.isHod = Boolean(req.body.isHod);
+    }
 
     await user.save();
     await user.populate([
       { path: 'reportingManager', select: 'name email role' },
-      { path: 'department', select: 'departmentName departmentCode' },
+      { path: 'department', select: 'departmentName name departmentCode' },
+      { path: 'departmentIds', select: 'departmentName name departmentCode' },
       { path: 'designation', select: 'designationName designationCode level' },
       { path: 'roleRef', select: 'roleName roleCode permissions module' },
     ]);
@@ -485,6 +605,8 @@ const updateUser = async (req, res, next) => {
         role: user.role,
         roleRef: user.roleRef,
         department: user.department,
+        departmentIds: user.departmentIds,
+        isHod: user.isHod,
         designation: user.designation,
         reportingManager: user.reportingManager,
         mobile: user.mobile,

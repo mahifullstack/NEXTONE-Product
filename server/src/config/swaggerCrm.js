@@ -1,7 +1,7 @@
 /**
  * Swagger OpenAPI 3.0 Documentation Module for CRM Lead Management & Sales Module
  * Covers:
- * - Lead creation, company (Gitone/Niltone), source tracking, priority, closing date
+ * - Lead creation, company (Gitone/Nexton), source tracking, priority, closing date
  * - Lead pipeline stages, stage history, and stage update
  * - Customer communication history (call, meeting, WhatsApp, email)
  * - GPS-tracked follow-ups, date/stage views, call recording uploads, reminder trigger
@@ -88,7 +88,7 @@ const crmSchemas = {
         properties: {
           _id: { type: "string", example: "6699a8b1c2d3e4f5a6b7c8f0" },
           name: { type: "string", example: "Rohan Patel" },
-          email: { type: "string", example: "rohan.patel@niltone.com" }
+          email: { type: "string", example: "rohan.patel@nexton.com" }
         }
       },
       jointOwner: {
@@ -387,10 +387,10 @@ const crmSchemas = {
         properties: {
           _id: { type: "string" },
           name: { type: "string", example: "Rohan Patel" },
-          email: { type: "string", example: "rohan.patel@niltone.com" }
+          email: { type: "string", example: "rohan.patel@nexton.com" }
         }
       },
-      company: { type: "string", enum: ["Niltone", "Gitone", "All"], example: "Niltone" },
+      company: { type: "string", enum: ["Nexton", "Gitone", "All"], example: "Nexton" },
       periodType: { type: "string", enum: ["Monthly", "Quarterly", "Yearly"], example: "Monthly" },
       period: { type: "string", example: "2026-09" },
       startDate: { type: "string", format: "date-time", example: "2026-09-01T00:00:00.000Z" },
@@ -409,7 +409,7 @@ const crmSchemas = {
     required: ["user", "period", "startDate", "endDate"],
     properties: {
       user: { type: "string", description: "Sales representative User ObjectId", example: "6699a8b1c2d3e4f5a6b7c8f0" },
-      company: { type: "string", enum: ["Niltone", "Gitone", "All"], default: "Niltone" },
+      company: { type: "string", enum: ["Nexton", "Gitone", "All"], default: "Nexton" },
       periodType: { type: "string", enum: ["Monthly", "Quarterly", "Yearly"], default: "Monthly" },
       period: { type: "string", example: "2026-09" },
       startDate: { type: "string", format: "date", example: "2026-09-01" },
@@ -521,7 +521,7 @@ const crmSchemas = {
               properties: {
                 userId: { type: "string" },
                 userName: { type: "string", example: "Rohan Patel" },
-                userEmail: { type: "string", example: "rohan.patel@niltone.com" },
+                userEmail: { type: "string", example: "rohan.patel@nexton.com" },
                 totalFollowUps: { type: "number", example: 12 },
                 calls: { type: "number", example: 7 },
                 personalMeetings: { type: "number", example: 2 },
@@ -626,7 +626,7 @@ const crmSchemas = {
             product: { type: "string", example: "Aluminium Section Coating" },
             description: { type: "string", example: "Architectural grade aluminium coating" },
             customerColourCode: { type: "string", example: "NIC.1004" },
-            niltoneColourCode: { type: "string", example: "NILTON4" },
+            nextonColourCode: { type: "string", example: "NILTON4" },
             sizeMm: { type: "string", example: "3600" },
             uom: { type: "string", example: "PCS" },
             quantity: { type: "number", example: 100 },
@@ -1353,10 +1353,10 @@ const crmPaths = {
     get: {
       tags: ["CRM - Sales Targets & Performance"],
       summary: "Get Sales Targets List",
-      description: "List configured sales targets with filters by user, company (Gitone/Niltone), periodType, and period.",
+      description: "List configured sales targets with filters by user, company (Gitone/Nexton), periodType, and period.",
       parameters: [
         { name: "user", in: "query", schema: { type: "string" }, description: "Filter by sales representative User ObjectId" },
-        { name: "company", in: "query", schema: { type: "string", enum: ["Niltone", "Gitone", "All"] } },
+        { name: "company", in: "query", schema: { type: "string", enum: ["Nexton", "Gitone", "All"] } },
         { name: "periodType", in: "query", schema: { type: "string", enum: ["Monthly", "Quarterly", "Yearly"] } },
         { name: "period", in: "query", schema: { type: "string" }, description: "Period identifier (e.g. 2026-09)" },
         { name: "status", in: "query", schema: { type: "string", enum: ["Active", "Completed", "Cancelled"] } }
@@ -1420,7 +1420,7 @@ const crmPaths = {
       description: "Calculates live target vs actual performance: closed revenue against target revenue, won orders against target orders, new leads against target leads, and percentage achievement.",
       parameters: [
         { name: "user", in: "query", schema: { type: "string" }, description: "Filter by User ObjectId" },
-        { name: "company", in: "query", schema: { type: "string", enum: ["Niltone", "Gitone", "All"] }, default: "All" },
+        { name: "company", in: "query", schema: { type: "string", enum: ["Nexton", "Gitone", "All"] }, default: "All" },
         { name: "periodType", in: "query", schema: { type: "string", enum: ["Monthly", "Quarterly", "Yearly"] }, default: "Monthly" },
         { name: "period", in: "query", schema: { type: "string" }, description: "Period code (e.g. 2026-09)" }
       ],
@@ -1517,7 +1517,7 @@ const crmPaths = {
         { name: "startDate", in: "query", schema: { type: "string", format: "date" }, description: "Optional start of date range" },
         { name: "endDate", in: "query", schema: { type: "string", format: "date" }, description: "Optional end of date range" },
         { name: "userId", in: "query", schema: { type: "string" }, description: "Filter by specific sales rep User ObjectId" },
-        { name: "company", in: "query", schema: { type: "string", enum: ["Niltone", "Gitone", "All"] }, description: "Filter by operating company" }
+        { name: "company", in: "query", schema: { type: "string", enum: ["Nexton", "Gitone", "All"] }, description: "Filter by operating company" }
       ],
       responses: {
         200: {
@@ -1572,7 +1572,7 @@ const crmPaths = {
                       product: { type: "string", example: "Powder Coating Service" },
                       description: { type: "string", example: "Architectural grade aluminium coating" },
                       customerColourCode: { type: "string", example: "NIC.1004" },
-                      niltoneColourCode: { type: "string", example: "NILTON4" },
+                      nextonColourCode: { type: "string", example: "NILTON4" },
                       sizeMm: { type: "string", example: "3600" },
                       uom: { type: "string", example: "PCS" },
                       quantity: { type: "number", example: 100 },
@@ -1634,7 +1634,7 @@ const crmPaths = {
                       product: { type: "string", example: "Zinc-flake Powder Coating" },
                       description: { type: "string", example: "Standard grade" },
                       customerColourCode: { type: "string", example: "NIC.1004" },
-                      niltoneColourCode: { type: "string", example: "NILTON4" },
+                      nextonColourCode: { type: "string", example: "NILTON4" },
                       sizeMm: { type: "string", example: "3600" },
                       uom: { type: "string", example: "PCS" },
                       quantity: { type: "number", example: 150 },

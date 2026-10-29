@@ -194,6 +194,247 @@ const withTenantContext = async (companyOrUri, callback) => {
   return await tenantStorage.run({ tenantConnection, companyId, company: companyOrUri }, callback);
 };
 
+/**
+ * Synchronize a Company document into its tenant database
+ */
+const syncCompanyToTenantDb = async (companyDoc, rawPassword = null, customUri = null) => {
+  try {
+    const uri = customUri || companyDoc.mongoDbUri;
+    if (!uri || typeof uri !== 'string' || !uri.trim()) return null;
+
+    const tenantConn = await getTenantConnection(uri);
+    if (!tenantConn) return null;
+
+    const Company = require('../models/Company');
+    const companySchema = registeredSchemas.get('Company') || Company.schema;
+    const TenantCompany = tenantConn.models['Company'] || tenantConn.model('Company', companySchema);
+
+    let pwd = rawPassword || companyDoc.password;
+    if (rawPassword) {
+      const bcrypt = require('bcryptjs');
+      const salt = await bcrypt.genSalt(10);
+      pwd = await bcrypt.hash(rawPassword, salt);
+    }
+
+    const compData = {
+      _id: companyDoc._id,
+      name: companyDoc.name,
+      email: (companyDoc.email || '').toLowerCase().trim(),
+      mobile: companyDoc.mobile,
+      addressLine1: companyDoc.addressLine1 || '',
+      addressLine2: companyDoc.addressLine2 || '',
+      city: companyDoc.city || '',
+      state: companyDoc.state || '',
+      country: companyDoc.country || 'India',
+      postalCode: companyDoc.postalCode || '',
+      startDate: companyDoc.startDate,
+      endDate: companyDoc.endDate,
+      isActive: companyDoc.isActive !== false,
+      mongoDbIdentifier: companyDoc.mongoDbIdentifier || '',
+      mongoDbUri: companyDoc.mongoDbUri || '',
+      cloudinaryCloudName: companyDoc.cloudinaryCloudName || '',
+      cloudinaryApiKey: companyDoc.cloudinaryApiKey || '',
+      allowCompanyUserCreation: Boolean(companyDoc.allowCompanyUserCreation),
+      adminUser: companyDoc.adminUser,
+    };
+    if (pwd) compData.password = pwd;
+
+    await TenantCompany.updateOne({ _id: companyDoc._id }, { $set: compData }, { upsert: true });
+    console.log(`[TenantManager] Synced company "${companyDoc.name}" into tenant database: ${tenantConn.name}`);
+    return true;
+  } catch (err) {
+    console.error(`[TenantManager] Failed to sync company to tenant DB:`, err.message);
+    return false;
+  }
+};
+
+/**
+ * Synchronize a User document into the company's tenant database
+ */
+const syncUserToTenantDb = async (userDoc, rawPassword = null, companyOrUri = null) => {
+  try {
+    let uri = '';
+    if (typeof companyOrUri === 'string') {
+      uri = companyOrUri;
+    } else if (companyOrUri && typeof companyOrUri === 'object') {
+      uri = companyOrUri.mongoDbUri || '';
+    } else if (userDoc.company) {
+      if (typeof userDoc.company === 'object' && userDoc.company.mongoDbUri) {
+        uri = userDoc.company.mongoDbUri;
+      } else {
+        const Company = require('../models/Company');
+        const comp = await Company.findById(userDoc.company).select('mongoDbUri');
+        if (comp?.mongoDbUri) uri = comp.mongoDbUri;
+      }
+    }
+
+    if (!uri || typeof uri !== 'string' || !uri.trim()) return null;
+
+    const tenantConn = await getTenantConnection(uri);
+    if (!tenantConn) return null;
+
+    const User = require('../models/User');
+    const userSchema = registeredSchemas.get('User') || User.schema;
+    const TenantUser = tenantConn.models['User'] || tenantConn.model('User', userSchema);
+
+    const existing = await TenantUser.findById(userDoc._id);
+
+    const userData = {
+      _id: userDoc._id,
+      name: userDoc.name,
+      email: (userDoc.email || '').toLowerCase().trim(),
+      mobile: userDoc.mobile || null,
+      role: userDoc.role,
+      company: userDoc.company?._id || userDoc.company,
+      permissions: Array.isArray(userDoc.permissions) ? userDoc.permissions : [],
+      isActive: userDoc.isActive !== false,
+      approvalStatus: userDoc.approvalStatus || 'Approved',
+      isCompanyAccount: Boolean(userDoc.isCompanyAccount),
+      department: userDoc.department?._id || userDoc.department || null,
+      departmentIds: Array.isArray(userDoc.departmentIds)
+        ? userDoc.departmentIds.map((d) => d?._id || d)
+        : userDoc.department
+        ? [userDoc.department?._id || userDoc.department]
+        : [],
+      isHod: Boolean(userDoc.isHod),
+      designation: userDoc.designation?._id || userDoc.designation || null,
+      roleRef: userDoc.roleRef?._id || userDoc.roleRef || null,
+      reportingManager: userDoc.reportingManager?._id || userDoc.reportingManager || null,
+    };
+
+    if (rawPassword) {
+      const bcrypt = require('bcryptjs');
+      const salt = await bcrypt.genSalt(10);
+      userData.password = await bcrypt.hash(rawPassword, salt);
+    } else if (userDoc.password) {
+      userData.password = userDoc.password;
+    }
+
+    if (existing) {
+      await TenantUser.updateOne({ _id: userDoc._id }, { $set: userData });
+      console.log(`[TenantManager] Updated user "${userDoc.email}" in tenant database: ${tenantConn.name}`);
+    } else {
+      if (!userData.password) {
+        const bcrypt = require('bcryptjs');
+        const salt = await bcrypt.genSalt(10);
+        userData.password = await bcrypt.hash('Nexton@123', salt);
+      }
+      await TenantUser.create(userData);
+      console.log(`[TenantManager] Created user "${userDoc.email}" in tenant database: ${tenantConn.name}`);
+    }
+    return true;
+  } catch (err) {
+    console.error(`[TenantManager] Failed to sync user to tenant DB:`, err.message);
+    return false;
+  }
+};
+
+/**
+ * Remove a user from the tenant database
+ */
+const deleteUserFromTenantDb = async (userId, companyOrUri) => {
+  try {
+    let uri = '';
+    if (typeof companyOrUri === 'string') {
+      uri = companyOrUri;
+    } else if (companyOrUri && typeof companyOrUri === 'object') {
+      uri = companyOrUri.mongoDbUri || '';
+    }
+    if (!uri || !uri.trim()) return null;
+
+    const tenantConn = await getTenantConnection(uri);
+    if (!tenantConn) return null;
+
+    const User = require('../models/User');
+    const userSchema = registeredSchemas.get('User') || User.schema;
+    const TenantUser = tenantConn.models['User'] || tenantConn.model('User', userSchema);
+
+    await TenantUser.deleteOne({ _id: userId });
+    console.log(`[TenantManager] Deleted user ${userId} from tenant database: ${tenantConn.name}`);
+    return true;
+  } catch (err) {
+    console.error(`[TenantManager] Failed to delete user from tenant DB:`, err.message);
+    return false;
+  }
+};
+
+/**
+ * Synchronize a Department document into the company's tenant database
+ */
+const syncDepartmentToTenantDb = async (deptDoc, companyOrUri = null) => {
+  try {
+    let uri = '';
+    if (typeof companyOrUri === 'string') {
+      uri = companyOrUri;
+    } else if (companyOrUri && typeof companyOrUri === 'object') {
+      uri = companyOrUri.mongoDbUri || '';
+    } else if (deptDoc.company || deptDoc.companyId) {
+      const Company = require('../models/Company');
+      const comp = await Company.findById(deptDoc.company || deptDoc.companyId).select('mongoDbUri');
+      if (comp?.mongoDbUri) uri = comp.mongoDbUri;
+    }
+
+    if (!uri || typeof uri !== 'string' || !uri.trim()) return null;
+
+    const tenantConn = await getTenantConnection(uri);
+    if (!tenantConn) return null;
+
+    const Department = require('../models/Department');
+    const deptSchema = registeredSchemas.get('Department') || Department.schema;
+    const TenantDept = tenantConn.models['Department'] || tenantConn.model('Department', deptSchema);
+
+    const deptData = {
+      _id: deptDoc._id,
+      departmentName: deptDoc.departmentName || deptDoc.name,
+      name: deptDoc.name || deptDoc.departmentName,
+      departmentCode: deptDoc.departmentCode,
+      company: deptDoc.company || deptDoc.companyId,
+      companyId: deptDoc.companyId || deptDoc.company,
+      hodId: deptDoc.hodId || deptDoc.hod || null,
+      hod: deptDoc.hod || deptDoc.hodId || null,
+      users: Array.isArray(deptDoc.users) ? deptDoc.users.map((u) => u?._id || u) : [],
+      description: deptDoc.description || '',
+      isActive: deptDoc.isActive !== false,
+    };
+
+    await TenantDept.updateOne({ _id: deptDoc._id }, { $set: deptData }, { upsert: true });
+    console.log(`[TenantManager] Synced department "${deptData.departmentName}" to tenant database: ${tenantConn.name}`);
+    return true;
+  } catch (err) {
+    console.error(`[TenantManager] Failed to sync department to tenant DB:`, err.message);
+    return false;
+  }
+};
+
+/**
+ * Remove a department from the tenant database
+ */
+const deleteDepartmentFromTenantDb = async (deptId, companyOrUri) => {
+  try {
+    let uri = '';
+    if (typeof companyOrUri === 'string') {
+      uri = companyOrUri;
+    } else if (companyOrUri && typeof companyOrUri === 'object') {
+      uri = companyOrUri.mongoDbUri || '';
+    }
+    if (!uri || !uri.trim()) return null;
+
+    const tenantConn = await getTenantConnection(uri);
+    if (!tenantConn) return null;
+
+    const Department = require('../models/Department');
+    const deptSchema = registeredSchemas.get('Department') || Department.schema;
+    const TenantDept = tenantConn.models['Department'] || tenantConn.model('Department', deptSchema);
+
+    await TenantDept.deleteOne({ _id: deptId });
+    console.log(`[TenantManager] Deleted department ${deptId} from tenant database: ${tenantConn.name}`);
+    return true;
+  } catch (err) {
+    console.error(`[TenantManager] Failed to delete department from tenant DB:`, err.message);
+    return false;
+  }
+};
+
 module.exports = {
   tenantStorage,
   getTenantConnection,
@@ -201,4 +442,9 @@ module.exports = {
   createTenantModel,
   withTenantContext,
   registerSchema,
+  syncCompanyToTenantDb,
+  syncUserToTenantDb,
+  deleteUserFromTenantDb,
+  syncDepartmentToTenantDb,
+  deleteDepartmentFromTenantDb,
 };

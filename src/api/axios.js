@@ -22,7 +22,7 @@ class CrmApiClient {
       } catch (e) { }
     }
     if (!token) {
-      token = localStorage.getItem('niltone_token') || localStorage.getItem('token') || localStorage.getItem('crm_token');
+      token = localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token') || localStorage.getItem('token') || localStorage.getItem('crm_token');
     }
     // Allow public QR scanning without login token
     if (!token && (endpoint.includes('/sticker-qr/lookup') || endpoint.includes('/qr/'))) {

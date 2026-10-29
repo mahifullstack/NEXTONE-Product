@@ -17,7 +17,7 @@ const materialReceivingSchemas = {
     properties: {
       itemName: { type: 'string', example: 'Aluminium Extrusion Section 6063' },
       customerColourCode: { type: 'string', example: 'NIC.2001' },
-      niltoneColourCode: { type: 'string', example: 'NILTON4' },
+      nextonColourCode: { type: 'string', example: 'NILTON4' },
       sizeHeight: { type: 'number', example: 12 },
       uom: { type: 'string', example: 'PCS' },
       sizeMm: { type: 'number', example: 3657 },
@@ -182,7 +182,7 @@ const materialReceivingSchemas = {
     properties: {
       _id: { type: 'string', example: '6aa8e01234567890abcdef12' },
       receivingNo: { type: 'string', example: 'MR-2026-0001' },
-      niltoneChallanNo: { type: 'string', example: 'MR-2026-0001', description: 'Internal Niltone Challan / Receiving sequence number' },
+      nextonChallanNo: { type: 'string', example: 'MR-2026-0001', description: 'Internal Nexton Challan / Receiving sequence number' },
       receivingDatetime: { type: 'string', format: 'date-time' },
       receiverName: { type: 'string', example: 'Ramesh Patel' },
       vehicleDetails: { type: 'string', example: 'GJ-01-AB-1234' },

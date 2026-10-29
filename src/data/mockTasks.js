@@ -17,7 +17,7 @@ export const DOER_LIST = [
   {
     id: 'doer-bhavik',
     name: 'Bhavik',
-    email: 'bhavik@niltone.com',
+    email: 'bhavik@nexton.com',
     role: 'Operations & Site In-charge',
     department: 'Operations & Site',
     avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',

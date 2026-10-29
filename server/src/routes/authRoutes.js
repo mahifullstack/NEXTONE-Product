@@ -7,6 +7,7 @@ const {
   logout,
   forgotPassword,
   verifyResetOtp,
+  verifyResetToken,
   resetPassword,
 } = require('../controllers/authController');
 const { authenticate } = require('../middlewares/authMiddleware');
@@ -88,6 +89,31 @@ router.post(
 // 3. Reset password route (Requires verified OTP session and matching confirmPassword)
 router.post(
   '/reset-password',
+  [
+    body('password')
+      .isLength({ min: 6 })
+      .withMessage('Password must be at least 6 characters long'),
+    body('confirmPassword')
+      .notEmpty()
+      .withMessage('Confirm password is required')
+      .custom((value, { req }) => {
+        const pass = req.body.password || req.body.newPassword;
+        if (value !== pass) {
+          throw new Error('New password and confirm password do not match');
+        }
+        return true;
+      }),
+  ],
+  validateRequest,
+  resetPassword
+);
+
+// 4. Verify Reset Password Token validity
+router.get('/verify-reset-token/:token', verifyResetToken);
+
+// 5. Reset password with token route param
+router.post(
+  '/reset-password/:token',
   [
     body('password')
       .isLength({ min: 6 })

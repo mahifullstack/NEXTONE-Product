@@ -4,7 +4,7 @@ import { CRM_USERS } from '../../data/mockCrmData.js';
 
 export const LoginView = ({ onLoginSuccess }) => {
   const [selectedRole, setSelectedRole] = useState('admin');
-  const [email, setEmail] = useState('admin@niltone.com');
+  const [email, setEmail] = useState('admin@nexton.com');
   const [password, setPassword] = useState('admin123');
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
@@ -14,13 +14,13 @@ export const LoginView = ({ onLoginSuccess }) => {
     setSelectedRole(roleKey);
     setError('');
     if (roleKey === 'admin') {
-      setEmail('admin@niltone.com');
+      setEmail('admin@nexton.com');
       setPassword('admin123');
     } else if (roleKey === 'sales_manager') {
-      setEmail('manager@niltone.com');
+      setEmail('manager@nexton.com');
       setPassword('manager123');
     } else if (roleKey === 'sales_executive') {
-      setEmail('executive@niltone.com');
+      setEmail('executive@nexton.com');
       setPassword('exec123');
     }
   };
@@ -52,8 +52,8 @@ export const LoginView = ({ onLoginSuccess }) => {
         <div className="login-brand-panel">
           <div className="login-brand-top">
             <div className="brand-ident-row">
-              <div className="niltone-logo-circle large">
-                <svg viewBox="0 0 32 32" fill="none" className="niltone-logo-svg">
+              <div className="nexton-logo-circle large">
+                <svg viewBox="0 0 32 32" fill="none" className="nexton-logo-svg">
                   <defs>
                     <linearGradient id="loginLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                       <stop offset="0%" stopColor="#3b82f6" />
@@ -66,7 +66,7 @@ export const LoginView = ({ onLoginSuccess }) => {
                 </svg>
               </div>
               <div>
-                <h1 className="login-brand-title">Niltone Enterprise</h1>
+                <h1 className="login-brand-title">Nexton Enterprise</h1>
                 <p className="login-brand-tagline">CRM &amp; Task Management Portal</p>
               </div>
             </div>
@@ -227,9 +227,9 @@ export const LoginView = ({ onLoginSuccess }) => {
           <div className="demo-credentials-helper">
             <span className="font-semibold text-slate-700">Quick Credentials Helper:</span>
             <div className="helper-pills">
-              <code>admin@niltone.com</code>
-              <code>manager@niltone.com</code>
-              <code>executive@niltone.com</code>
+              <code>admin@nexton.com</code>
+              <code>manager@nexton.com</code>
+              <code>executive@nexton.com</code>
             </div>
           </div>
         </div>

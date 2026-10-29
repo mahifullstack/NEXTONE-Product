@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check, MailCheck } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { authApi } from '../../utils/api.js';
 import { backendUserToFrontend } from '../../utils/dataMappers.js';
@@ -36,12 +36,27 @@ export const LoginPage = () => {
   const [forgotStep, setForgotStep] = useState(1); // 1: Send OTP, 2: Verify OTP, 3: Set New Password, 4: Success
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [forgotOtp, setForgotOtp] = useState('');
-  const [devOtp, setDevOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [tenantCompany, setTenantCompany] = useState(null);
+
+  // Check ?company= query param for dedicated company portal link resolution
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const companyParam = params.get('company') || params.get('companyId');
+    if (companyParam) {
+      import('../../utils/api.js').then(({ companyApi }) => {
+        companyApi.getPublicInfo(companyParam).then((res) => {
+          if (res?.success && res.data) {
+            setTenantCompany(res.data);
+          }
+        }).catch(() => { });
+      });
+    }
+  }, [location.search]);
 
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -58,11 +73,13 @@ export const LoginPage = () => {
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  const from = location.state?.from?.pathname || '/tasks/dashboard';
+  const isSuperAdminUser = currentUser?.role === 'super_admin' || currentUser?.roleName === 'super_admin' || currentUser?.backendRole === 'super_admin';
+  const defaultTarget = isSuperAdminUser ? '/tasks/companies' : '/tasks/dashboard';
+  const from = location.state?.from?.pathname || defaultTarget;
 
   // If already authenticated and active valid token present, redirect to destination
   useEffect(() => {
-    const hasToken = !!localStorage.getItem('niltone_token');
+    const hasToken = !!(localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token'));
     if (!isAuthChecking && currentUser && hasToken) {
       navigate(from, { replace: true });
     }
@@ -116,9 +133,13 @@ export const LoginPage = () => {
         const isAdm = isSuperAdmin || mappedUser.role === 'admin';
         const isMgr = isAdm || mappedUser.role === 'manager';
 
+        const compObj = backendUser.company || mappedUser.company || null;
+        const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
+
         const authenticatedUser = {
           ...mappedUser,
-          company: backendUser.company || null,
+          company: compObj,
+          allowCompanyUserCreation: canCreateUsers,
           permissions: {
             hasTaskAccess: true,
             hasCrmAccess: isAdm,
@@ -135,7 +156,8 @@ export const LoginPage = () => {
         };
 
         loginUser(authenticatedUser, backendUser.token);
-        navigate(from, { replace: true });
+        const destination = isSuperAdmin ? '/tasks/companies' : from;
+        navigate(destination, { replace: true });
         return;
       }
 
@@ -216,7 +238,7 @@ export const LoginPage = () => {
   };
 
   // ── 3. Forgot Password Flow Handlers ──
-  // Step 1: Send OTP (POST /api/auth/forgot-password)
+  // Step 1: Send Password Reset Link & OTP (POST /api/auth/forgot-password)
   const handleForgotRequestOtp = async (e) => {
     if (e) e.preventDefault();
     setError('');
@@ -224,7 +246,7 @@ export const LoginPage = () => {
 
     const identifier = forgotIdentifier.trim();
     if (!identifier) {
-      setError('Please enter your registered official email or mobile number.');
+      setError('Please enter your registered email address.');
       return;
     }
 
@@ -238,10 +260,7 @@ export const LoginPage = () => {
       const res = await authApi.forgotPassword(payload);
 
       if (res?.success) {
-        setSuccessMsg(res.message || 'Password reset OTP has been sent successfully to your registered email/mobile.');
-        if (res.data?.otp) {
-          setDevOtp(res.data.otp);
-        }
+        setSuccessMsg(res.message || 'A 6-digit OTP code has been dispatched to your email address.');
         setResendCooldown(60);
         setForgotStep(2);
       } else {
@@ -249,13 +268,13 @@ export const LoginPage = () => {
       }
     } catch (err) {
       console.warn('Forgot password step 1 error:', err);
-      setError(err?.data?.message || err?.message || 'Failed to send OTP. Please check the registered email/mobile.');
+      setError(err?.data?.message || err?.message || 'Failed to process request. Please check the registered email.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Resend OTP in Step 2
+  // Resend Link in Step 2
   const handleResendOtp = async () => {
     if (resendCooldown > 0 || loading) return;
     setError('');
@@ -271,16 +290,13 @@ export const LoginPage = () => {
 
       const res = await authApi.forgotPassword(payload);
       if (res?.success) {
-        setSuccessMsg(res.message || 'A fresh OTP has been sent successfully.');
-        if (res.data?.otp) {
-          setDevOtp(res.data.otp);
-        }
+        setSuccessMsg(res.message || 'A fresh password reset OTP has been sent to your email.');
         setResendCooldown(60);
       } else {
-        setError(res?.message || 'Failed to resend OTP.');
+        setError(res?.message || 'Failed to resend reset email.');
       }
     } catch (err) {
-      setError(err?.data?.message || err?.message || 'Failed to resend OTP.');
+      setError(err?.data?.message || err?.message || 'Failed to resend reset email.');
     } finally {
       setLoading(false);
     }
@@ -378,7 +394,6 @@ export const LoginPage = () => {
     setMode('login');
     setForgotStep(1);
     setForgotOtp('');
-    setDevOtp('');
     setNewPassword('');
     setConfirmPassword('');
     setError('');
@@ -392,7 +407,7 @@ export const LoginPage = () => {
         <div className="auth-hero-column">
           <img
             src={heroImg}
-            alt="Niltone Enterprise Operations"
+            alt="Nexton Enterprise Operations"
             className="auth-hero-img"
           />
           {/* Subtle natural vignette */}
@@ -417,23 +432,23 @@ export const LoginPage = () => {
                 {mode === 'login'
                   ? 'Sign In to Your Account'
                   : mode === 'register'
-                  ? 'Register New User'
-                  : forgotStep === 4
-                  ? 'Password Reset'
-                  : 'Reset Password'}
+                    ? 'Register New User'
+                    : forgotStep === 4
+                      ? 'Password Reset'
+                      : 'Reset Password'}
               </h1>
               <p className="auth-subtitle">
                 {mode === 'login'
                   ? 'Enter your official credentials to sign in'
                   : mode === 'register'
-                  ? 'Create a new employee user account'
-                  : forgotStep === 1
-                  ? 'Step 1 of 3: Enter email or mobile for OTP'
-                  : forgotStep === 2
-                  ? 'Step 2 of 3: Enter 6-digit verification code'
-                  : forgotStep === 3
-                  ? 'Step 3 of 3: Set your new password'
-                  : 'Your credentials have been successfully updated'}
+                    ? 'Create a new employee user account'
+                    : forgotStep === 1
+                      ? 'Step 1 of 3: Enter email or mobile for OTP'
+                      : forgotStep === 2
+                        ? 'Step 2 of 3: Enter 6-digit verification code'
+                        : forgotStep === 3
+                          ? 'Step 3 of 3: Set your new password'
+                          : 'Your credentials have been successfully updated'}
               </p>
             </div>
 
@@ -546,6 +561,26 @@ export const LoginPage = () => {
               </div>
             )}
 
+            {/* Dedicated Company Portal Header Banner */}
+            {tenantCompany && (
+              <div style={{
+                marginBottom: 14,
+                padding: '9px 13px',
+                borderRadius: 8,
+                background: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                color: '#0369a1',
+                fontWeight: 600
+              }}>
+                <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#0284c7' }} />
+                <span>Signing in to <strong>{tenantCompany.name}</strong> Company Portal</span>
+              </div>
+            )}
+
             {/* ── MODE 1: LOGIN FORM ── */}
             {mode === 'login' ? (
               <>
@@ -583,7 +618,7 @@ export const LoginPage = () => {
                           setForgotIdentifier(email.trim() || '');
                           setForgotOtp('');
                           setDevOtp('');
-                          setNewPassword('');
+                          setNewPassword('')
                           setConfirmPassword('');
                           setError('');
                           setSuccessMsg('');
@@ -658,7 +693,7 @@ export const LoginPage = () => {
             ) : (
               /* ── FORGOT PASSWORD 3-STEP FLOW ── */
               <div style={{ width: '100%' }}>
-                {/* Step 1: Send OTP */}
+                {/* Step 1: Request Password Reset Link */}
                 {forgotStep === 1 && (
                   <form onSubmit={handleForgotRequestOtp} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div style={{
@@ -675,22 +710,22 @@ export const LoginPage = () => {
                     }}>
                       <KeyRound size={18} style={{ color: BRAND, flexShrink: 0, marginTop: 2 }} />
                       <span>
-                        Enter your <strong>registered email address</strong> or <strong>mobile number</strong>. A secure 6-digit OTP will be generated and dispatched.
+                        Enter your <strong>registered email address</strong>. We will send you a secure password reset link valid for 30 minutes.
                       </span>
                     </div>
 
                     <div className="auth-input-group">
                       <label className="auth-label">
-                        Registered Email / Mobile <span style={{ color: '#e11d48' }}>*</span>
+                        Registered Email Address <span style={{ color: '#e11d48' }}>*</span>
                       </label>
                       <div className="auth-input-wrapper">
                         <Mail size={18} className="auth-input-icon" />
                         <input
-                          type="text"
+                          type="email"
                           value={forgotIdentifier}
                           required
                           onChange={(e) => setForgotIdentifier(e.target.value)}
-                          placeholder="e.g. user@niltone.com or 9876543210"
+                          placeholder="e.g. user@nexton.com"
                           autoComplete="off"
                           className="auth-input"
                         />
@@ -703,7 +738,7 @@ export const LoginPage = () => {
                       className="auth-submit-btn"
                       style={{ marginTop: 4 }}
                     >
-                      {loading ? 'Sending OTP…' : (<>Send Reset OTP <ArrowRight size={16} /></>)}
+                      {loading ? 'Sending Reset Link…' : (<>Send Password Reset Link <ArrowRight size={16} /></>)}
                     </button>
 
                     <div style={{ textAlign: 'center', marginTop: 4 }}>
@@ -728,90 +763,94 @@ export const LoginPage = () => {
                   </form>
                 )}
 
-                {/* Step 2: Verify OTP */}
+                {/* Step 2: Email Sent Confirmation & OTP Verification */}
                 {forgotStep === 2 && (
-                  <form onSubmit={handleForgotVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div style={{
-                      padding: '12px 14px',
+                      padding: '16px 14px',
+                      borderRadius: 12,
+                      background: '#f0fdf4',
+                      border: '1px solid #bbf7d0',
+                      textAlign: 'center',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8
+                    }}>
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: '50%',
+                        background: '#dcfce7',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#16a34a'
+                      }}>
+                        <MailCheck size={24} />
+                      </div>
+                      <div>
+                        <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#166534' }}>
+                          Password Reset OTP Sent!
+                        </h4>
+                        <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#15803d', lineHeight: 1.5 }}>
+                          A 6-digit verification code has been dispatched to <strong>{forgotIdentifier}</strong>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={{
+                      padding: '11px 13px',
                       borderRadius: 10,
                       background: '#f8fafc',
                       border: '1px solid #e2e8f0',
-                      fontSize: 12.5,
-                      color: '#334155',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4
+                      fontSize: 12,
+                      color: '#475569',
+                      lineHeight: 1.55
                     }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ color: '#64748b', fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase' }}>
-                          OTP Sent To
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => { setForgotStep(1); setError(''); setSuccessMsg(''); }}
+                      <div style={{ fontWeight: 700, color: '#334155', marginBottom: 4 }}>Next Steps:</div>
+                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        <li>Open the email sent to <strong>{forgotIdentifier}</strong>.</li>
+                        <li>Check your Spam / Junk folder if not found in Inbox.</li>
+                        <li>Enter the 6-digit OTP code below (valid for 10 minutes).</li>
+                      </ul>
+                    </div>
+
+                    <form onSubmit={handleForgotVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <div className="auth-input-group" style={{ textAlign: 'left' }}>
+                        <label className="auth-label">
+                          Enter 6-Digit OTP <span style={{ color: '#e11d48' }}>*</span>
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={forgotOtp}
+                          required
+                          autoFocus
+                          onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ''))}
+                          placeholder="••••••"
+                          className="auth-otp-input"
                           style={{
-                            background: 'none',
-                            border: 'none',
-                            color: BRAND,
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            padding: 0
+                            letterSpacing: '8px',
+                            textAlign: 'center',
+                            fontSize: '22px',
+                            fontWeight: 700
                           }}
-                        >
-                          Change
-                        </button>
+                        />
                       </div>
-                      <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 13.5, wordBreak: 'break-all' }}>
-                        {forgotIdentifier}
-                      </div>
-                    </div>
 
-                    {devOtp && (
-                      <div
-                        onClick={() => setForgotOtp(devOtp)}
-                        title="Click to auto-fill OTP"
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '9px 12px',
-                          borderRadius: 8,
-                          background: '#ecfdf5',
-                          border: '1px dashed #059669',
-                          cursor: 'pointer',
-                          color: '#065f46',
-                          fontSize: 12
-                        }}
+                      <button
+                        type="submit"
+                        disabled={loading || forgotOtp.trim().length !== 6}
+                        className="auth-submit-btn"
                       >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          ⚡ <strong>Test OTP:</strong> <span style={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 900, letterSpacing: '1.5px', color: '#047857' }}>{devOtp}</span>
-                        </span>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: BRAND, textDecoration: 'underline' }}>
-                          Click to Auto-fill
-                        </span>
-                      </div>
-                    )}
+                        {loading ? 'Verifying OTP…' : (<>Verify OTP Code <ArrowRight size={16} /></>)}
+                      </button>
+                    </form>
 
-                    <div className="auth-input-group">
-                      <label className="auth-label">
-                        Enter 6-Digit OTP <span style={{ color: '#e11d48' }}>*</span>
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={forgotOtp}
-                        required
-                        autoFocus
-                        onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ''))}
-                        placeholder="••••••"
-                        className="auth-otp-input"
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                       <span style={{ fontSize: 12, color: '#64748b' }}>
-                        Didn't receive code?
+                        Didn't receive email?
                       </span>
                       <button
                         type="button"
@@ -831,20 +870,11 @@ export const LoginPage = () => {
                         }}
                       >
                         <RefreshCw size={13} style={loading ? { animation: 'spin 1s linear infinite' } : {}} />
-                        {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                        {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP Email'}
                       </button>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={loading || forgotOtp.length !== 6}
-                      className="auth-submit-btn"
-                      style={{ marginTop: 4 }}
-                    >
-                      {loading ? 'Verifying OTP…' : (<>Verify OTP Code <ArrowRight size={16} /></>)}
-                    </button>
-
-                    <div style={{ textAlign: 'center', marginTop: 4 }}>
+                    <div style={{ textAlign: 'center', marginTop: 6 }}>
                       <button
                         type="button"
                         onClick={handleBackToLogin}
@@ -863,7 +893,7 @@ export const LoginPage = () => {
                         <ArrowLeft size={14} /> Back to Sign In
                       </button>
                     </div>
-                  </form>
+                  </div>
                 )}
 
                 {/* Step 3: Set New Password */}
@@ -883,7 +913,7 @@ export const LoginPage = () => {
                     }}>
                       <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
                       <span>
-                        Identity verified! Set a new strong password for your Niltone account.
+                        Identity verified! Set a new strong password for your Nexton account.
                       </span>
                     </div>
 
@@ -1025,7 +1055,7 @@ export const LoginPage = () => {
 
             {/* Footer Notice */}
             <div className="auth-footer">
-              © 2026 Niltone Industrial Solutions Pvt Ltd — All rights reserved
+              © 2026 Nexton Industrial Solutions Pvt Ltd — All rights reserved
             </div>
           </div>
         </div>

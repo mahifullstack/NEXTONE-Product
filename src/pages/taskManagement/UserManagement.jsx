@@ -3,10 +3,10 @@ import {
   Users, UserPlus, Search, Filter, Edit3, Trash2, Check, X, Eye, EyeOff,
   Shield, ShieldAlert, ShieldCheck, Building, Award, RefreshCw, Key,
   Lock, CheckCircle2, AlertTriangle, ChevronDown, UserCheck, UserX,
-  Sparkles, Mail, Phone, Calendar, ArrowUpDown, Clock
+  Sparkles, Mail, Phone, Calendar, ArrowUpDown, Clock, XCircle, Layers
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
-import { userApi } from '../../utils/api.js';
+import { userApi, departmentApi, authApi, companyApi } from '../../utils/api.js';
 
 const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
@@ -39,13 +39,38 @@ export const UserManagement = () => {
     fetchUsersList,
     fetchRolesData,
     addToast,
-    refreshData
+    refreshData,
+    activeCompanyContext,
   } = useTaskContext();
 
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
   const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
-  const canCompanyCreateUser = isSuperAdmin || Boolean(currentUser?.company?.allowCompanyUserCreation);
+
+  // Live state of company's user creation permission directly from backend
+  const [liveCompanyPermission, setLiveCompanyPermission] = useState(null);
+
+  const checkCompanyPermission = useCallback(async () => {
+    try {
+      const meRes = await authApi.getMe();
+      if (meRes?.success && meRes.data) {
+        const comp = meRes.data.company;
+        const allowed = Boolean(comp?.allowCompanyUserCreation);
+        setLiveCompanyPermission(allowed);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    checkCompanyPermission();
+  }, [checkCompanyPermission]);
+
+  const canCompanyCreateUser = isSuperAdmin || 
+    (liveCompanyPermission !== null
+      ? liveCompanyPermission
+      : Boolean(currentUser?.company?.allowCompanyUserCreation || currentUser?.allowCompanyUserCreation));
 
   // Local state
   // Local state - initialize with context users if already loaded to eliminate any first-render empty blink
@@ -65,7 +90,57 @@ export const UserManagement = () => {
   const [activeUser, setActiveUser] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localDepartments, setLocalDepartments] = useState([]);
+  const [companiesList, setCompaniesList] = useState([]);
   const [formError, setFormError] = useState('');
+
+  // Quick Add Department Modal inside User Management
+  const [isQuickDeptModalOpen, setIsQuickDeptModalOpen] = useState(false);
+  const [quickDeptName, setQuickDeptName] = useState('');
+  const [quickDeptCode, setQuickDeptCode] = useState('');
+  const [quickDeptError, setQuickDeptError] = useState('');
+  const [isQuickDeptSubmitting, setIsQuickDeptSubmitting] = useState(false);
+
+  const handleCreateQuickDept = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!quickDeptName.trim()) {
+      setQuickDeptError('Department Name is required');
+      return;
+    }
+    setIsQuickDeptSubmitting(true);
+    setQuickDeptError('');
+    try {
+      const code = (quickDeptCode.trim() || quickDeptName.trim().slice(0, 4)).toUpperCase();
+      const res = await departmentApi.createDepartment({
+        departmentName: quickDeptName.trim(),
+        name: quickDeptName.trim(),
+        departmentCode: code,
+      });
+      if (res?.success && res.data) {
+        const newDept = res.data;
+        const newId = (newDept._id || newDept.id).toString();
+        setLocalDepartments(prev => [...prev, newDept]);
+        setFormData(prev => {
+          const cur = (prev.departmentIds || []).map(id => id.toString());
+          return {
+            ...prev,
+            departmentIds: cur.includes(newId) ? cur : [...cur, newId],
+            department: prev.department || newId,
+          };
+        });
+        addToast?.(`Department "${quickDeptName.trim()}" created & selected!`, 'success');
+        setIsQuickDeptModalOpen(false);
+        setQuickDeptName('');
+        setQuickDeptCode('');
+      } else {
+        setQuickDeptError(res?.message || 'Failed to create department');
+      }
+    } catch (err) {
+      setQuickDeptError(err.message || 'Error creating department');
+    } finally {
+      setIsQuickDeptSubmitting(false);
+    }
+  };
 
   // Form State
   const initialFormState = {
@@ -73,8 +148,12 @@ export const UserManagement = () => {
     email: '',
     password: '',
     role: 'sales_executive',
+    department: '',
+    departmentIds: [],
+    isHod: false,
     mobile: '',
     isActive: true,
+    validUntil: '',
     permissions: ['view_task', 'change_status', 'complete_task', 'view_doer_score']
   };
   const [formData, setFormData] = useState(initialFormState);
@@ -112,7 +191,41 @@ export const UserManagement = () => {
   useEffect(() => {
     loadUsers();
     if (fetchRolesData) fetchRolesData();
+    departmentApi.getDepartments()
+      .then(res => {
+        if (res?.success && Array.isArray(res.data)) {
+          setLocalDepartments(res.data);
+        }
+      })
+      .catch(err => console.error('Error fetching departments in UserManagement:', err));
+
+    companyApi.getCompanies()
+      .then(res => {
+        if (res?.success && Array.isArray(res.data)) {
+          setCompaniesList(res.data);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  // Effective departments list fallback
+  const effectiveDepartments = useMemo(() => {
+    if (Array.isArray(departments) && departments.length > 0) return departments;
+    if (Array.isArray(localDepartments) && localDepartments.length > 0) return localDepartments;
+    return [];
+  }, [departments, localDepartments]);
+
+  // Helper to extract department name
+  const getDepartmentName = useCallback((dept) => {
+    if (!dept) return '—';
+    if (typeof dept === 'object') {
+      if (dept.departmentName) return dept.departmentName;
+      if (dept.name) return dept.name;
+    }
+    const deptId = typeof dept === 'object' ? (dept._id || dept.id) : dept;
+    const found = effectiveDepartments.find(d => (d._id || d.id) === deptId);
+    return found ? (found.departmentName || found.name) : '—';
+  }, [effectiveDepartments]);
 
   // Effective users list: always fall back to context users if userList is empty so data never flickers/blinks
   const effectiveUserList = useMemo(() => {
@@ -150,6 +263,14 @@ export const UserManagement = () => {
         if (roleFilter === 'employee' && !['employee', 'sales_executive'].includes(uRole)) return false;
       }
 
+      if (deptFilter !== 'all') {
+        const uDeptIds = Array.isArray(u.departmentIds)
+          ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
+          : [];
+        const uDeptId = (u.department?._id || u.department?.id || (typeof u.department === 'string' ? u.department : '')).toString();
+        if (!uDeptIds.includes(deptFilter) && uDeptId !== deptFilter) return false;
+      }
+
       if (statusFilter !== 'all') {
         const isAct = u.isActive !== false;
         if (statusFilter === 'active' && !isAct) return false;
@@ -158,7 +279,7 @@ export const UserManagement = () => {
 
       return true;
     });
-  }, [effectiveUserList, searchQuery, roleFilter, statusFilter]);
+  }, [effectiveUserList, searchQuery, roleFilter, deptFilter, statusFilter]);
 
   // Generate random secure password
   const generatePassword = () => {
@@ -177,11 +298,19 @@ export const UserManagement = () => {
       return;
     }
     setFormError('');
-    setShowPassword(true);
+    setShowPassword(false);
     setFormData({
       ...initialFormState,
-      role: 'sales_executive',
-      password: 'User@' + Math.floor(1000 + Math.random() * 9000)
+      name: '',
+      email: '',
+      mobile: '',
+      password: '',
+      role: 'employee',
+      company: activeCompanyContext?._id || activeCompanyContext?.id || (companiesList[0]?._id || ''),
+      department: '',
+      departmentIds: [],
+      isHod: false,
+      validUntil: '',
     });
     setIsCreateModalOpen(true);
   };
@@ -193,13 +322,21 @@ export const UserManagement = () => {
     setActiveUser(u);
     const r = (u.backendRole || u.role || 'sales_executive').toLowerCase();
     const normalizedRole = (r === 'employee') ? 'sales_executive' : (r === 'manager') ? 'sales_manager' : r;
+    const deptIds = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+      ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
+      : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
+
     setFormData({
       name: u.name || '',
       email: u.email || '',
       password: '',
       role: normalizedRole,
+      department: deptIds[0] || '',
+      departmentIds: deptIds,
+      isHod: Boolean(u.isHod),
       mobile: u.mobile || '',
       isActive: u.isActive !== false,
+      validUntil: u.validUntil ? u.validUntil.split('T')[0] : '',
       permissions: Array.isArray(u.permissions) ? u.permissions : []
     });
     setIsEditModalOpen(true);
@@ -262,25 +399,40 @@ export const UserManagement = () => {
     }
 
     // Normalize role for backend enum compatibility
-    let targetRole = formData.role || 'sales_executive';
+    let targetRole = (formData.role || 'employee').toLowerCase();
     if (targetRole === 'employee') targetRole = 'sales_executive';
     if (targetRole === 'manager') targetRole = 'sales_manager';
 
+    const targetCompanyId = formData.company || activeCompanyContext?._id || activeCompanyContext?.id || (currentUser?.company?._id || currentUser?.company) || null;
+
     setIsSubmitting(true);
     try {
-      const res = await userApi.createUser({
-        name: formData.name,
-        email: formData.email,
+      const payload = {
+        name: formData.name.trim(),
+        email: formData.email.trim().toLowerCase(),
         password: formData.password,
         role: targetRole,
-        mobile: formData.mobile || null,
-        isActive: formData.isActive,
-        permissions: formData.permissions
-      });
+        company: targetCompanyId,
+        companyId: targetCompanyId,
+        department: (formData.departmentIds && formData.departmentIds.length > 0) ? formData.departmentIds[0] : (formData.department || null),
+        departmentIds: formData.departmentIds || [],
+        isHod: Boolean(formData.isHod),
+        mobile: formData.mobile ? formData.mobile.trim() : null,
+        isActive: formData.isActive !== false,
+        validUntil: formData.validUntil ? formData.validUntil : null,
+        permissions: formData.permissions || ['view_task', 'change_status', 'complete_task', 'view_doer_score']
+      };
+
+      let res;
+      if (targetCompanyId) {
+        res = await companyApi.createCompanyUser(targetCompanyId, payload);
+      } else {
+        res = await userApi.createUser(payload);
+      }
 
       if (res?.success) {
         const msg = isSuperAdmin
-          ? `User ${formData.name} created successfully!`
+          ? `User "${formData.name}" created successfully!`
           : `User "${formData.name}" created! Awaiting Super Admin approval before user can log in.`;
         addToast?.(msg, 'success');
         setIsCreateModalOpen(false);
@@ -324,8 +476,12 @@ export const UserManagement = () => {
         name: formData.name,
         email: formData.email,
         role: targetRole,
+        department: (formData.departmentIds && formData.departmentIds.length > 0) ? formData.departmentIds[0] : (formData.department || null),
+        departmentIds: formData.departmentIds || [],
+        isHod: Boolean(formData.isHod),
         mobile: formData.mobile || null,
         isActive: formData.isActive,
+        validUntil: formData.validUntil ? formData.validUntil : null,
         permissions: formData.permissions
       };
       if (formData.password && formData.password.trim().length >= 6) {
@@ -580,7 +736,11 @@ export const UserManagement = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
             type="button"
-            onClick={loadUsers}
+            onClick={() => {
+              loadUsers();
+              checkCompanyPermission();
+              if (refreshData) refreshData();
+            }}
             disabled={isLoading}
             style={{
               padding: '9px 14px',
@@ -867,6 +1027,30 @@ export const UserManagement = () => {
 
         {/* Filters Group */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* Department Filter */}
+          <select
+            value={deptFilter}
+            onChange={e => setDeptFilter(e.target.value)}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 8,
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: '#334155',
+              cursor: 'pointer',
+              outline: 'none'
+            }}
+          >
+            <option value="all">All Departments</option>
+            {effectiveDepartments.map(d => (
+              <option key={d._id || d.id} value={d._id || d.id}>
+                {d.departmentName || d.name}
+              </option>
+            ))}
+          </select>
+
           {/* Role Filter */}
           <select
             value={roleFilter}
@@ -927,14 +1111,16 @@ export const UserManagement = () => {
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>User / Employee</th>
                 <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Role</th>
+                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Department</th>
                 <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
+                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Account Validity</th>
                 <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={4} style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8' }}>
+                  <td colSpan={6} style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8' }}>
                     <Users size={36} color="#cbd5e1" style={{ margin: '0 auto 12px' }} />
                     <div style={{ fontSize: 15, fontWeight: 600, color: '#475569' }}>No users found matching your filters</div>
                     <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>Try clearing search keywords or role filters</div>
@@ -978,6 +1164,26 @@ export const UserManagement = () => {
                           <div>
                             <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span>{u.name}</span>
+                              {(() => {
+                                const uId = (u._id || u.id || '').toString();
+                                const isUserHod = Boolean(u.isHod) || effectiveDepartments.some(d => {
+                                  const hodId = (d.hodId?._id || d.hodId || d.hod?._id || d.hod || '').toString();
+                                  return hodId && hodId === uId;
+                                });
+                                return isUserHod ? (
+                                  <span style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    backgroundColor: '#fef3c7',
+                                    color: '#b45309',
+                                    border: '1px solid #fde68a',
+                                    padding: '1px 6px',
+                                    borderRadius: 4
+                                  }} title="Head of Department">
+                                    HOD
+                                  </span>
+                                ) : null;
+                              })()}
                               {isCurrent && (
                                 <span style={{
                                   fontSize: 10,
@@ -1002,6 +1208,47 @@ export const UserManagement = () => {
                       {/* Role */}
                       <td style={{ padding: '14px 18px' }}>
                         {renderRoleBadge(u.role)}
+                      </td>
+
+                      {/* Department */}
+                      <td style={{ padding: '14px 18px' }}>
+                        {(() => {
+                          const assignedDeptIds = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+                            ? u.departmentIds
+                            : (u.department ? [u.department] : []);
+
+                          if (assignedDeptIds.length === 0) {
+                            return <span style={{ fontSize: 12, color: '#94a3b8' }}>—</span>;
+                          }
+
+                          return (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {assignedDeptIds.map((dept, dIdx) => {
+                                const dName = getDepartmentName(dept);
+                                return (
+                                  <span
+                                    key={dIdx}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      padding: '2px 8px',
+                                      borderRadius: 6,
+                                      backgroundColor: '#eff6ff',
+                                      border: '1px solid #dbeafe',
+                                      fontSize: 11.5,
+                                      fontWeight: 600,
+                                      color: '#1d4ed8'
+                                    }}
+                                  >
+                                    <Building size={11} color="#3b82f6" />
+                                    <span>{dName}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Status */}
@@ -1139,6 +1386,34 @@ export const UserManagement = () => {
                         )}
                       </td>
 
+                      {/* Account Validity */}
+                      <td style={{ padding: '14px 18px' }}>
+                        {u.validUntil ? (() => {
+                          const endOfDay = new Date(u.validUntil);
+                          endOfDay.setHours(23, 59, 59, 999);
+                          const isExp = new Date() > endOfDay;
+                          return (
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              backgroundColor: isExp ? '#fff1f2' : '#ecfdf5',
+                              color: isExp ? '#e11d48' : '#059669',
+                              border: `1px solid ${isExp ? '#fecdd3' : '#a7f3d0'}`
+                            }}>
+                              {isExp ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                              {isExp ? `Expired: ${new Date(u.validUntil).toLocaleDateString()}` : `Valid: ${new Date(u.validUntil).toLocaleDateString()}`}
+                            </span>
+                          );
+                        })() : (
+                          <span style={{ color: '#64748b', fontSize: 12 }}>Company Period</span>
+                        )}
+                      </td>
+
                       {/* Actions */}
                       <td style={{ padding: '14px 18px', textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1224,335 +1499,302 @@ export const UserManagement = () => {
         }}>
           <div style={{
             background: '#ffffff',
-            borderRadius: 18,
+            borderRadius: 16,
             width: '100%',
-            maxWidth: 620,
+            maxWidth: 580,
             maxHeight: '90vh',
             display: 'flex',
             flexDirection: 'column',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
             overflow: 'hidden'
           }}>
             {/* Modal Header */}
-            <div style={{
-              padding: '18px 24px',
-              borderBottom: '1px solid #e2e8f0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between'
-            }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 8,
-                  backgroundColor: BRAND_LIGHT,
-                  color: BRAND,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <UserPlus size={18} />
+                <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
+                  <Users size={20} />
                 </div>
-                <h3 style={{ fontSize: 17, fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                  Create New System User
-                </h3>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: '#0f172a' }}>Add User to Company</h3>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
+                    Workspace: {activeCompanyContext?.name || companiesList.find(c => (c._id || c.id) === formData.company)?.name || currentUser?.company?.name || 'Workspace'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsCreateModalOpen(false)}
-                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b' }}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
-            {/* Modal Body / Form */}
-            <form onSubmit={handleCreateSubmit} style={{ overflowY: 'auto', padding: '20px 24px', flex: 1 }}>
-              {formError && (
-                <div style={{
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  backgroundColor: '#fee2e2',
-                  color: '#b91c1c',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  marginBottom: 16,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8
-                }}>
-                  <AlertTriangle size={15} />
-                  <span>{formError}</span>
-                </div>
-              )}
+            {/* Modal Scrollable Body */}
+            <form onSubmit={handleCreateSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+              <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {formError && (
+                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+                    {formError}
+                  </div>
+                )}
 
-              {!isSuperAdmin && (
-                <div style={{
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  backgroundColor: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  color: '#1e40af',
-                  fontSize: 12.5,
-                  fontWeight: 500,
-                  marginBottom: 16,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8
-                }}>
-                  <ShieldCheck size={16} />
-                  <span><strong>Super Admin Approval Required:</strong> Company users are added with pending approval. ONLY Super Admin can approve the user before they can log in.</span>
-                </div>
-              )}
+                {!isSuperAdmin && (
+                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
+                    <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in.
+                  </div>
+                )}
 
-              {/* Basic Fields Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+                {isSuperAdmin && companiesList.length > 0 && !activeCompanyContext && (
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Company / Workspace *</label>
+                    <select
+                      value={formData.company || ''}
+                      onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                    >
+                      {companiesList.map((c) => (
+                        <option key={c._id || c.id} value={c._id || c.id}>
+                          {c.name} {c.companyCode ? `(${c.companyCode})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
-                    Full Name <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
                   <input
                     type="text"
                     required
                     value={formData.name}
-                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="e.g. Ramesh Patel"
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid #cbd5e1',
-                      fontSize: 13,
-                      outline: 'none',
-                      boxSizing: 'border-box'
-                    }}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="e.g., Rajesh Kumar"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
-                    Email Address <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
                   <input
                     type="email"
                     required
                     value={formData.email}
-                    onChange={e => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="e.g. ramesh@nextone.com"
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid #cbd5e1',
-                      fontSize: 13,
-                      outline: 'none',
-                      boxSizing: 'border-box'
-                    }}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="demo@gmail.com"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
                 </div>
-              </div>
 
-              {/* Password field with Generator */}
-              <div style={{ marginBottom: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
-                    Password <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={generatePassword}
-                    style={{
-                      border: 'none',
-                      background: 'none',
-                      color: BRAND,
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4
-                    }}
-                  >
-                    <Sparkles size={12} />
-                    Generate Strong
-                  </button>
-                </div>
-                <div style={{ position: 'relative' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number (Optional)</label>
                   <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={formData.password}
-                    onChange={e => setFormData({ ...formData, password: e.target.value })}
-                    placeholder="At least 6 characters"
-                    style={{
-                      width: '100%',
-                      padding: '8px 36px 8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid #cbd5e1',
-                      fontSize: 13,
-                      outline: 'none',
-                      boxSizing: 'border-box'
-                    }}
+                    type="tel"
+                    value={formData.mobile}
+                    onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
+                    placeholder="e.g., 9876543210"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: 10,
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      border: 'none',
-                      background: 'none',
-                      color: '#64748b',
-                      cursor: 'pointer',
-                      padding: 0
-                    }}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
                 </div>
-              </div>
 
-
-
-              {/* Role Selector */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
-                  Role <span style={{ color: '#ef4444' }}>*</span>
-                </label>
-                <select
-                  value={formData.role}
-                  onChange={e => setFormData({ ...formData, role: e.target.value })}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: 8,
-                    border: '1px solid #cbd5e1',
-                    fontSize: 13,
-                    outline: 'none',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    boxSizing: 'border-box'
-                  }}
-                >
-                  <option value="sales_executive">Employee</option>
-                  <option value="sales_manager">Manager</option>
-                  <option value="admin">Administrator</option>
-                  {isSuperAdmin && <option value="super_admin">Super Administrator</option>}
-                </select>
-              </div>
-
-              {/* Status Checkbox */}
-              {isSuperAdmin ? (
-                <div style={{ marginBottom: 16 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Password *</label>
+                  <div style={{ position: 'relative' }}>
                     <input
-                      type="checkbox"
-                      checked={formData.isActive}
-                      onChange={e => setFormData({ ...formData, isActive: e.target.checked })}
-                      style={{ width: 16, height: 16, accentColor: BRAND }}
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      placeholder="Min 6 characters"
+                      style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                     />
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>
-                      Active User (can log in immediately)
-                    </span>
-                  </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <div style={{ marginBottom: 16, padding: '8px 12px', borderRadius: 8, backgroundColor: '#fffbeb', border: '1px solid #fde68a', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Clock size={15} color="#d97706" />
-                  <span style={{ fontSize: 12.5, fontWeight: 600, color: '#92400e' }}>
-                    Status: <strong>Pending Super Admin Approval</strong> (User can log in once approved by Super Admin)
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
+                  <select
+                    value={formData.role}
+                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                  >
+                    <option value="employee">Employee / Doer</option>
+                    <option value="manager">Manager / Team Leader</option>
+                    <option value="admin">Company Administrator</option>
+                    {isSuperAdmin && <option value="super_admin">Super Administrator</option>}
+                  </select>
+                </div>
+
+                {/* HOD Designation Card */}
+                <label style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                  padding: '11px 14px',
+                  borderRadius: 10,
+                  backgroundColor: formData.isHod ? '#fef3c7' : '#f8fafc',
+                  border: `1.5px solid ${formData.isHod ? '#f59e0b' : '#e2e8f0'}`,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.isHod)}
+                    onChange={(e) => setFormData({ ...formData, isHod: e.target.checked })}
+                    style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '13px', color: formData.isHod ? '#92400e' : '#334155' }}>
+                      Designate as Department Head (HOD) ★
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: formData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
+                      Enable this to mark this user as an HOD. You can assign them to lead departments in department settings.
+                    </div>
+                  </div>
+                </label>
+
+                {/* Department Selection (Many-to-Many) */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                      Assigned Departments ({formData.departmentIds?.length || 0})
+                    </label>
+                    {effectiveDepartments.length > 0 && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, departmentIds: effectiveDepartments.map(d => (d._id || d.id).toString()) })}
+                          style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Select All
+                        </button>
+                        <span style={{ color: '#cbd5e1' }}>|</span>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, departmentIds: [] })}
+                          style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ maxHeight: '140px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+                    {effectiveDepartments.length === 0 ? (
+                      <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                        <div>No departments created yet for this company.</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCreateModalOpen(false);
+                            setIsQuickDeptModalOpen(true);
+                          }}
+                          style={{
+                            marginTop: 6,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 12px',
+                            borderRadius: 6,
+                            backgroundColor: BRAND,
+                            color: '#ffffff',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            border: 'none',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Layers size={13} /> + Create Department Now
+                        </button>
+                      </div>
+                    ) : (
+                      effectiveDepartments.map((dept) => {
+                        const deptId = (dept._id || dept.id).toString();
+                        const isChecked = (formData.departmentIds || []).map(id => id.toString()).includes(deptId);
+                        return (
+                          <label
+                            key={deptId}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '6px 10px',
+                              borderRadius: 6,
+                              backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                              border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                const cur = (formData.departmentIds || []).map(id => id.toString());
+                                if (e.target.checked) {
+                                  setFormData({ ...formData, departmentIds: [...cur, deptId], department: cur[0] || deptId });
+                                } else {
+                                  const updated = cur.filter(id => id !== deptId);
+                                  setFormData({ ...formData, departmentIds: updated, department: updated[0] || '' });
+                                }
+                              }}
+                              style={{ accentColor: BRAND, cursor: 'pointer' }}
+                            />
+                            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                              {dept.departmentName || dept.name}
+                            </span>
+                            {dept.departmentCode && (
+                              <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
+                                {dept.departmentCode}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* User-wise Validity Date */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                    User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.validUntil || ''}
+                    onChange={(e) => setFormData({ ...formData, validUntil: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                  <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
+                    If set, this user's login access will be blocked after this date, even if company subscription is active.
                   </span>
                 </div>
-              )}
-
-              {/* Modular Action Permissions */}
-              <div style={{
-                background: '#f8fafc',
-                borderRadius: 12,
-                padding: '14px 16px',
-                border: '1px solid #e2e8f0',
-                marginBottom: 10
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e293b' }}>
-                    Delegated Modular Permissions
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <button
-                      type="button"
-                      onClick={handleSelectAllPermissions}
-                      style={{ border: 'none', background: 'none', color: BRAND, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                    >
-                      Select All
-                    </button>
-                    <span style={{ color: '#cbd5e1', fontSize: 12 }}>|</span>
-                    <button
-                      type="button"
-                      onClick={handleClearPermissions}
-                      style={{ border: 'none', background: 'none', color: '#64748b', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', padding: 0 }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  {AVAILABLE_PERMISSIONS.map(perm => (
-                    <label key={perm.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#334155', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={formData.permissions.includes(perm.key)}
-                        onChange={() => handlePermissionToggle(perm.key)}
-                        style={{ accentColor: BRAND }}
-                      />
-                      <span>{perm.label}</span>
-                    </label>
-                  ))}
-                </div>
               </div>
 
-              {/* Actions Footer */}
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: 10,
-                marginTop: 20
-              }}>
+              {/* Sticky Modal Footer */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 24px', borderTop: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#ffffff',
-                    color: '#475569',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
+                  disabled={isSubmitting}
+                  style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: BRAND,
-                    color: '#ffffff',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 2px 8px rgba(46,111,160,0.3)'
-                  }}
+                  style={{ padding: '8px 22px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 4px rgba(46, 111, 160, 0.25)' }}
                 >
-                  {isSubmitting ? 'Creating...' : 'Create User'}
+                  {isSubmitting ? 'Creating User…' : 'Create Company User'}
                 </button>
               </div>
             </form>
@@ -1723,33 +1965,121 @@ export const UserManagement = () => {
 
 
 
-              {/* Role Selector */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
-                  Role
-                </label>
-                <select
-                  value={formData.role}
-                  onChange={e => setFormData({ ...formData, role: e.target.value })}
-                  disabled={activeUser.role === 'super_admin' && !isSuperAdmin}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: 8,
-                    border: '1px solid #cbd5e1',
-                    fontSize: 13,
-                    outline: 'none',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    boxSizing: 'border-box'
-                  }}
-                >
-                  <option value="sales_executive">Employee</option>
-                  <option value="sales_manager">Manager</option>
-                  <option value="admin">Administrator</option>
-                  {isSuperAdmin && <option value="super_admin">Super Administrator</option>}
-                </select>
+              {/* Role & Department Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 16 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
+                    Role
+                  </label>
+                  <select
+                    value={formData.role}
+                    onChange={e => setFormData({ ...formData, role: e.target.value })}
+                    disabled={activeUser.role === 'super_admin' && !isSuperAdmin}
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      fontSize: 13,
+                      outline: 'none',
+                      backgroundColor: '#ffffff',
+                      color: '#0f172a',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <option value="sales_executive">Employee</option>
+                    <option value="sales_manager">Manager</option>
+                    <option value="admin">Administrator</option>
+                    {isSuperAdmin && <option value="super_admin">Super Administrator</option>}
+                  </select>
+                </div>
+
+                {/* Multi-Department Selection */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                    <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                      Departments ({formData.departmentIds?.length || 0})
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => { setQuickDeptError(''); setIsQuickDeptModalOpen(true); }}
+                        style={{
+                          background: '#eff6ff',
+                          border: '1px solid #bfdbfe',
+                          color: BRAND,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: '1px 6px',
+                          borderRadius: 4
+                        }}
+                      >
+                        + Add Dept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData(p => ({ ...p, departmentIds: effectiveDepartments.map(d => (d._id || d.id).toString()) }))}
+                        style={{ background: 'none', border: 'none', color: BRAND, fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        All
+                      </button>
+                      <span style={{ color: '#cbd5e1' }}>|</span>
+                      <button
+                        type="button"
+                        onClick={() => setFormData(p => ({ ...p, departmentIds: [] }))}
+                        style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 11, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ maxHeight: 110, overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 3, backgroundColor: '#f8fafc' }}>
+                    {effectiveDepartments.length === 0 ? (
+                      <div style={{ padding: '8px 6px', fontSize: 11.5, color: '#64748b', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                        <span>No departments found yet.</span>
+                        <button
+                          type="button"
+                          onClick={() => { setQuickDeptError(''); setIsQuickDeptModalOpen(true); }}
+                          style={{
+                            padding: '3px 8px',
+                            backgroundColor: BRAND,
+                            color: '#ffffff',
+                            border: 'none',
+                            borderRadius: 4,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          + Create Department
+                        </button>
+                      </div>
+                    ) : (
+                      effectiveDepartments.map(d => {
+                        const dId = (d._id || d.id).toString();
+                        const isChecked = (formData.departmentIds || []).map(id => id.toString()).includes(dId);
+                        return (
+                          <label key={dId} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 6px', borderRadius: 5, backgroundColor: isChecked ? '#eff6ff' : '#ffffff', border: `1px solid ${isChecked ? '#bfdbfe' : '#e2e8f0'}`, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                const cur = (formData.departmentIds || []).map(id => id.toString());
+                                const updated = isChecked ? cur.filter(id => id !== dId) : [...cur, dId];
+                                setFormData(p => ({ ...p, departmentIds: updated, department: updated[0] || '' }));
+                              }}
+                              style={{ accentColor: BRAND }}
+                            />
+                            <span style={{ fontSize: 12, fontWeight: 600, color: '#0f172a' }}>{d.departmentName || d.name}</span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
+
 
               {/* Status */}
               <div style={{ marginBottom: 16 }}>
@@ -1930,6 +2260,39 @@ export const UserManagement = () => {
                 </div>
 
                 <div>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Departments</span>
+                  <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                    {(() => {
+                      const assignedDepts = Array.isArray(activeUser.departmentIds) && activeUser.departmentIds.length > 0
+                        ? activeUser.departmentIds
+                        : (activeUser.department ? [activeUser.department] : []);
+
+                      if (assignedDepts.length === 0) {
+                        return <span style={{ fontSize: 13, color: '#94a3b8' }}>—</span>;
+                      }
+
+                      return assignedDepts.map((d, i) => (
+                        <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 6, backgroundColor: '#eff6ff', color: '#1d4ed8', fontSize: 12, fontWeight: 600 }}>
+                          <Building size={12} />
+                          <span>{getDepartmentName(d)}</span>
+                        </span>
+                      ));
+                    })()}
+                  </div>
+                </div>
+
+                {activeUser.isHod && (
+                  <div>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>HOD Status</span>
+                    <div style={{ marginTop: 2 }}>
+                      <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700 }}>
+                        ★ Head of Department (HOD)
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Account Status</span>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: activeUser.isActive !== false ? '#16a34a' : '#ef4444', marginTop: 2 }}>
                     {activeUser.isActive !== false ? 'Active Account' : 'Suspended'}
@@ -2071,6 +2434,146 @@ export const UserManagement = () => {
               >
                 {isSubmitting ? 'Deleting...' : 'Delete User'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Add Department Modal */}
+      {isQuickDeptModalOpen && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(3px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+          padding: 16
+        }}>
+          <div style={{
+            backgroundColor: '#ffffff',
+            borderRadius: 12,
+            width: '100%',
+            maxWidth: 420,
+            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid #e2e8f0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              backgroundColor: '#f8fafc'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Building size={18} color={BRAND} />
+                <h3 style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', margin: 0 }}>Create Department</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickDeptModalOpen(false)}
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ padding: '16px 20px' }}>
+              {quickDeptError && (
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  backgroundColor: '#fee2e2',
+                  color: '#b91c1c',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  marginBottom: 12
+                }}>
+                  {quickDeptError}
+                </div>
+              )}
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
+                  Department Name <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Sales, Operations, IT, HR, Marketing"
+                  value={quickDeptName}
+                  onChange={e => setQuickDeptName(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 13,
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                  autoFocus
+                />
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 5 }}>
+                  Department Code (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. SALES, OPS, IT"
+                  value={quickDeptCode}
+                  onChange={e => setQuickDeptCode(e.target.value.toUpperCase())}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 13,
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsQuickDeptModalOpen(false)}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 6,
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#475569',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateQuickDept}
+                  disabled={isQuickDeptSubmitting}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: 6,
+                    border: 'none',
+                    backgroundColor: BRAND,
+                    color: '#ffffff',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: isQuickDeptSubmitting ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {isQuickDeptSubmitting ? 'Creating...' : '+ Create & Select'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

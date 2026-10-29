@@ -10,7 +10,7 @@ import { useTaskContext } from '../context/TaskContext.jsx';
  *   'any'       → any authenticated user (default)
  */
 export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) => {
-  const { currentUser, isAuthChecking, checkPermission } = useTaskContext();
+  const { currentUser, isAuthChecking, checkPermission, activeCompanyContext } = useTaskContext();
   const location = useLocation();
 
   if (isAuthChecking) {
@@ -50,6 +50,13 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser.backendRole === 'super_admin';
   const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser.backendRole === 'admin';
   const isManager = roleName.includes('manager') || roleName === 'sales_manager' || isAdmin;
+
+  // Super Admin governance: When no company workspace is active, Super Admin must stay in Company Directory
+  if (isSuperAdmin && !activeCompanyContext) {
+    if (!location.pathname.startsWith('/tasks/companies')) {
+      return <Navigate to="/tasks/companies" replace />;
+    }
+  }
 
   if (!isAdmin) {
     if (requiredRole === 'admin') {

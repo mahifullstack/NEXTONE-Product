@@ -4,8 +4,9 @@ import { ProtectedRoute } from './ProtectedRoute.jsx';
 import { TaskLayout } from '../components/layout/TaskLayout.jsx';
 import { useTaskContext } from '../context/TaskContext.jsx';
 
-// Auth Page
+// Auth Pages
 import { LoginPage } from '../pages/auth/LoginPage.jsx';
+import { ResetPasswordPage } from '../pages/auth/ResetPasswordPage.jsx';
 
 // Task Management Pages
 import { TaskDashboard } from '../pages/taskManagement/TaskDashboard.jsx';
@@ -35,10 +36,11 @@ import { UserManagement } from '../pages/taskManagement/UserManagement.jsx';
 import { CompanyDirectory } from '../pages/taskManagement/CompanyDirectory.jsx';
 import { CompanyDetails } from '../pages/taskManagement/CompanyDetails.jsx';
 
-
+// ERP Routes
+import { ErpRoutes } from './ErpRoutes.jsx';
 
 export const TaskRoutes = () => {
-  const { currentUser, isAuthChecking } = useTaskContext();
+  const { currentUser, isAuthChecking, activeCompanyContext } = useTaskContext();
 
   if (isAuthChecking) {
     return (
@@ -56,6 +58,8 @@ export const TaskRoutes = () => {
     <Routes>
       {/* Public Routes */}
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route path="/qr/:qrCodeValue" element={<PublicQrVerificationPage />} />
 
       {/* Root redirects: strictly redirect to /login if unauthenticated */}
@@ -312,9 +316,16 @@ export const TaskRoutes = () => {
         }
       />
 
-      {/* Legacy Module Redirects */}
+      {/* ERP Modules */}
+      <Route
+        path="/erp/*"
+        element={
+          <ProtectedRoute>
+            <ErpRoutes />
+          </ProtectedRoute>
+        }
+      />
       <Route path="/crm/*" element={<Navigate to="/tasks/dashboard" replace />} />
-      <Route path="/erp/*" element={<Navigate to="/tasks/dashboard" replace />} />
       <Route path="/quotations/*" element={<Navigate to="/tasks/dashboard" replace />} />
 
       {/* Wildcard Fallback */}

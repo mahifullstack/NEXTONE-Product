@@ -103,7 +103,7 @@ const generatePdfExport = async ({
       });
 
       // Header Branding & Title
-      doc.fontSize(16).fillColor('#1e3a8a').text('NILTONE OPERATIONS AUTOMATION SYSTEM', { align: 'center' });
+      doc.fontSize(16).fillColor('#1e3a8a').text('NEXTON OPERATIONS AUTOMATION SYSTEM', { align: 'center' });
       doc.moveDown(0.3);
       doc.fontSize(14).fillColor('#0f172a').text(result.label.toUpperCase(), { align: 'center' });
       doc.moveDown(0.2);
@@ -167,7 +167,7 @@ const generatePdfExport = async ({
       });
 
       // Footer
-      doc.fontSize(7).fillColor('#94a3b8').text('Confidential - Internal Niltone Operations Report', 30, 560, {
+      doc.fontSize(7).fillColor('#94a3b8').text('Confidential - Internal Nexton Operations Report', 30, 560, {
         align: 'center',
         width: tableWidth,
       });

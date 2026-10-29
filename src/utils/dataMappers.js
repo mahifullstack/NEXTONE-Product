@@ -1,5 +1,5 @@
 /**
- * Data mappers to translate between Niltone Live Backend API schemas
+ * Data mappers to translate between Nexton Live Backend API schemas
  * and the Frontend UI state models.
  */
 
@@ -251,11 +251,14 @@ export function frontendTaskToBackend(fTask, usersList = []) {
     }
   }
 
-  // If still not a 24-char ObjectId and we have users, find any valid user
-  if ((!assignedToId || (typeof assignedToId === 'string' && assignedToId.length !== 24)) && usersList.length > 0) {
-    const fallbackUser = usersList.find(u => (u._id && u._id.length === 24) || (u.id && u.id.length === 24)) || usersList[0];
+  // If still not a valid 24-char ObjectId, find a valid user or omit it so backend assigns safely
+  const isValidHexId = (id) => typeof id === 'string' && id.length === 24 && /^[0-9a-fA-F]{24}$/.test(id);
+  if (!isValidHexId(assignedToId)) {
+    const fallbackUser = usersList.find(u => isValidHexId(u._id) || isValidHexId(u.id));
     if (fallbackUser) {
       assignedToId = fallbackUser._id || fallbackUser.id;
+    } else {
+      assignedToId = undefined;
     }
   }
 
@@ -451,6 +454,14 @@ export function backendUserToFrontend(bUser) {
     bUser.designationId ||
     (typeof bUser.designation === 'string' && /^[0-9a-fA-F]{24}$/.test(bUser.designation) ? bUser.designation : '');
 
+  const companyObj = bUser.company && typeof bUser.company === 'object' ? bUser.company : null;
+  const companyId = companyObj?._id || (typeof bUser.company === 'string' ? bUser.company : bUser.companyId || null);
+  const allowCompanyUserCreation = Boolean(
+    companyObj?.allowCompanyUserCreation ?? 
+    bUser.allowCompanyUserCreation ?? 
+    bUser._raw?.company?.allowCompanyUserCreation
+  );
+
   return {
     id: bUser._id || bUser.id,
     _id: bUser._id || bUser.id,
@@ -463,6 +474,11 @@ export function backendUserToFrontend(bUser) {
     designationId: desigId,
     department: deptName,
     departmentId: deptId,
+    departmentIds: Array.isArray(bUser.departmentIds) ? bUser.departmentIds : (bUser.department ? [bUser.department] : []),
+    isHod: Boolean(bUser.isHod),
+    company: companyObj || (companyId ? { _id: companyId } : null),
+    companyId,
+    allowCompanyUserCreation,
     reportingManager: bUser.reportingManager,
     isActive: bUser.isActive !== false,
     permissions: Array.isArray(bUser.permissions) ? bUser.permissions : [],

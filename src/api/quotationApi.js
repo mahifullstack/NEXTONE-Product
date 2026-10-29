@@ -230,9 +230,9 @@ export const quotationApi = {
     }
   },
 
-  // 13. GET /api/quotations/{id}/pdf - Generate and stream professional Niltone Quotation PDF
+  // 13. GET /api/quotations/{id}/pdf - Generate and stream professional Nexton Quotation PDF
   getPdfBlob: async (id) => {
-    let token = localStorage.getItem('niltone_token') || localStorage.getItem('token') || localStorage.getItem('crm_token');
+    let token = (localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token')) || localStorage.getItem('token') || localStorage.getItem('crm_token');
     const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
     const cleanBase = API_BASE_URL.replace(/\/+$/, '');
     const url = `${cleanBase}/quotations/${id}/pdf`;

@@ -1,5 +1,5 @@
 /**
- * NILTONE — General Inventory Management API Client
+ * NEXTON — General Inventory Management API Client
  * Fully aligned with backend (/api/general-inventory) controller and models:
  * - Locations Master (CRUD, deactivation)
  * - Items Master (Consumables, Raw Materials, lookup, CRUD, deactivation)
@@ -464,7 +464,7 @@ export const generalInventoryApi = {
 
   exportReport: async (params = {}) => {
     try {
-      const token = localStorage.getItem('niltone_token') || localStorage.getItem('token') || '';
+      const token = (localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token')) || localStorage.getItem('token') || '';
       const qs = new URLSearchParams(params).toString();
       const url = `/api${API_PREFIX}/export${qs ? `?${qs}` : ''}`;
       const res = await fetch(url, {

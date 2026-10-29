@@ -11,6 +11,8 @@ const {
   sendTask24hReminderEmail,
   sendTaskOverdueEmail,
 } = require('../utils/taskEmailService');
+const { sendTaskReminderEmail, sendSubscriptionReminderEmail } = require('../services/emailService');
+const Company = require('../models/Company');
 
 /**
  * Marks overdue tasks as Delayed and triggers notifications
@@ -48,45 +50,101 @@ const markOverdueTasksDelayed = async () => {
 };
 
 /**
- * Checks for tasks due in the next 24 hours (1 day prior) and sends 24h reminder email
+ * Checks for pending tasks approaching due date and sends real email reminders
+ * Example: Due Date 30-10-2026, 1 day before -> reminder sent on 29-10-2026
+ * Enforces company data isolation, prevents duplicate reminders, and tracks history in MongoDB.
  */
 const checkDueSoonTasks = async () => {
   try {
     const now = new Date();
+    // Default 24h window (1 day prior)
     const in24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
-    // Find tasks where dueDate is within the next 24 hours, not completed, and reminder not yet sent
+    // Find pending/in_progress tasks due in the next 24 hours where reminder hasn't been sent yet
     const dueSoonTasks = await Task.find({
       dueDate: { $gt: now, $lte: in24Hours },
       status: { $in: ['pending', 'in_progress'] },
-      is24hReminderSent: false,
+      $or: [
+        { is24hReminderSent: { $ne: true } },
+        { 'reminderConfig.isSent': { $ne: true } },
+      ],
     })
-      .populate('assignedTo', 'name email')
-      .populate('assignedBy', 'name email');
+      .populate('assignedTo', 'name email company')
+      .populate('assignedBy', 'name email company');
 
     if (dueSoonTasks.length > 0) {
-      console.log(`[Cron:24hReminder] Found ${dueSoonTasks.length} task(s) due within 24 hours. Dispatching SMTP email alerts...`);
+      console.log(`[Cron:TaskReminder] Found ${dueSoonTasks.length} task(s) due within reminder window. Dispatching email reminders...`);
 
       for (const task of dueSoonTasks) {
-        if (task.assignedTo && task.assignedTo.email) {
-          await sendTask24hReminderEmail(task, task.assignedTo, task.assignedBy).catch((e) => {
-            console.error(`[Cron:24hReminder] Failed to send email for task ${task._id}:`, e.message);
+        try {
+          // Company Isolation Check: Task and assigned user must belong to the same company
+          if (task.company && task.assignedTo?.company) {
+            const taskCompId = task.company._id || task.company;
+            const userCompId = task.assignedTo.company._id || task.assignedTo.company;
+            if (taskCompId.toString() !== userCompId.toString()) {
+              console.warn(`[Cron:TaskReminder] Cross-company reminder blocked for Task ${task._id}`);
+              continue;
+            }
+          }
+
+          let reminderMessageId = null;
+
+          // Dispatch real email reminder if assigned user has a registered email
+          if (task.assignedTo && task.assignedTo.email) {
+            try {
+              const emailRes = await sendTaskReminderEmail({
+                task,
+                user: task.assignedTo,
+                assignedBy: task.assignedBy,
+              });
+              reminderMessageId = emailRes?.messageId || null;
+            } catch (mailErr) {
+              console.error(`[Cron:TaskReminder] Failed to send reminder email for task ${task._id}:`, mailErr.message);
+            }
+
+            // In-app bell notification
+            notifyTaskDueSoon(task).catch(() => {});
+          } else {
+            console.warn(`[Cron:TaskReminder] Task ${task._id} assigned user missing email. Skipping email dispatch safely.`);
+          }
+
+          // Mark reminder as sent to prevent duplicate reminders
+          task.is24hReminderSent = true;
+          if (!task.reminderConfig) {
+            task.reminderConfig = { enabled: true, daysBefore: 1 };
+          }
+          task.reminderConfig.isSent = true;
+          task.reminderConfig.sentAt = new Date();
+
+          // Store reminder history in MongoDB
+          if (!Array.isArray(task.reminderHistory)) {
+            task.reminderHistory = [];
+          }
+          task.reminderHistory.push({
+            sentAt: new Date(),
+            recipientEmail: task.assignedTo?.email || null,
+            recipientName: task.assignedTo?.name || 'Assigned User',
+            reminderType: 'due_date_reminder',
+            status: task.assignedTo?.email ? 'sent' : 'skipped_no_email',
+            messageId: reminderMessageId,
           });
-          notifyTaskDueSoon(task).catch(() => {});
+
+          await task.save();
+        } catch (taskErr) {
+          console.error(`[Cron:TaskReminder] Error processing reminder for task ${task._id}:`, taskErr.message);
         }
-        task.is24hReminderSent = true;
-        await task.save();
       }
 
-      console.log(`[Cron:24hReminder] Successfully dispatched 24h email reminders for ${dueSoonTasks.length} task(s)`);
+      console.log(`[Cron:TaskReminder] Processed ${dueSoonTasks.length} task reminder(s) successfully`);
     }
 
     return dueSoonTasks.length;
   } catch (error) {
-    console.error('[Cron:24hReminder] Error checking 24h due soon tasks:', error.message);
+    console.error('[Cron:TaskReminder] Error checking due soon tasks:', error.message);
     return 0;
   }
 };
+
 
 /**
  * Automatically marks expired quotations as EXPIRED
@@ -141,93 +199,115 @@ const initCronJobs = () => {
     }
   });
 
-  // 2. 24-Hour & Overdue task status scanner and Quotation Expiry - runs every hour (at minute 0)
+  // 2. 24-Hour & Overdue task scanner, Quotation Expiry, and Company Subscription Expiry check - runs every hour
   cron.schedule('0 * * * *', async () => {
-    console.log('[Cron:HourlyCheck] Running check for 24h due tasks, overdue tasks, expired quotations, and payment follow-up...');
+    console.log('[Cron:HourlyCheck] Running check for 24h due tasks, overdue tasks, expired quotations, and subscription reminders...');
     await markOverdueTasksDelayed();
     await checkDueSoonTasks();
     await expireOverdueQuotations();
+    await checkSubscriptionReminders();
+  });
+
+  // Run initial scan only after MongoDB connection is ready
+  const runStartupChecks = async () => {
     try {
-      const paymentFollowUpService = require('../services/operations/paymentFollowUpService');
-      await paymentFollowUpService.processDueRemindersAndEscalations();
+      await markOverdueTasksDelayed();
+      await checkDueSoonTasks();
+      await expireOverdueQuotations();
+      await checkSubscriptionReminders();
     } catch (err) {
-      console.error('[Cron:PaymentFollowUp] Hourly check error:', err.message);
+      console.warn('[Cron] Startup check notice:', err.message);
     }
-    try {
-      const { processDueFollowUpReminders } = require('../services/crm/followUpReminderService');
-      await processDueFollowUpReminders();
-    } catch (err) {
-      console.error('[Cron:CrmFollowUpReminder] Hourly check error:', err.message);
-    }
-    try {
-      const { processDueReminders } = require('../services/notifications/dueReminderService');
-      await processDueReminders();
-    } catch (err) {
-      console.error('[Cron:DueReminder] Hourly check error:', err.message);
-    }
-  });
+  };
 
-  // Module 17: Colour Inventory Daily Expiry & Threshold Sweep - runs daily at 00:30
-  cron.schedule('30 0 * * *', async () => {
-    try {
-      const colourInventoryService = require('../services/inventory/colourInventoryService');
-      await colourInventoryService.runDailyExpiryJob();
-    } catch (err) {
-      console.error('[Cron:ColourExpiry] Daily expiry sweep error:', err.message);
-    }
-  });
-
-  // 3. Daily Production Summary Digest - runs daily at 19:00 (7:00 PM)
-  cron.schedule('0 19 * * *', async () => {
-    console.log('[Cron:DailyProductionSummary] Running daily production summary digest...');
-    try {
-      const notificationService = require('../utils/notificationService');
-      await notificationService.generateDailyProductionSummary();
-    } catch (error) {
-      console.error('[Cron:DailyProductionSummary] Error generating daily production summary:', error.message);
-    }
-  });
-  // 4. Daily Chemical Inventory Expiry & Alert Scan - runs daily at 01:00 AM
-  cron.schedule('0 1 * * *', async () => {
-    console.log('[Cron:ChemicalExpiry] Running daily chemical expiry & threshold alert scan...');
-    try {
-      const chemicalInventoryService = require('../services/chemicalInventoryService');
-      const res = await chemicalInventoryService.processExpiryAndAlerts();
-      console.log(`[Cron:ChemicalExpiry] Expired: ${res.expiredBatchesCount}, Alerts: ${res.alertsDispatchedCount}`);
-    } catch (error) {
-      console.error('[Cron:ChemicalExpiry] Error running chemical expiry scan:', error.message);
-    }
-  });
-
-  // Run initial scan on startup
-  markOverdueTasksDelayed().catch((err) => {
-    console.error('[Cron] Startup overdue check failed:', err.message);
-  });
-
-  checkDueSoonTasks().catch((err) => {
-    console.error('[Cron] Startup 24h due soon check failed:', err.message);
-  });
-
-  expireOverdueQuotations().catch((err) => {
-    console.error('[Cron] Startup quotation expiry check failed:', err.message);
-  });
-
-  try {
-    const paymentFollowUpService = require('../services/operations/paymentFollowUpService');
-    paymentFollowUpService.processDueRemindersAndEscalations().catch((err) => {
-      console.error('[Cron] Startup payment follow-up check failed:', err.message);
-    });
-  } catch (err) {
-    console.error('[Cron] Startup payment follow-up init error:', err.message);
+  const mongoose = require('mongoose');
+  if (mongoose.connection.readyState === 1) {
+    runStartupChecks();
+  } else {
+    mongoose.connection.once('connected', runStartupChecks);
   }
+};
 
+/**
+ * Checks all active company subscriptions and sends automated warning emails at:
+ * - 30 days before expiration
+ * - 15 days before expiration
+ * - 7 days before expiration
+ * - 1 day before expiration
+ * Automatically marks company status as 'expired' when endDate has passed.
+ */
+const checkSubscriptionReminders = async () => {
   try {
-    const { processDueReminders } = require('../services/notifications/dueReminderService');
-    processDueReminders().catch((err) => {
-      console.error('[Cron] Startup due date reminder scan failed:', err.message);
-    });
+    const now = new Date();
+    const companies = await Company.find({
+      isDeleted: { $ne: true },
+      isActive: true,
+      status: { $ne: 'expired' },
+    }).populate('adminUser', 'name email');
+
+    if (!companies || companies.length === 0) return 0;
+
+    let reminderCount = 0;
+    for (const comp of companies) {
+      if (!comp.endDate) continue;
+
+      const endDate = new Date(comp.endDate);
+      const diffMs = endDate.getTime() - now.getTime();
+      const daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+
+      // If already past expiry date, update status to expired
+      if (daysRemaining <= 0) {
+        comp.status = 'expired';
+        await comp.save();
+        console.log(`[Cron:Subscription] Company "${comp.name}" subscription expired. Status set to expired.`);
+        continue;
+      }
+
+      if (!comp.subscriptionRemindersSent) {
+        comp.subscriptionRemindersSent = { d30: false, d15: false, d7: false, d1: false };
+      }
+
+      let triggerReminder = false;
+      let milestoneKey = null;
+
+      if (daysRemaining <= 1 && !comp.subscriptionRemindersSent.d1) {
+        triggerReminder = true;
+        milestoneKey = 'd1';
+      } else if (daysRemaining <= 7 && daysRemaining > 1 && !comp.subscriptionRemindersSent.d7) {
+        triggerReminder = true;
+        milestoneKey = 'd7';
+      } else if (daysRemaining <= 15 && daysRemaining > 7 && !comp.subscriptionRemindersSent.d15) {
+        triggerReminder = true;
+        milestoneKey = 'd15';
+      } else if (daysRemaining <= 30 && daysRemaining > 15 && !comp.subscriptionRemindersSent.d30) {
+        triggerReminder = true;
+        milestoneKey = 'd30';
+      }
+
+      if (triggerReminder && milestoneKey) {
+        const recipientEmail = comp.email || comp.adminUser?.email;
+        if (recipientEmail) {
+          try {
+            await sendSubscriptionReminderEmail({
+              to: recipientEmail,
+              companyName: comp.name,
+              endDate: comp.endDate,
+              daysRemaining,
+            });
+            comp.subscriptionRemindersSent[milestoneKey] = true;
+            await comp.save();
+            reminderCount++;
+            console.log(`[Cron:Subscription] Sent ${daysRemaining}-day expiration reminder to ${recipientEmail} for company "${comp.name}"`);
+          } catch (mailErr) {
+            console.error(`[Cron:Subscription] Failed sending reminder to ${recipientEmail}:`, mailErr.message);
+          }
+        }
+      }
+    }
+    return reminderCount;
   } catch (err) {
-    console.error('[Cron] Startup due reminder init error:', err.message);
+    console.error('[Cron:Subscription] Error checking company subscriptions:', err.message);
+    return 0;
   }
 };
 
@@ -236,4 +316,5 @@ module.exports = {
   markOverdueTasksDelayed,
   checkDueSoonTasks,
   expireOverdueQuotations,
+  checkSubscriptionReminders,
 };

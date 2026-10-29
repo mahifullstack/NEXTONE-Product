@@ -23,6 +23,7 @@ export const AllTasks = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     tasks = [],
+    activeCompanyContext,
     currentUser,
     completeTask,
     deleteTask,
@@ -304,7 +305,7 @@ export const AllTasks = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <h1 style={{ fontSize: 22, fontWeight: 900, color: '#0d2137', letterSpacing: '-0.02em', margin: 0 }}>
-                Tasks
+                {activeCompanyContext ? `${activeCompanyContext.name} Tasks` : 'Tasks'}
               </h1>
               <span style={{
                 background: '#eef5fa',
@@ -319,7 +320,9 @@ export const AllTasks = () => {
               </span>
             </div>
             <p style={{ fontSize: 12.5, color: '#5a7d96', margin: '4px 0 0', fontWeight: 500 }}>
-              Central Master Register for tracking, assigning, monitoring, and auditing organizational deliverables
+              {activeCompanyContext
+                ? `Central task register for ${activeCompanyContext.name} (${activeCompanyContext.code || 'Company Workspace'})`
+                : 'Central Master Register for tracking, assigning, monitoring, and auditing organizational deliverables'}
             </p>
           </div>
         </div>

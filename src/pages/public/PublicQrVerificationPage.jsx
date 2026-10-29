@@ -32,9 +32,9 @@ export const PublicQrVerificationPage = () => {
         customerCode: res?.customerCode || snap.customerCode || chain.challan?.customerCode || chain.segregationBatch?.customerCode || '',
         orderNumber: res?.orderNumber || snap.orderNumber || chain.challan?.challanNo || 'N/A',
         itemName: res?.itemName || snap.itemName || chain.segregationBatch?.item || 'N/A',
-        niltoneColourCode: res?.niltoneColourCode || snap.niltoneColourCode || chain.segregationBatch?.niltoneColourCode || res?.colour || 'N/A',
+        nextonColourCode: res?.nextonColourCode || snap.nextonColourCode || chain.segregationBatch?.nextonColourCode || res?.colour || 'N/A',
         customerColourCode: res?.customerColourCode || snap.customerColourCode || chain.segregationBatch?.customerColourCode || 'N/A',
-        colour: res?.colour || snap.niltoneColourCode || chain.segregationBatch?.niltoneColourCode || res?.niltoneColourCode || 'N/A',
+        colour: res?.colour || snap.nextonColourCode || chain.segregationBatch?.nextonColourCode || res?.nextonColourCode || 'N/A',
         sizeMM: res?.sizeMM || snap.sizeMM || chain.segregationBatch?.sizeInMM || 'Standard',
         totalPcsPacked: res?.totalPcsPacked !== undefined ? res.totalPcsPacked : (snap.totalPcsPacked !== undefined ? snap.totalPcsPacked : bundle.totalPcsPacked || 0),
         packingType: res?.packingType || snap.packingType || bundle.packingType || 'Standard Packing',
@@ -133,7 +133,7 @@ export const PublicQrVerificationPage = () => {
             color: '#0f172a',
             letterSpacing: '-0.03em'
           }}>
-            NILTONE
+            NEXTON
           </h1>
           <p style={{
             margin: '4px 0 0',
@@ -177,7 +177,7 @@ export const PublicQrVerificationPage = () => {
                 100% GENUINE & QUALITY CERTIFIED
               </div>
               <div style={{ fontSize: 11.5, color: '#166534', fontWeight: 600, marginTop: 1 }}>
-                Live Production Traceability Verified by Niltone Nil-Trace™
+                Live Production Traceability Verified by Nexton Nil-Trace™
               </div>
             </div>
           </div>
@@ -324,7 +324,7 @@ export const PublicQrVerificationPage = () => {
                   <div style={{ padding: '8px 10px', backgroundColor: '#f8fafc', borderRadius: 8, border: '1px solid #f1f5f9' }}>
                     <div style={{ fontSize: 10.5, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Customer Name</div>
                     <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
-                      {data.customerName || 'Niltone Client'}
+                      {data.customerName || 'Nexton Client'}
                     </div>
                   </div>
                   <div style={{ padding: '8px 10px', backgroundColor: '#f8fafc', borderRadius: 8, border: '1px solid #f1f5f9' }}>
@@ -381,9 +381,9 @@ export const PublicQrVerificationPage = () => {
                   </div>
 
                   <div style={{ padding: '10px 12px', backgroundColor: '#eff6ff', borderRadius: 8, border: '1px solid #dbeafe' }}>
-                    <div style={{ fontSize: 10.5, color: '#1e40af', textTransform: 'uppercase', fontWeight: 700 }}>Niltone Shade Code</div>
+                    <div style={{ fontSize: 10.5, color: '#1e40af', textTransform: 'uppercase', fontWeight: 700 }}>Nexton Shade Code</div>
                     <div style={{ fontSize: 14, fontWeight: 900, color: '#1d4ed8', marginTop: 2 }}>
-                      {data.niltoneColourCode || data.colour || 'N/A'}
+                      {data.nextonColourCode || data.colour || 'N/A'}
                     </div>
                   </div>
 
@@ -643,7 +643,7 @@ export const PublicQrVerificationPage = () => {
             </span>
           </div>
           <div style={{ marginTop: 6, fontSize: 11, color: '#94a3b8' }}>
-            Niltone Powder Coating & Aluminium Architectural Systems • Verified at {new Date().toLocaleString()}
+            Nexton Powder Coating & Aluminium Architectural Systems • Verified at {new Date().toLocaleString()}
           </div>
         </div>
 

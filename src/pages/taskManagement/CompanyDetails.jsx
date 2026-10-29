@@ -5,10 +5,10 @@ import {
   Cloud, Users, ListTodo, BarChart3, Plus, Search, Filter, RefreshCw,
   Edit3, Trash2, Check, X, Shield, ShieldCheck, AlertTriangle, XCircle,
   CheckCircle2, Clock, Eye, EyeOff, KeyRound, Sparkles, UserCheck, UserX,
-  ExternalLink, Layers, Award
+  ExternalLink, Layers, Award, Copy, Globe
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
-import { companyApi } from '../../utils/api.js';
+import { companyApi, userApi, departmentApi } from '../../utils/api.js';
 
 const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
@@ -17,38 +17,58 @@ const BRAND_LIGHT = '#eef5fa';
 export const CompanyDetails = () => {
   const { id: companyId } = useParams();
   const navigate = useNavigate();
-  const { currentUser, addToast } = useTaskContext();
+  const { currentUser, addToast, selectCompanyContext } = useTaskContext();
 
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin';
   const canCreateUsers = isSuperAdmin || Boolean(company?.allowCompanyUserCreation);
 
-  // Active Tab: 'info' | 'users' | 'tasks' | 'reports'
+  // Active Tab: 'info' | 'departments' | 'users' | 'tasks' | 'reports'
   const [activeTab, setActiveTab] = useState('info');
 
   // Company details state
   const [company, setCompany] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Tab 2: Users State
+  // Tab: Departments State
+  const [departments, setDepartments] = useState([]);
+  const [isLoadingDepartments, setIsLoadingDepartments] = useState(false);
+  const [deptSearchQuery, setDeptSearchQuery] = useState('');
+  const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
+  const [editingDept, setEditingDept] = useState(null);
+  const [deptFormData, setDeptFormData] = useState({
+    departmentName: '',
+    departmentCode: '',
+    description: '',
+    hodId: '',
+    userIds: [],
+    isActive: true,
+  });
+  const [deptUserSearch, setDeptUserSearch] = useState('');
+  const [deptFormError, setDeptFormError] = useState('');
+  const [isDeptSubmitting, setIsDeptSubmitting] = useState(false);
+
+  // Tab: Users State
   const [users, setUsers] = useState([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('all');
   const [userStatusFilter, setUserStatusFilter] = useState('all');
 
-  // Tab 3: Tasks State
+  // Tab: Tasks State
   const [tasks, setTasks] = useState([]);
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
   const [taskSearchQuery, setTaskSearchQuery] = useState('');
   const [taskStatusFilter, setTaskStatusFilter] = useState('all');
   const [taskPriorityFilter, setTaskPriorityFilter] = useState('all');
 
-  // Tab 4: Reports State
+  // Tab: Reports State
   const [reportData, setReportData] = useState(null);
   const [isLoadingReports, setIsLoadingReports] = useState(false);
 
   // Modals state
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
+  const [isEditUserModalOpen, setIsEditUserModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -61,11 +81,29 @@ export const CompanyDetails = () => {
     password: '',
     role: 'employee',
     isActive: true,
+    departmentIds: [],
+    isHod: false,
+    validUntil: '',
     permissions: ['view_task', 'change_status', 'complete_task'],
   };
   const [userFormData, setUserFormData] = useState(initialUserState);
+  const [editUserFormData, setEditUserFormData] = useState({
+    name: '',
+    email: '',
+    mobile: '',
+    role: 'employee',
+    isActive: true,
+    password: '',
+    department: '',
+    departmentIds: [],
+    isHod: false,
+    designation: '',
+    validUntil: '',
+    permissions: ['view_task', 'change_status', 'complete_task'],
+  });
   const [showMongoUri, setShowMongoUri] = useState(false);
   const [showUserPassword, setShowUserPassword] = useState(false);
+  const [showEditUserPassword, setShowEditUserPassword] = useState(false);
 
   // Renew Form State
   const [renewalEndDate, setRenewalEndDate] = useState('');
@@ -140,17 +178,45 @@ export const CompanyDetails = () => {
     }
   }, [companyId]);
 
+  // Fetch Departments for this company
+  const loadCompanyDepartments = useCallback(async () => {
+    setIsLoadingDepartments(true);
+    try {
+      const res = await companyApi.getCompanyDepartments(companyId);
+      if (res?.success && Array.isArray(res.data)) {
+        setDepartments(res.data);
+      } else {
+        setDepartments([]);
+      }
+    } catch (err) {
+      console.error('Error fetching company departments:', err);
+      addToast?.(err.message || 'Error fetching company departments', 'error');
+    } finally {
+      setIsLoadingDepartments(false);
+    }
+  }, [companyId, addToast]);
+
   // Initial load
   useEffect(() => {
     loadCompanyDetails();
-  }, [loadCompanyDetails]);
+    loadCompanyDepartments();
+    loadCompanyUsers();
+  }, [loadCompanyDetails, loadCompanyDepartments, loadCompanyUsers]);
 
   // Trigger tab data loads on tab switch
   useEffect(() => {
-    if (activeTab === 'users') loadCompanyUsers();
-    else if (activeTab === 'tasks') loadCompanyTasks();
-    else if (activeTab === 'reports') loadCompanyReports();
-  }, [activeTab, loadCompanyUsers, loadCompanyTasks, loadCompanyReports]);
+    if (activeTab === 'departments') {
+      loadCompanyDepartments();
+      loadCompanyUsers();
+    } else if (activeTab === 'users') {
+      loadCompanyUsers();
+      loadCompanyDepartments();
+    } else if (activeTab === 'tasks') {
+      loadCompanyTasks();
+    } else if (activeTab === 'reports') {
+      loadCompanyReports();
+    }
+  }, [activeTab, loadCompanyDepartments, loadCompanyUsers, loadCompanyTasks, loadCompanyReports]);
 
   // Handle Create User Submit
   const handleAddUserSubmit = async (e) => {
@@ -163,12 +229,23 @@ export const CompanyDetails = () => {
 
     setIsSubmitting(true);
     try {
-      const res = await companyApi.createCompanyUser(companyId, userFormData);
+      const payload = {
+        ...userFormData,
+        name: userFormData.name.trim(),
+        email: userFormData.email.trim().toLowerCase(),
+        mobile: userFormData.mobile ? userFormData.mobile.trim() : null,
+        departmentIds: userFormData.departmentIds || [],
+        department: (userFormData.departmentIds && userFormData.departmentIds.length > 0) ? userFormData.departmentIds[0] : null,
+        isHod: Boolean(userFormData.isHod),
+        validUntil: userFormData.validUntil ? userFormData.validUntil : null,
+      };
+      const res = await companyApi.createCompanyUser(companyId, payload);
       if (res?.success) {
         addToast?.(res.message || 'User created successfully!', 'success');
         setIsAddUserModalOpen(false);
         setUserFormData(initialUserState);
         loadCompanyUsers();
+        loadCompanyDepartments();
         loadCompanyDetails();
       } else {
         setFormError(res?.message || 'Failed to create user');
@@ -177,6 +254,192 @@ export const CompanyDetails = () => {
       setFormError(err.message || 'An error occurred while creating user');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // Open Edit User Modal
+  const handleOpenEditUser = (u) => {
+    setFormError('');
+    setEditingUser(u);
+    const assignedDeptIds = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+      ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
+      : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
+
+    setEditUserFormData({
+      name: u.name || '',
+      email: u.email || '',
+      mobile: u.mobile || '',
+      role: u.role || 'employee',
+      isActive: u.isActive !== false,
+      password: '',
+      department: assignedDeptIds[0] || '',
+      departmentIds: assignedDeptIds,
+      isHod: Boolean(u.isHod),
+      designation: u.designation?._id || u.designation?.id || (typeof u.designation === 'string' ? u.designation : '') || '',
+      validUntil: u.validUntil ? u.validUntil.split('T')[0] : '',
+      permissions: Array.isArray(u.permissions) && u.permissions.length > 0
+        ? u.permissions
+        : ['view_task', 'change_status', 'complete_task'],
+    });
+    setShowEditUserPassword(false);
+    setIsEditUserModalOpen(true);
+  };
+
+  // Submit Edit User
+  const handleEditUserSubmit = async (e) => {
+    e.preventDefault();
+    setFormError('');
+
+    if (!editUserFormData.name.trim()) return setFormError('Name is required');
+    if (!editUserFormData.email.trim()) return setFormError('Email is required');
+
+    setIsSubmitting(true);
+    try {
+      const userId = editingUser._id || editingUser.id;
+      const payload = {
+        name: editUserFormData.name.trim(),
+        email: editUserFormData.email.trim().toLowerCase(),
+        mobile: editUserFormData.mobile ? editUserFormData.mobile.trim() : null,
+        role: editUserFormData.role,
+        isActive: Boolean(editUserFormData.isActive),
+        departmentIds: editUserFormData.departmentIds || [],
+        department: (editUserFormData.departmentIds && editUserFormData.departmentIds.length > 0) ? editUserFormData.departmentIds[0] : null,
+        isHod: Boolean(editUserFormData.isHod),
+        validUntil: editUserFormData.validUntil ? editUserFormData.validUntil : null,
+        permissions: editUserFormData.permissions || [],
+      };
+
+      if (editUserFormData.password && editUserFormData.password.trim()) {
+        if (editUserFormData.password.trim().length < 6) {
+          setIsSubmitting(false);
+          return setFormError('Password must be at least 6 characters long');
+        }
+        payload.password = editUserFormData.password.trim();
+      }
+
+      const res = await userApi.updateUser(userId, payload);
+      if (res?.success) {
+        addToast?.(res.message || `User "${editUserFormData.name}" updated successfully!`, 'success');
+        setIsEditUserModalOpen(false);
+        setEditingUser(null);
+        loadCompanyUsers();
+        loadCompanyDepartments();
+      } else {
+        setFormError(res?.message || 'Failed to update user');
+      }
+    } catch (err) {
+      setFormError(err.message || 'Error updating user');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // ── Department Action Handlers ──
+  const handleOpenAddDept = () => {
+    setEditingDept(null);
+    setDeptFormData({
+      departmentName: '',
+      departmentCode: '',
+      description: '',
+      hodId: '',
+      userIds: [],
+      isActive: true,
+    });
+    setDeptUserSearch('');
+    setDeptFormError('');
+    setIsDeptModalOpen(true);
+  };
+
+  const handleOpenEditDept = (dept) => {
+    setEditingDept(dept);
+    const assignedUserIds = Array.isArray(dept.users)
+      ? dept.users.map(u => (u?._id || u?.id || u).toString())
+      : [];
+    const hod = dept.hodId?._id || dept.hodId?.id || dept.hod?._id || dept.hod?.id || (typeof dept.hodId === 'string' ? dept.hodId : (typeof dept.hod === 'string' ? dept.hod : ''));
+
+    setDeptFormData({
+      departmentName: dept.departmentName || dept.name || '',
+      departmentCode: dept.departmentCode || '',
+      description: dept.description || '',
+      hodId: hod ? hod.toString() : '',
+      userIds: assignedUserIds,
+      isActive: dept.isActive !== false,
+    });
+    setDeptUserSearch('');
+    setDeptFormError('');
+    setIsDeptModalOpen(true);
+  };
+
+  const toggleDeptUserSelection = (userId) => {
+    const strId = (userId?._id || userId?.id || userId).toString();
+    setDeptFormData(prev => {
+      const currentIds = (prev.userIds || []).map(id => (id?._id || id?.id || id).toString());
+      const exists = currentIds.includes(strId);
+      const updated = exists ? currentIds.filter(id => id !== strId) : [...currentIds, strId];
+      return { ...prev, userIds: updated };
+    });
+  };
+
+  const handleSaveDeptSubmit = async (e) => {
+    e.preventDefault();
+    setDeptFormError('');
+    if (!deptFormData.departmentName.trim()) {
+      setDeptFormError('Department Name is required');
+      return;
+    }
+    setIsDeptSubmitting(true);
+    try {
+      const payload = {
+        name: deptFormData.departmentName.trim(),
+        departmentName: deptFormData.departmentName.trim(),
+        departmentCode: deptFormData.departmentCode ? deptFormData.departmentCode.trim().toUpperCase() : undefined,
+        description: deptFormData.description ? deptFormData.description.trim() : '',
+        hodId: deptFormData.hodId || null,
+        users: deptFormData.userIds || [],
+        userIds: deptFormData.userIds || [],
+        isActive: Boolean(deptFormData.isActive),
+      };
+
+      let res;
+      if (editingDept) {
+        const deptId = editingDept._id || editingDept.id;
+        res = await departmentApi.updateDepartment(deptId, payload);
+      } else {
+        res = await companyApi.createCompanyDepartment(companyId, payload);
+      }
+
+      if (res?.success) {
+        addToast?.(res.message || `Department ${editingDept ? 'updated' : 'created'} successfully!`, 'success');
+        setIsDeptModalOpen(false);
+        setEditingDept(null);
+        loadCompanyDepartments();
+        loadCompanyUsers();
+      } else {
+        setDeptFormError(res?.message || 'Failed to save department');
+      }
+    } catch (err) {
+      setDeptFormError(err.message || 'Error saving department');
+    } finally {
+      setIsDeptSubmitting(false);
+    }
+  };
+
+  const handleDeleteDept = async (dept) => {
+    const deptId = dept._id || dept.id;
+    if (!window.confirm(`Are you sure you want to delete department "${dept.departmentName || dept.name}"? Users assigned to this department will be unlinked.`)) {
+      return;
+    }
+    try {
+      const res = await departmentApi.deleteDepartment(deptId);
+      if (res?.success) {
+        addToast?.('Department deleted successfully', 'success');
+        loadCompanyDepartments();
+        loadCompanyUsers();
+      } else {
+        addToast?.(res?.message || 'Failed to delete department', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error deleting department', 'error');
     }
   };
 
@@ -304,6 +567,18 @@ export const CompanyDetails = () => {
       return matchSearch && matchStatus && matchPriority;
     });
   }, [tasks, taskSearchQuery, taskStatusFilter, taskPriorityFilter]);
+
+  // Filtered Departments
+  const filteredDepartments = useMemo(() => {
+    return departments.filter((d) => {
+      const q = deptSearchQuery.toLowerCase().trim();
+      if (!q) return true;
+      const name = (d.departmentName || d.name || '').toLowerCase();
+      const code = (d.departmentCode || '').toLowerCase();
+      const hodName = (d.hodId?.name || d.hod?.name || '').toLowerCase();
+      return name.includes(q) || code.includes(q) || hodName.includes(q);
+    });
+  }, [departments, deptSearchQuery]);
 
   if (isLoading) {
     return (
@@ -438,6 +713,33 @@ export const CompanyDetails = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <button
               type="button"
+              onClick={async () => {
+                if (selectCompanyContext) {
+                  await selectCompanyContext(company);
+                  navigate('/tasks/dashboard');
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 8,
+                padding: '9px 16px',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(37,99,235,0.2)'
+              }}
+              title="Open Task Management Workspace for this company"
+            >
+              <Layers size={15} />
+              <span>Open Tasks Workspace</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 const currEnd = company.endDate ? new Date(company.endDate) : new Date();
                 const baseDate = currEnd > new Date() ? currEnd : new Date();
@@ -493,7 +795,10 @@ export const CompanyDetails = () => {
       <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #e2e8f0', marginBottom: '24px', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 2 }}>
         {[
           { id: 'info', label: 'Company Information', icon: Building2 },
-          { id: 'users', label: `Users (${company.userCount || users.length || 0})`, icon: Users },
+          { id: 'departments', label: `Departments (${departments.length})`, icon: Layers },
+          { id: 'users', label: `Users (${users.length || company.userCount || 0})`, icon: Users },
+          { id: 'tasks', label: `Tasks Management (${tasks.length || 0})`, icon: ListTodo },
+          { id: 'reports', label: 'Analytics & Reports', icon: BarChart3 },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -617,27 +922,639 @@ export const CompanyDetails = () => {
             </div>
           </div>
 
-          {/* Card 3: MongoDB Database Configuration */}
+          {/* Card 3: MongoDB Database & Cloudinary Configuration */}
           <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
             <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Database size={18} color={BRAND} />
-              <span>Database Storage Configuration</span>
+              <span>Isolated Storage & Cloud Media</span>
             </h3>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '14px' }}>
               <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Database Scope</span>
-                <span style={{ fontWeight: 600, color: '#059669', display: 'block', marginTop: 4 }}>
-                  Environment Database (Master Storage)
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>MongoDB Database</span>
+                <span style={{
+                  fontWeight: 650,
+                  color: company.mongoDbUri ? '#2563eb' : '#059669',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  marginTop: 3,
+                  fontSize: '13px'
+                }}>
+                  {company.mongoDbUri ? 'Isolated Custom Database' : 'Primary Master Database'}
+                </span>
+                {company.mongoDbUri && (
+                  <div style={{ marginTop: 4, fontFamily: 'monospace', fontSize: '11.5px', color: '#475569', background: '#f8fafc', padding: '4px 8px', borderRadius: 6, border: '1px solid #e2e8f0', wordBreak: 'break-all' }}>
+                    {company.mongoDbUri.replace(/:([^:@]{2})[^:@]*@/, ':***@')}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Cloudinary Media Storage</span>
+                <span style={{ fontWeight: 600, color: '#0f172a', display: 'block', marginTop: 2, fontSize: '13px' }}>
+                  {company.cloudinaryCloudName ? `Cloud: ${company.cloudinaryCloudName}` : 'Master System Cloudinary'}
+                </span>
+                <span style={{ fontSize: '11.5px', color: company.cloudinaryApiKey ? '#059669' : '#64748b' }}>
+                  {company.cloudinaryApiKey ? 'Custom API Key Configured' : 'Inheriting Master Storage Bucket'}
                 </span>
               </div>
+
               <div>
-                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Storage Scope</span>
-                <span style={{ fontWeight: 500, color: '#334155', fontSize: '13px' }}>
-                  Company-wise partitioned users and records
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Data Isolation Model</span>
+                <span style={{ fontWeight: 500, color: '#334155', fontSize: '12.5px' }}>
+                  {company.mongoDbUri ? 'Full database-level physical multi-tenancy' : 'Logical tenant partitioning with strict company isolation'}
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Card 4: Cloudflare & Company Portal Link Management */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Globe size={18} color={BRAND} />
+              <span>Cloudflare & Company Portal Link</span>
+            </h3>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: '14px' }}>
+              <div>
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Dedicated Company Portal Link</span>
+                {(() => {
+                  const portalUrl = company.companyLink || `${window.location.origin}/?company=${company.companyCode || company._id}`;
+                  return (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                      <input
+                        type="text"
+                        readOnly
+                        value={portalUrl}
+                        style={{
+                          flex: 1,
+                          padding: '7px 10px',
+                          borderRadius: 6,
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#f8fafc',
+                          fontSize: '12.5px',
+                          fontFamily: 'monospace',
+                          color: '#0369a1'
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(portalUrl);
+                          addToast?.('Company Portal Link copied to clipboard!', 'success');
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '7px 12px',
+                          borderRadius: 6,
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#ffffff',
+                          color: '#334155',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                        title="Copy Portal Link"
+                      >
+                        <Copy size={13} /> Copy
+                      </button>
+                      <a
+                        href={portalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '7px 12px',
+                          borderRadius: 6,
+                          backgroundColor: BRAND,
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          textDecoration: 'none'
+                        }}
+                        title="Open Portal"
+                      >
+                        <ExternalLink size={13} /> Open
+                      </a>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div>
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Custom Domain (Cloudflare)</span>
+                <span style={{ fontWeight: 600, color: company.customDomain ? '#0284c7' : '#64748b', fontSize: '13px' }}>
+                  {company.customDomain ? company.customDomain : 'Not configured (Default URL active)'}
+                </span>
+                {company.cloudflareDnsRecordId && (
+                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: 2 }}>
+                    Cloudflare Record ID: {company.cloudflareDnsRecordId}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <span style={{ color: '#64748b', fontSize: '12px', display: 'block' }}>Automated Subscription Reminders</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                  {[
+                    { label: '30 Days Alert', key: 'd30' },
+                    { label: '15 Days Alert', key: 'd15' },
+                    { label: '7 Days Alert', key: 'd7' },
+                    { label: '1 Day Alert (Urgent)', key: 'd1' }
+                  ].map((alert) => {
+                    const sent = company.subscriptionRemindersSent?.[alert.key];
+                    return (
+                      <span
+                        key={alert.key}
+                        style={{
+                          fontSize: '11px',
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          fontWeight: 600,
+                          backgroundColor: sent ? '#dcfce7' : '#f1f5f9',
+                          color: sent ? '#15803d' : '#64748b',
+                          border: `1px solid ${sent ? '#86efac' : '#e2e8f0'}`,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4
+                        }}
+                      >
+                        {sent ? <CheckCircle2 size={11} /> : <Clock size={11} />}
+                        {alert.label} {sent ? '(Sent)' : '(Scheduled)'}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── TAB: DEPARTMENTS (COMPANY → HOD → DEPARTMENT → USERS) ── */}
+      {activeTab === 'departments' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Header Bar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 300px', maxWidth: '420px' }}>
+              <div style={{ position: 'relative', width: '100%' }}>
+                <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  value={deptSearchQuery}
+                  onChange={(e) => setDeptSearchQuery(e.target.value)}
+                  placeholder="Search departments by name, code, HOD..."
+                  style={{ width: '100%', padding: '9px 12px 9px 36px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleOpenAddDept}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '9px 18px',
+                borderRadius: 8,
+                backgroundColor: BRAND,
+                color: '#ffffff',
+                fontWeight: 600,
+                fontSize: '13px',
+                border: 'none',
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(46, 111, 160, 0.2)',
+              }}
+            >
+              <Plus size={16} />
+              <span>Add Department</span>
+            </button>
+          </div>
+
+          {/* Department List */}
+          {isLoadingDepartments ? (
+            <div style={{ padding: '60px 20px', textAlign: 'center', color: '#64748b' }}>
+              <div style={{ width: 32, height: 32, border: `3px solid ${BRAND}33`, borderTopColor: BRAND, borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 12px' }} />
+              <span>Loading company departments...</span>
+            </div>
+          ) : filteredDepartments.length === 0 ? (
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px dashed #cbd5e1', padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>
+              <Layers size={40} style={{ color: '#94a3b8', marginBottom: 12 }} />
+              <h4 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: 700, color: '#334155' }}>
+                {deptSearchQuery ? 'No departments match your search' : 'No Departments Created Yet'}
+              </h4>
+              <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>
+                Organize your company structure by setting up departments with assigned HODs and team members.
+              </p>
+              <button
+                type="button"
+                onClick={handleOpenAddDept}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '8px 18px',
+                  borderRadius: 8,
+                  backgroundColor: BRAND,
+                  color: '#ffffff',
+                  fontWeight: 600,
+                  fontSize: '13px',
+                  border: 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <Plus size={16} />
+                <span>Create First Department</span>
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '20px' }}>
+              {filteredDepartments.map((dept) => {
+                const deptName = dept.departmentName || dept.name || 'Unnamed Department';
+                const deptCode = dept.departmentCode || dept.code || 'DEPT';
+                const hod = dept.hodId || dept.hod;
+                const assignedUsers = Array.isArray(dept.users) ? dept.users : [];
+
+                return (
+                  <div
+                    key={dept._id || dept.id}
+                    style={{
+                      backgroundColor: '#ffffff',
+                      borderRadius: 14,
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      overflow: 'hidden',
+                      transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+                    }}
+                  >
+                    {/* Card Header */}
+                    <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{ width: 42, height: 42, borderRadius: 10, backgroundColor: `${BRAND}15`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>
+                          <Layers size={20} />
+                        </div>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>{deptName}</h3>
+                            <span style={{ backgroundColor: '#f1f5f9', color: '#475569', padding: '2px 8px', borderRadius: 6, fontSize: '11px', fontWeight: 700, fontFamily: 'monospace' }}>
+                              {deptCode}
+                            </span>
+                          </div>
+                          {dept.description && (
+                            <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: '#64748b', lineHeight: 1.3 }}>{dept.description}</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditDept(dept)}
+                          title="Edit Department"
+                          style={{ padding: '6px', borderRadius: 6, border: 'none', background: '#f8fafc', color: '#475569', cursor: 'pointer' }}
+                        >
+                          <Edit3 size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDept(dept)}
+                          title="Delete Department"
+                          style={{ padding: '6px', borderRadius: 6, border: 'none', background: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Card Body: HOD & Users */}
+                    <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 14, flex: 1 }}>
+                      {/* HOD Section */}
+                      <div style={{ backgroundColor: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #f1f5f9' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: '#64748b', marginBottom: 6, letterSpacing: '0.05em' }}>
+                          Head of Department (HOD)
+                        </div>
+                        {hod && (hod.name || hod.email) ? (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 700 }}>
+                                {hod.name ? hod.name.charAt(0).toUpperCase() : 'H'}
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{hod.name}</div>
+                                <div style={{ fontSize: '11px', color: '#64748b' }}>{hod.email}</div>
+                              </div>
+                            </div>
+                            <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '2px 6px', borderRadius: 4, fontSize: '10px', fontWeight: 700 }}>
+                              HOD
+                            </span>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '12px', color: '#94a3b8', fontStyle: 'italic' }}>
+                            No HOD currently assigned
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Members (Many-to-Many Users) */}
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.05em' }}>
+                            Department Members ({assignedUsers.length})
+                          </span>
+                        </div>
+
+                        {assignedUsers.length === 0 ? (
+                          <span style={{ fontSize: '12px', color: '#94a3b8', fontStyle: 'italic' }}>No users assigned to this department</span>
+                        ) : (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            {assignedUsers.slice(0, 8).map((u, i) => {
+                              const userName = typeof u === 'object' ? (u.name || u.email) : (users.find(usr => usr._id === u)?.name || 'User');
+                              return (
+                                <span
+                                  key={i}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    backgroundColor: '#eff6ff',
+                                    color: '#1d4ed8',
+                                    fontSize: '11.5px',
+                                    fontWeight: 600,
+                                    border: '1px solid #dbeafe',
+                                  }}
+                                >
+                                  <Users size={11} />
+                                  <span>{userName}</span>
+                                </span>
+                              );
+                            })}
+                            {assignedUsers.length > 8 && (
+                              <span style={{ padding: '3px 8px', borderRadius: 6, backgroundColor: '#f1f5f9', color: '#64748b', fontSize: '11.5px', fontWeight: 600 }}>
+                                +{assignedUsers.length - 8} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── MODAL: ADD / EDIT DEPARTMENT ── */}
+      {isDeptModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #f1f5f9', paddingBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
+                  <Layers size={18} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>
+                    {editingDept ? 'Edit Department' : 'Create Department'}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Workspace: {company?.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDeptModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDeptSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {deptFormError && (
+                <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+                  {deptFormError}
+                </div>
+              )}
+
+              {/* Department Name & Code */}
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Department Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={deptFormData.departmentName}
+                    onChange={(e) => setDeptFormData({ ...deptFormData, departmentName: e.target.value })}
+                    placeholder="e.g., Information Technology"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Code</label>
+                  <input
+                    type="text"
+                    value={deptFormData.departmentCode}
+                    onChange={(e) => setDeptFormData({ ...deptFormData, departmentCode: e.target.value.toUpperCase() })}
+                    placeholder="e.g., IT"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box', textTransform: 'uppercase' }}
+                  />
+                </div>
+              </div>
+
+              {/* HOD Selection */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                    Department Head (HOD)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddUserModalOpen(true)}
+                    style={{ background: 'none', border: 'none', color: BRAND, fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                  >
+                    + Add New User
+                  </button>
+                </div>
+                <select
+                  value={deptFormData.hodId}
+                  onChange={(e) => {
+                    if (e.target.value === '__add_new__') {
+                      setIsAddUserModalOpen(true);
+                    } else {
+                      setDeptFormData({ ...deptFormData, hodId: e.target.value });
+                    }
+                  }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                >
+                  <option value="">-- No HOD Assigned --</option>
+                  {users.map((u) => (
+                    <option key={u._id || u.id} value={u._id || u.id}>
+                      {u.name} ({u.email || u.mobile || 'No Email'}) {u.isHod ? '★ Existing HOD' : ''}
+                    </option>
+                  ))}
+                  <option value="__add_new__" style={{ color: BRAND, fontWeight: 600 }}>
+                    + Add New User to Company...
+                  </option>
+                </select>
+                <span style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4, display: 'block' }}>
+                  One HOD can manage multiple departments within this company.
+                </span>
+              </div>
+
+              {/* Multiple User Selection (Department ↔ User Many-to-Many) */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                    Assign Users to Department ({deptFormData.userIds.length} selected)
+                  </label>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => setDeptFormData({ ...deptFormData, userIds: users.map(u => (u._id || u.id).toString()) })}
+                      style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Select All
+                    </button>
+                    <span style={{ color: '#cbd5e1' }}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setDeptFormData({ ...deptFormData, userIds: [] })}
+                      style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Clear
+                    </button>
+                    <span style={{ color: '#cbd5e1' }}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddUserModalOpen(true)}
+                      style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      + Add User
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search user list */}
+                {users.length > 5 && (
+                  <input
+                    type="text"
+                    value={deptUserSearch}
+                    onChange={(e) => setDeptUserSearch(e.target.value)}
+                    placeholder="Filter users to assign..."
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '12.5px', marginBottom: 8, boxSizing: 'border-box' }}
+                  />
+                )}
+
+                <div style={{ maxHeight: '180px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '8px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+                  {users.length === 0 ? (
+                    <div style={{ padding: '16px 12px', textAlign: 'center', fontSize: '12.5px', color: '#64748b', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                      <span>No company users found yet.</span>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddUserModalOpen(true)}
+                        style={{ padding: '6px 12px', borderRadius: 6, backgroundColor: BRAND, color: '#fff', border: 'none', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        + Add First User to Company
+                      </button>
+                    </div>
+                  ) : users.filter(u => {
+                    if (!deptUserSearch) return true;
+                    const q = deptUserSearch.toLowerCase();
+                    return (u.name && u.name.toLowerCase().includes(q)) || (u.email && u.email.toLowerCase().includes(q));
+                  }).length === 0 ? (
+                    <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+                      No matching users found for "{deptUserSearch}".
+                    </div>
+                  ) : (
+                    users.filter(u => {
+                      if (!deptUserSearch) return true;
+                      const q = deptUserSearch.toLowerCase();
+                      return (u.name && u.name.toLowerCase().includes(q)) || (u.email && u.email.toLowerCase().includes(q));
+                    }).map((u) => {
+                      const uId = (u._id || u.id).toString();
+                      const isChecked = deptFormData.userIds.map(id => (id?._id || id?.id || id).toString()).includes(uId);
+                      return (
+                        <label
+                          key={uId}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '6px 10px',
+                            borderRadius: 6,
+                            backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                            border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                            cursor: 'pointer',
+                            transition: 'all 0.12s ease'
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleDeptUserSelection(uId)}
+                            style={{ accentColor: BRAND, cursor: 'pointer' }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{u.name}</div>
+                            <div style={{ fontSize: '11px', color: '#64748b' }}>{u.email || u.mobile || 'Company Member'}</div>
+                          </div>
+                          {u.isHod && (
+                            <span style={{ backgroundColor: '#fef3c7', color: '#b45309', padding: '1px 5px', borderRadius: 4, fontSize: '10px', fontWeight: 700 }}>
+                              HOD
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+                <span style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4, display: 'block' }}>
+                  Users can belong to multiple departments simultaneously without creating duplicate accounts.
+                </span>
+              </div>
+
+              {/* Description */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Description</label>
+                <textarea
+                  rows={2}
+                  value={deptFormData.description}
+                  onChange={(e) => setDeptFormData({ ...deptFormData, description: e.target.value })}
+                  placeholder="Department scope, responsibilities or objectives..."
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box', resize: 'none' }}
+                />
+              </div>
+
+              {/* Submit Buttons */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setIsDeptModalOpen(false)}
+                  disabled={isDeptSubmitting}
+                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDeptSubmitting}
+                  style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isDeptSubmitting ? 'not-allowed' : 'pointer' }}
+                >
+                  {isDeptSubmitting ? 'Saving...' : editingDept ? 'Update Department' : 'Create Department'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -780,7 +1697,9 @@ export const CompanyDetails = () => {
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Role</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Department & Designation</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Status</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Account Validity</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Reporting Manager</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -807,7 +1726,14 @@ export const CompanyDetails = () => {
                               {u.name ? u.name.charAt(0).toUpperCase() : 'U'}
                             </div>
                             <div>
-                              <div style={{ fontWeight: 600, color: '#0f172a' }}>{u.name}</div>
+                              <div style={{ fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span>{u.name}</span>
+                                {u.isHod && (
+                                  <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4, fontSize: '10px', fontWeight: 700 }}>
+                                    HOD
+                                  </span>
+                                )}
+                              </div>
                               <div style={{ fontSize: '12px', color: '#64748b' }}>{u.email} {u.mobile ? `• ${u.mobile}` : ''}</div>
                             </div>
                           </div>
@@ -820,13 +1746,36 @@ export const CompanyDetails = () => {
                         </td>
 
                         <td style={{ padding: '14px 16px', color: '#475569' }}>
-                          {u.department?.departmentName || u.designation?.designationName ? (
-                            <div>
-                              <div>{u.department?.departmentName || '—'}</div>
-                              <div style={{ fontSize: '11px', color: '#94a3b8' }}>{u.designation?.designationName || ''}</div>
-                            </div>
-                          ) : (
-                            <span style={{ color: '#94a3b8' }}>—</span>
+                          {(() => {
+                            const assignedDepts = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+                              ? u.departmentIds
+                              : (u.department ? [u.department] : []);
+                            if (assignedDepts.length === 0) {
+                              return <span style={{ color: '#94a3b8' }}>—</span>;
+                            }
+                            return (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                {assignedDepts.map((d, idx) => {
+                                  const dName = d?.departmentName || d?.name || (typeof d === 'string' ? (departments.find(dept => dept._id === d)?.departmentName || d) : 'Dept');
+                                  return (
+                                    <span key={idx} style={{
+                                      display: 'inline-block',
+                                      backgroundColor: '#e0f2fe',
+                                      color: '#0369a1',
+                                      padding: '2px 8px',
+                                      borderRadius: 4,
+                                      fontSize: '11px',
+                                      fontWeight: 600
+                                    }}>
+                                      {dName}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
+                          {u.designation?.designationName && (
+                            <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: 3 }}>{u.designation.designationName}</div>
                           )}
                         </td>
 
@@ -896,8 +1845,73 @@ export const CompanyDetails = () => {
                           )}
                         </td>
 
+                        <td style={{ padding: '14px 16px' }}>
+                          {u.validUntil ? (() => {
+                            const endOfDay = new Date(u.validUntil);
+                            endOfDay.setHours(23, 59, 59, 999);
+                            const isUserExp = new Date() > endOfDay;
+                            return (
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                backgroundColor: isUserExp ? '#fff1f2' : '#ecfdf5',
+                                color: isUserExp ? '#e11d48' : '#059669',
+                                border: `1px solid ${isUserExp ? '#fecdd3' : '#a7f3d0'}`
+                              }}>
+                                {isUserExp ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                                {isUserExp ? `Expired: ${new Date(u.validUntil).toLocaleDateString()}` : `Valid: ${new Date(u.validUntil).toLocaleDateString()}`}
+                              </span>
+                            );
+                          })() : (
+                            <span style={{ color: '#64748b', fontSize: '12px' }}>
+                              Company Period
+                            </span>
+                          )}
+                        </td>
+
                         <td style={{ padding: '14px 16px', color: '#475569' }}>
                           {u.reportingManager ? u.reportingManager.name : <span style={{ color: '#94a3b8' }}>None</span>}
+                        </td>
+
+                        <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditUser(u)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '5px 11px',
+                              borderRadius: 6,
+                              border: '1px solid #cbd5e1',
+                              backgroundColor: '#ffffff',
+                              color: '#1e293b',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              transition: 'all 0.15s ease',
+                              boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.borderColor = BRAND;
+                              e.currentTarget.style.color = BRAND;
+                              e.currentTarget.style.backgroundColor = '#f0f7ff';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.borderColor = '#cbd5e1';
+                              e.currentTarget.style.color = '#1e293b';
+                              e.currentTarget.style.backgroundColor = '#ffffff';
+                            }}
+                            title={`Edit ${u.name}`}
+                          >
+                            <Edit3 size={13} />
+                            <span>Edit</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1110,109 +2124,566 @@ export const CompanyDetails = () => {
 
       {/* ── MODAL: ADD USER TO COMPANY ── */}
       {isAddUserModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '560px', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)' }}>
+            
+            {/* Modal Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
                   <Users size={20} />
                 </div>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Add User to Company</h3>
-                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Workspace: {company.name}</p>
+                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: '#0f172a' }}>Add User to Company</h3>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>Workspace: {company?.name}</p>
                 </div>
               </div>
-              <button type="button" onClick={() => setIsAddUserModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+              <button
+                type="button"
+                onClick={() => setIsAddUserModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+              >
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleAddUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Modal Scrollable Body */}
+            <form onSubmit={handleAddUserSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+              <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {formError && (
+                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+                    {formError}
+                  </div>
+                )}
+
+                {!isSuperAdmin && (
+                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
+                    <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in.
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={userFormData.name}
+                    onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
+                    placeholder="e.g., Rajesh Kumar"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={userFormData.email}
+                    onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
+                    placeholder="e.g., rajesh@acme.com"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number (Optional)</label>
+                  <input
+                    type="tel"
+                    value={userFormData.mobile}
+                    onChange={(e) => setUserFormData({ ...userFormData, mobile: e.target.value })}
+                    placeholder="e.g., 9876543210"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Password *</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showUserPassword ? 'text' : 'password'}
+                      required
+                      value={userFormData.password}
+                      onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
+                      placeholder="Min 6 characters"
+                      style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowUserPassword(!showUserPassword)}
+                      style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                    >
+                      {showUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
+                  <select
+                    value={userFormData.role}
+                    onChange={(e) => setUserFormData({ ...userFormData, role: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                  >
+                    <option value="employee">Employee / Doer</option>
+                    <option value="manager">Manager / Team Leader</option>
+                    <option value="admin">Company Administrator</option>
+                  </select>
+                </div>
+
+                {/* HOD Designation Card */}
+                <label style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                  padding: '11px 14px',
+                  borderRadius: 10,
+                  backgroundColor: userFormData.isHod ? '#fef3c7' : '#f8fafc',
+                  border: `1.5px solid ${userFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(userFormData.isHod)}
+                    onChange={(e) => setUserFormData({ ...userFormData, isHod: e.target.checked })}
+                    style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '13px', color: userFormData.isHod ? '#92400e' : '#334155' }}>
+                      Designate as Department Head (HOD) ★
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: userFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
+                      Enable this to mark this user as an HOD. You can assign them to lead departments in department settings.
+                    </div>
+                  </div>
+                </label>
+
+                {/* Department Selection (Many-to-Many) */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                      Assigned Departments ({userFormData.departmentIds?.length || 0})
+                    </label>
+                    {departments.length > 0 && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => setUserFormData({ ...userFormData, departmentIds: departments.map(d => d._id) })}
+                          style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Select All
+                        </button>
+                        <span style={{ color: '#cbd5e1' }}>|</span>
+                        <button
+                          type="button"
+                          onClick={() => setUserFormData({ ...userFormData, departmentIds: [] })}
+                          style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ maxHeight: '140px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+                    {departments.length === 0 ? (
+                      <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                        <div>No departments created yet for this company.</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddUserModalOpen(false);
+                            handleOpenAddDept();
+                          }}
+                          style={{
+                            marginTop: 6,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 12px',
+                            borderRadius: 6,
+                            backgroundColor: BRAND,
+                            color: '#ffffff',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            border: 'none',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Layers size={13} /> + Create Department Now
+                        </button>
+                      </div>
+                    ) : (
+                      departments.map((dept) => {
+                        const isChecked = (userFormData.departmentIds || []).includes(dept._id);
+                        return (
+                          <label
+                            key={dept._id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '6px 10px',
+                              borderRadius: 6,
+                              backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                              border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                const cur = userFormData.departmentIds || [];
+                                if (e.target.checked) {
+                                  setUserFormData({ ...userFormData, departmentIds: [...cur, dept._id] });
+                                } else {
+                                  setUserFormData({ ...userFormData, departmentIds: cur.filter(id => id !== dept._id) });
+                                }
+                              }}
+                              style={{ accentColor: BRAND, cursor: 'pointer' }}
+                            />
+                            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                              {dept.departmentName || dept.name}
+                            </span>
+                            {dept.departmentCode && (
+                              <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
+                                {dept.departmentCode}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* User-wise Validity Date */}
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                    User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={userFormData.validUntil || ''}
+                    onChange={(e) => setUserFormData({ ...userFormData, validUntil: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                  <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
+                    If set, this user's login access will be blocked after this date, even if company subscription is active.
+                  </span>
+                </div>
+              </div>
+
+              {/* Sticky Modal Footer */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 24px', borderTop: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsAddUserModalOpen(false)}
+                  disabled={isSubmitting}
+                  style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  style={{ padding: '8px 22px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 4px rgba(46, 111, 160, 0.25)' }}
+                >
+                  {isSubmitting ? 'Creating User…' : 'Create Company User'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: EDIT COMPANY USER ── */}
+      {isEditUserModalOpen && editingUser && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #f1f5f9', paddingBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
+                  <Edit3 size={18} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Edit Company User</h3>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Workspace: {company?.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditUserModalOpen(false);
+                  setEditingUser(null);
+                }}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {formError && (
                 <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
                   {formError}
                 </div>
               )}
 
-              {!isSuperAdmin && (
-                <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
-                  <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in. The company cannot approve users.
-                </div>
-              )}
-
+              {/* Full Name */}
               <div>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
                 <input
                   type="text"
                   required
-                  value={userFormData.name}
-                  onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
+                  value={editUserFormData.name}
+                  onChange={(e) => setEditUserFormData({ ...editUserFormData, name: e.target.value })}
                   placeholder="e.g., Rajesh Kumar"
                   style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  value={userFormData.email}
-                  onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
-                  placeholder="e.g., rajesh@acme.com"
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                />
+              {/* Email & Mobile */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={editUserFormData.email}
+                    onChange={(e) => setEditUserFormData({ ...editUserFormData, email: e.target.value })}
+                    placeholder="user@company.com"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number</label>
+                  <input
+                    type="text"
+                    value={editUserFormData.mobile}
+                    onChange={(e) => setEditUserFormData({ ...editUserFormData, mobile: e.target.value })}
+                    placeholder="e.g., +91 9876543210"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number (Optional)</label>
-                <input
-                  type="tel"
-                  value={userFormData.mobile}
-                  onChange={(e) => setUserFormData({ ...userFormData, mobile: e.target.value })}
-                  placeholder="e.g., 9876543210"
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                />
+              {/* Role & Status */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
+                  <select
+                    value={editUserFormData.role}
+                    onChange={(e) => setEditUserFormData({ ...editUserFormData, role: e.target.value })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                  >
+                    <option value="employee">Employee / Doer</option>
+                    <option value="manager">Manager / Team Leader</option>
+                    <option value="admin">Company Administrator</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Account Status</label>
+                  <select
+                    value={editUserFormData.isActive ? 'active' : 'inactive'}
+                    onChange={(e) => setEditUserFormData({ ...editUserFormData, isActive: e.target.value === 'active' })}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+                  >
+                    <option value="active">Active (Can log in)</option>
+                    <option value="inactive">Inactive (Access blocked)</option>
+                  </select>
+                </div>
               </div>
 
+              {/* HOD Designation Card */}
+              <label style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 12,
+                padding: '11px 14px',
+                borderRadius: 10,
+                backgroundColor: editUserFormData.isHod ? '#fef3c7' : '#f8fafc',
+                border: `1.5px solid ${editUserFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(editUserFormData.isHod)}
+                  onChange={(e) => setEditUserFormData({ ...editUserFormData, isHod: e.target.checked })}
+                  style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
+                />
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '13px', color: editUserFormData.isHod ? '#92400e' : '#334155' }}>
+                    Designate as Department Head (HOD) ★
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: editUserFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
+                    Enable this to give this user HOD privileges to lead and manage department tasks and team members.
+                  </div>
+                </div>
+              </label>
+
+              {/* Department Selection (Many-to-Many) */}
               <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Password *</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                    Assigned Departments ({editUserFormData.departmentIds?.length || 0})
+                  </label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: departments.map(d => d._id) })}
+                      style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Select All
+                    </button>
+                    <span style={{ color: '#cbd5e1' }}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: [] })}
+                      style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ maxHeight: '130px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+                  {departments.length === 0 ? (
+                    <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+                      No departments created yet for this company.
+                    </div>
+                  ) : (
+                    departments.map((dept) => {
+                      const isChecked = (editUserFormData.departmentIds || []).includes(dept._id);
+                      return (
+                        <label
+                          key={dept._id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                            border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              const cur = editUserFormData.departmentIds || [];
+                              if (e.target.checked) {
+                                setEditUserFormData({ ...editUserFormData, departmentIds: [...cur, dept._id] });
+                              } else {
+                                setEditUserFormData({ ...editUserFormData, departmentIds: cur.filter(id => id !== dept._id) });
+                              }
+                            }}
+                            style={{ accentColor: BRAND, cursor: 'pointer' }}
+                          />
+                          <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                            {dept.departmentName || dept.name}
+                          </span>
+                          {dept.departmentCode && (
+                            <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
+                              {dept.departmentCode}
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* User-wise Validity Date */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                  User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
+                </label>
+                <input
+                  type="date"
+                  value={editUserFormData.validUntil || ''}
+                  onChange={(e) => setEditUserFormData({ ...editUserFormData, validUntil: e.target.value })}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+                <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
+                  If set, this specific user will be blocked after this date.
+                </span>
+              </div>
+
+              {/* Change Password (Optional) */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                  Reset Password <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Leave blank to keep existing password)</span>
+                </label>
                 <div style={{ position: 'relative' }}>
                   <input
-                    type={showUserPassword ? 'text' : 'password'}
-                    required
-                    value={userFormData.password}
-                    onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
-                    placeholder="Min 6 characters"
+                    type={showEditUserPassword ? 'text' : 'password'}
+                    value={editUserFormData.password}
+                    onChange={(e) => setEditUserFormData({ ...editUserFormData, password: e.target.value })}
+                    placeholder="Enter new password (optional)"
                     style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                   />
                   <button
                     type="button"
-                    onClick={() => setShowUserPassword(!showUserPassword)}
+                    onClick={() => setShowEditUserPassword(!showEditUserPassword)}
                     style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
                   >
-                    {showUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    {showEditUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
               </div>
 
+              {/* Permissions Checklist */}
               <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
-                <select
-                  value={userFormData.role}
-                  onChange={(e) => setUserFormData({ ...userFormData, role: e.target.value })}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
-                >
-                  <option value="employee">Employee / Doer</option>
-                  <option value="manager">Manager / Team Leader</option>
-                  <option value="admin">Company Administrator</option>
-                </select>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 6 }}>
+                  Module Permissions
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                  {[
+                    { key: 'view_task', label: 'View Tasks' },
+                    { key: 'create_task', label: 'Create Tasks' },
+                    { key: 'edit_task', label: 'Edit Tasks' },
+                    { key: 'change_status', label: 'Change Status' },
+                    { key: 'complete_task', label: 'Complete Tasks' },
+                    { key: 'cancel_task', label: 'Cancel Tasks' },
+                    { key: 'view_doer_score', label: 'View Doer Scores' },
+                    { key: 'view_task_reports', label: 'View Reports' },
+                  ].map((p) => {
+                    const isChecked = (editUserFormData.permissions || []).includes(p.key);
+                    return (
+                      <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12px', color: '#334155', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            const cur = editUserFormData.permissions || [];
+                            if (e.target.checked) {
+                              setEditUserFormData({ ...editUserFormData, permissions: [...cur, p.key] });
+                            } else {
+                              setEditUserFormData({ ...editUserFormData, permissions: cur.filter(k => k !== p.key) });
+                            }
+                          }}
+                        />
+                        <span>{p.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12, borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
                 <button
                   type="button"
-                  onClick={() => setIsAddUserModalOpen(false)}
+                  onClick={() => {
+                    setIsEditUserModalOpen(false);
+                    setEditingUser(null);
+                  }}
                   disabled={isSubmitting}
                   style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
                 >
@@ -1221,9 +2692,9 @@ export const CompanyDetails = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
+                  style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 6px rgba(46,111,160,0.25)' }}
                 >
-                  {isSubmitting ? 'Creating...' : 'Create Company User'}
+                  {isSubmitting ? 'Saving Changes...' : 'Save User Changes'}
                 </button>
               </div>
             </form>

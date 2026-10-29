@@ -1,5 +1,5 @@
 /**
- * NILTONE — Vendor Management API Client (Module 22)
+ * NEXTON — Vendor Management API Client (Module 22)
  * Fully aligned with backend (/api/vendors) controller, service contract, and models:
  * - Vendor Master CRUD (auto VND-XXXXX, GSTIN/PAN validation, duplicate warning)
  * - Single-primary contact management (add, update, switch primary, deactivate)

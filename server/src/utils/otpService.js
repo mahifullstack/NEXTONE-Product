@@ -36,8 +36,8 @@ const getTransporter = () => {
  * @param {string} params.otp - 6-digit OTP
  */
 const sendOtpEmail = async ({ to, name, otp }) => {
-  const from = process.env.EMAIL_FROM || '"Niltone Support" <noreply@niltone.com>';
-  const subject = `Your Password Reset OTP: ${otp} - Niltone`;
+  const from = process.env.EMAIL_FROM || '"Nexton Support" <noreply@nexton.com>';
+  const subject = `Your Password Reset OTP: ${otp} - Nexton`;
 
   console.log(`\n======================================================`);
   console.log(`[OTP Email] Dispatching to: ${to} (User: ${name || 'Valued User'})`);
@@ -57,7 +57,7 @@ const sendOtpEmail = async ({ to, name, otp }) => {
 
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; border: 1px solid #eaeaea; border-radius: 8px; background-color: #ffffff;">
-      <h2 style="color: #1a365d; text-align: center; margin-bottom: 20px;">Niltone Security</h2>
+      <h2 style="color: #1a365d; text-align: center; margin-bottom: 20px;">Nexton Security</h2>
       <p style="font-size: 16px; color: #333333;">Hello <strong>${name || 'User'}</strong>,</p>
       <p style="font-size: 15px; color: #555555; line-height: 1.5;">
         You have requested to reset your account password. Use the following One-Time Password (OTP) to complete your verification:
@@ -82,7 +82,7 @@ const sendOtpEmail = async ({ to, name, otp }) => {
       from,
       to,
       subject,
-      text: `Your Niltone password reset OTP is: ${otp}. It is valid for 10 minutes.`,
+      text: `Your Nexton password reset OTP is: ${otp}. It is valid for 10 minutes.`,
       html,
     });
     return { sent: true, mode: 'smtp', messageId: info.messageId };
@@ -102,7 +102,7 @@ const sendOtpEmail = async ({ to, name, otp }) => {
 const sendOtpSms = async ({ mobile, name, otp }) => {
   console.log(`\n======================================================`);
   console.log(`[OTP SMS] Dispatching to Mobile: ${mobile} (User: ${name || 'Valued User'})`);
-  console.log(`[OTP SMS] Message: Your Niltone Password Reset OTP is ${otp}. Valid for 10 minutes.`);
+  console.log(`[OTP SMS] Message: Your Nexton Password Reset OTP is ${otp}. Valid for 10 minutes.`);
   console.log(`======================================================\n`);
 
   return {

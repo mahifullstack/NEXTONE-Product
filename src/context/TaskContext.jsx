@@ -113,6 +113,35 @@ export function TaskProvider({ children }) {
   // 10. Pending User Registration Requests (Self-contained approval queue)
   const [pendingRegistrations, setPendingRegistrations] = useState([]);
 
+  // 11. Super Admin Company Workspace Context (active company whose tasks/users are being viewed)
+  const [activeCompanyContext, setActiveCompanyContext] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nexton_superadmin_active_company');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // 12. Center Company Search Modal State (Super Admin)
+  const [isCompanySearchModalOpen, setIsCompanySearchModalOpen] = useState(false);
+  const openCompanySearchModal = useCallback(() => setIsCompanySearchModalOpen(true), []);
+  const closeCompanySearchModal = useCallback(() => setIsCompanySearchModalOpen(false), []);
+
+  // Global Ctrl+K / Cmd+K listener for Super Admin to open center company search
+  useEffect(() => {
+    const handleGlobalKeyDown = (e) => {
+      const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || '').toLowerCase();
+      const isSuper = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin';
+      if (isSuper && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCompanySearchModalOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [currentUser]);
+
   // Fetch pending registrations (admin only)
   const fetchPendingRegistrations = useCallback(async () => {
     try {
@@ -632,8 +661,17 @@ export function TaskProvider({ children }) {
         const meRes = await authApi.getMe();
         if (meRes?.success && meRes.data) {
           const liveUser = backendUserToFrontend(meRes.data);
+          const compObj = meRes.data?.company || liveUser.company || null;
+          const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? liveUser.allowCompanyUserCreation);
+
           setCurrentUser(prev => {
-            if (prev?.id === liveUser.id && prev?.role === liveUser.role && prev?.email === liveUser.email) {
+            if (
+              prev?.id === liveUser.id &&
+              prev?.role === liveUser.role &&
+              prev?.email === liveUser.email &&
+              Boolean(prev?.allowCompanyUserCreation) === canCreateUsers &&
+              prev?.company?._id === (compObj?._id || compObj)
+            ) {
               return prev; // Avoid new object reference if identical
             }
             const isAdm = liveUser.role === 'admin' || liveUser.role === 'super_admin' || liveUser.backendRole === 'admin' || liveUser.backendRole === 'super_admin';
@@ -642,6 +680,8 @@ export function TaskProvider({ children }) {
             return {
               ...prev,
               ...liveUser,
+              company: compObj || prev?.company || null,
+              allowCompanyUserCreation: canCreateUsers,
               permissions: {
                 hasTaskAccess: true,
                 hasCrmAccess: isAdm || userPerms.includes('crm'),
@@ -668,12 +708,15 @@ export function TaskProvider({ children }) {
       // 1. Fetch Users
       try {
         const usersRes = await userApi.getUsers();
-        if (usersRes?.success && Array.isArray(usersRes.data) && usersRes.data.length > 0) {
+        if (usersRes?.success && Array.isArray(usersRes.data)) {
           const mappedUsers = usersRes.data.map(backendUserToFrontend);
           setUsers(mappedUsers);
+        } else {
+          setUsers([]);
         }
       } catch (err) {
         console.warn('Could not fetch live users:', err.message);
+        setUsers([]);
       }
 
       // 2. Fetch Tasks (Strictly live backend tasks, never mock data)
@@ -683,9 +726,12 @@ export function TaskProvider({ children }) {
           const mappedTasks = tasksRes.data.map(backendTaskToFrontend);
           setTasks(mappedTasks);
           setIsLiveBackend(true);
+        } else {
+          setTasks([]);
         }
       } catch (err) {
         console.warn('Could not fetch live tasks:', err.message);
+        setTasks([]);
       }
 
       // 3. Fetch Holidays & Check Annual Planning Reminder Status (December Popup)
@@ -832,11 +878,15 @@ export function TaskProvider({ children }) {
         if (meRes?.success && meRes?.data && isMounted) {
           const backendUser = meRes.data;
           const mappedUser = backendUserToFrontend(backendUser);
+          const compObj = backendUser?.company || mappedUser.company || null;
+          const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
           const isAdm = mappedUser.role === 'admin' || mappedUser.role === 'super_admin' || mappedUser.backendRole === 'admin' || mappedUser.backendRole === 'super_admin';
           const isMgr = isAdm || mappedUser.role === 'manager';
           const userPerms = Array.isArray(mappedUser.permissions) ? mappedUser.permissions : [];
           const authenticatedUser = {
             ...mappedUser,
+            company: compObj,
+            allowCompanyUserCreation: canCreateUsers,
             permissions: {
               hasTaskAccess: true,
               hasCrmAccess: isAdm || userPerms.includes('crm'),
@@ -937,6 +987,8 @@ export function TaskProvider({ children }) {
   const logoutUser = () => {
     // 1. Immediately purge tokens and state synchronously to prevent UI flicker/bouncing
     removeStoredToken();
+    localStorage.removeItem('nexton_superadmin_active_company');
+    setActiveCompanyContext(null);
     setCurrentUser(null);
     setIsLiveBackend(false);
     setUsers([]);
@@ -953,6 +1005,8 @@ export function TaskProvider({ children }) {
     setPendingRegistrations([]);
 
     const keysToRemove = [
+      'nexton_superadmin_active_company',
+      'nexton_token',
       'niltone_token',
       'token',
       'crm_token',
@@ -2493,11 +2547,52 @@ export function TaskProvider({ children }) {
 
   const refreshData = fetchLiveBackendData;
 
+  const selectCompanyContext = useCallback(async (company) => {
+    // Immediately clear current tasks & users so old company data never flashes
+    setTasks([]);
+    setUsers([]);
+    setScores({});
+
+    if (!company) {
+      localStorage.removeItem('nexton_superadmin_active_company');
+      setActiveCompanyContext(null);
+    } else {
+      localStorage.setItem('nexton_superadmin_active_company', JSON.stringify(company));
+      setActiveCompanyContext(company);
+    }
+    try {
+      await fetchLiveBackendData();
+    } catch (err) {
+      console.warn('Error refreshing data after company select:', err);
+    }
+  }, [fetchLiveBackendData]);
+
+  const clearCompanyContext = useCallback(async () => {
+    localStorage.removeItem('nexton_superadmin_active_company');
+    setActiveCompanyContext(null);
+    setTasks([]);
+    setUsers([]);
+    setScores({});
+    try {
+      await fetchLiveBackendData();
+    } catch (err) {
+      console.warn('Error refreshing data after company clear:', err);
+    }
+  }, [fetchLiveBackendData]);
+
   return (
     <TaskContext.Provider
       value={{
         currentUser,
         setCurrentUser,
+        activeCompanyContext,
+        setActiveCompanyContext,
+        selectCompanyContext,
+        clearCompanyContext,
+        isCompanySearchModalOpen,
+        setIsCompanySearchModalOpen,
+        openCompanySearchModal,
+        closeCompanySearchModal,
         isAuthChecking,
         users,
         switchRole,
@@ -2635,6 +2730,12 @@ export function useTaskContext() {
       const currentUser = (savedToken && savedUser) ? JSON.parse(savedUser) : null;
       return {
         currentUser,
+        activeCompanyContext: null,
+        selectCompanyContext: async () => {},
+        clearCompanyContext: async () => {},
+        isCompanySearchModalOpen: false,
+        openCompanySearchModal: () => {},
+        closeCompanySearchModal: () => {},
         tasks: [],
         users: FALLBACK_USERS,
         scores: {},

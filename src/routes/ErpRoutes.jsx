@@ -58,15 +58,33 @@ const ModulePlaceholder = ({ title, description, icon: Icon }) => (
   </TaskLayout>
 );
 
+import { ErpDashboard } from '../pages/erp/ErpDashboard.jsx';
+
 export const ErpRoutes = () => {
   return (
     <Routes>
       <Route
+        path="/dashboard"
+        element={
+          <TaskLayout>
+            <ErpDashboard />
+          </TaskLayout>
+        }
+      />
+      <Route
+        path="/"
+        element={
+          <TaskLayout>
+            <ErpDashboard />
+          </TaskLayout>
+        }
+      />
+      <Route
         path="*"
         element={
           <ModulePlaceholder
-            title="ERP Module"
-            description="The ERP System module is currently under development in this project. You can access all Task Management features seamlessly."
+            title="ERP Sub-Module"
+            description="This ERP sub-module is being connected to the new operations hub."
             icon={Factory}
           />
         }
@@ -76,3 +94,4 @@ export const ErpRoutes = () => {
 };
 
 export default ErpRoutes;
+

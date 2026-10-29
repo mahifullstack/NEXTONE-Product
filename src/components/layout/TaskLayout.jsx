@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Sidebar } from './Sidebar.jsx';
 import { Header } from './Header.jsx';
 import { Toast } from '../common/Toast.jsx';
+import { CompanySearchModal } from '../common/CompanySearchModal.jsx';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 
 export const TaskLayout = ({ children }) => {
@@ -9,10 +10,16 @@ export const TaskLayout = ({ children }) => {
     return localStorage.getItem('niltone_sidebar_collapsed') === 'true';
   });
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-  const { toasts = [], removeToast } = useTaskContext();
+  const { toasts = [], removeToast, isCompanySearchModalOpen, closeCompanySearchModal } = useTaskContext();
 
   return (
     <div className="landify-app-layout" style={{ position: 'relative' }}>
+      {/* Center Screen Company Search Modal (Super Admin) */}
+      <CompanySearchModal
+        isOpen={Boolean(isCompanySearchModalOpen)}
+        onClose={closeCompanySearchModal}
+      />
+
       {/* Mobile Drawer Dimmed Backdrop */}
       {isMobileDrawerOpen && (
         <div

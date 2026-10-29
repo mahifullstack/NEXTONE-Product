@@ -84,7 +84,7 @@ export const Reports = () => {
 
   /* ── Fetch live report from backend ── */
   const fetchReport = async (type) => {
-    const token = localStorage.getItem('niltone_token');
+    const token = localStorage.getItem('nexton_token');
     if (!token) return;
     setLoadingReport(true);
     try {
@@ -258,7 +258,7 @@ export const Reports = () => {
         `"${r.score}"`
       ]);
       const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-      downloadCsv(csv, `niltone-doer-performance-${new Date().toISOString().slice(0, 10)}.csv`);
+      downloadCsv(csv, `nexton-doer-performance-${new Date().toISOString().slice(0, 10)}.csv`);
       return;
     }
 
@@ -273,7 +273,7 @@ export const Reports = () => {
       t.status || 'Pending'
     ]);
     const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    downloadCsv(csv, `niltone-task-report-${reportType}-${new Date().toISOString().slice(0, 10)}.csv`);
+    downloadCsv(csv, `nexton-task-report-${reportType}-${new Date().toISOString().slice(0, 10)}.csv`);
   };
 
   const downloadCsv = (content, filename) => {

@@ -1,6 +1,6 @@
 # NEXTONE - Task Management & Workflow System
 
-A high-performance, enterprise-grade Task Management, Tracking, and Workflow Automation system replicated from the NILTONE architecture into NEXTONE-PRODUCT.
+A high-performance, enterprise-grade Task Management, Tracking, and Workflow Automation system replicated from the NEXTON architecture into NEXTONE-PRODUCT.
 
 ---
 

@@ -65,7 +65,7 @@ const getPriorityBadge = (priority = 'medium') => {
  * Dispatch Email with SMTP or console fallback
  */
 const dispatchEmail = async ({ to, cc, subject, html, taskTitle }) => {
-  const from = process.env.EMAIL_FROM || '"Niltone Task Alert" <noreply@niltone.com>';
+  const from = process.env.EMAIL_FROM || '"Nexton Task Alert" <noreply@nexton.com>';
 
   console.log(`\n======================================================`);
   console.log(`[Email Dispatch] Subject: ${subject}`);
@@ -221,7 +221,7 @@ const sendTask24hReminderEmail = async (task, user, manager = null) => {
         <tr>
           <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 24px; text-align: center;">
             <p style="margin: 0; font-size: 12px; color: #94a3b8;">
-              © ${new Date().getFullYear()} Niltone Task Tracking System • Automated Notification
+              © ${new Date().getFullYear()} Nexton Task Tracking System • Automated Notification
             </p>
           </td>
         </tr>
@@ -289,7 +289,7 @@ const sendTaskOverdueEmail = async (task, user, manager = null) => {
         <tr>
           <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 24px; text-align: center;">
             <p style="margin: 0; font-size: 12px; color: #94a3b8;">
-              © ${new Date().getFullYear()} Niltone Task Tracking System • Automated Notification
+              © ${new Date().getFullYear()} Nexton Task Tracking System • Automated Notification
             </p>
           </td>
         </tr>

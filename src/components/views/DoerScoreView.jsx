@@ -808,25 +808,25 @@ export const DoerScoreView = () => {
       
       {/* ── Keyframe Animations ── */}
       <style>{`
-        @keyframes niltoneSpin {
+        @keyframes nextonSpin {
           0% { transform: rotate(0deg); }
           100% { transform: rotate(360deg); }
         }
-        @keyframes niltoneSpinRev {
+        @keyframes nextonSpinRev {
           0% { transform: rotate(0deg); }
           100% { transform: rotate(-360deg); }
         }
-        @keyframes niltoneFadeIn {
+        @keyframes nextonFadeIn {
           from { opacity: 0; transform: scale(0.98); }
           to { opacity: 1; transform: scale(1); }
         }
-        @keyframes niltoneSlideInRight {
+        @keyframes nextonSlideInRight {
           from { transform: translateX(100%); }
           to { transform: translateX(0); }
         }
       `}</style>
 
-      {/* ── Niltone Header & View Mode Switcher ── */}
+      {/* ── Nexton Header & View Mode Switcher ── */}
       <div style={{
         borderBottom: '1px solid #e2e8f0',
         padding: isPhone ? '10px 14px' : '10px 24px',
@@ -851,7 +851,7 @@ export const DoerScoreView = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
-                Niltone Doer Scorecard
+                Nexton Doer Scorecard
               </span>
             </div>
           </div>
@@ -959,7 +959,7 @@ export const DoerScoreView = () => {
               }}
               title="Recalculate Scores from Live Database"
             >
-              <RotateCw size={13} style={{ animation: isRecalculating ? 'niltoneSpin 0.7s linear infinite' : 'none' }} />
+              <RotateCw size={13} style={{ animation: isRecalculating ? 'nextonSpin 0.7s linear infinite' : 'none' }} />
               <span>{isRecalculating ? 'Calculating...' : 'Recalculate'}</span>
             </button>
           )}
@@ -1194,7 +1194,7 @@ export const DoerScoreView = () => {
           justifyContent: 'center',
           padding: '48px 20px',
           background: '#ffffff',
-          animation: 'niltoneFadeIn 0.25s ease'
+          animation: 'nextonFadeIn 0.25s ease'
         }}>
           <div style={{
             position: 'relative',
@@ -1213,7 +1213,7 @@ export const DoerScoreView = () => {
               border: '4px solid #f1f5f9',
               borderTopColor: '#2E6FA0',
               borderRightColor: '#38bdf8',
-              animation: 'niltoneSpin 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite'
+              animation: 'nextonSpin 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite'
             }} />
             <div style={{
               width: 38,
@@ -1222,7 +1222,7 @@ export const DoerScoreView = () => {
               border: '3px solid transparent',
               borderBottomColor: '#2E6FA0',
               borderLeftColor: '#0284c7',
-              animation: 'niltoneSpinRev 0.65s linear infinite'
+              animation: 'nextonSpinRev 0.65s linear infinite'
             }} />
           </div>
 
@@ -1589,7 +1589,7 @@ export const DoerScoreView = () => {
                         background: 'rgba(15, 23, 42, 0.45)',
                         backdropFilter: 'blur(2px)',
                         zIndex: 9998,
-                        animation: 'niltoneFadeIn 0.2s ease'
+                        animation: 'nextonFadeIn 0.2s ease'
                       }}
                     />
                   )}
@@ -1604,7 +1604,7 @@ export const DoerScoreView = () => {
                       maxWidth: '100%',
                       zIndex: 9999,
                       boxShadow: '-6px 0 28px rgba(0, 0, 0, 0.18)',
-                      animation: 'niltoneSlideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
+                      animation: 'nextonSlideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
                     } : {
                       flex: '0 0 36%',
                       maxWidth: '36%',

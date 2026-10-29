@@ -23,7 +23,7 @@ const ROLE_OPTIONS = [
 export const CompanyManagement = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { currentUser, addToast } = useTaskContext();
+  const { currentUser, addToast, selectCompanyContext } = useTaskContext();
 
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.roleName === 'super_admin';
 
@@ -40,6 +40,7 @@ export const CompanyManagement = () => {
   const [detailLoading, setDetailLoading] = useState(false);
 
   // Tab data
+  const [companyDepartments, setCompanyDepartments] = useState([]);
   const [companyUsers, setCompanyUsers] = useState([]);
   const [companyTasks, setCompanyTasks] = useState([]);
 
@@ -56,6 +57,30 @@ export const CompanyManagement = () => {
   const [editingUser, setEditingUser] = useState(null);
 
   // Create/Edit Company Form State
+  const [isTestingMongo, setIsTestingMongo] = useState(false);
+  const [mongoTestResult, setMongoTestResult] = useState(null);
+
+  const handleTestMongoConnection = async () => {
+    if (!companyForm.mongoDbUri || !companyForm.mongoDbUri.trim()) {
+      setMongoTestResult({ success: false, message: 'Please enter a MongoDB connection URL to test.' });
+      return;
+    }
+    setIsTestingMongo(true);
+    setMongoTestResult(null);
+    try {
+      const res = await companyApi.testMongoConnection(companyForm.mongoDbUri.trim());
+      if (res?.success) {
+        setMongoTestResult({ success: true, message: res.message || 'Connected successfully!' });
+      } else {
+        setMongoTestResult({ success: false, message: res?.message || 'Connection test failed.' });
+      }
+    } catch (err) {
+      setMongoTestResult({ success: false, message: err?.message || 'Connection test failed.' });
+    } finally {
+      setIsTestingMongo(false);
+    }
+  };
+
   const [companyForm, setCompanyForm] = useState({
     companyName: '',
     companyEmail: '',
@@ -134,6 +159,12 @@ export const CompanyManagement = () => {
       const usersRes = await companyApi.getCompanyUsers(companyId);
       if (usersRes?.success && Array.isArray(usersRes.data)) {
         setCompanyUsers(usersRes.data);
+      }
+
+      // Load Departments for this company
+      const deptsRes = await companyApi.getCompanyDepartments(companyId);
+      if (deptsRes?.success && Array.isArray(deptsRes.data)) {
+        setCompanyDepartments(deptsRes.data);
       }
 
       // Load Tasks for this company
@@ -218,6 +249,7 @@ export const CompanyManagement = () => {
       cloudinaryApiKey: '',
       cloudinaryApiSecret: '',
     });
+    setMongoTestResult(null);
     setIsCreateModalOpen(true);
   };
 
@@ -286,6 +318,7 @@ export const CompanyManagement = () => {
       cloudinaryApiSecret: '',
       hideUsers: Boolean(comp.hideUsers) || false,
     });
+    setMongoTestResult(null);
     setIsEditModalOpen(true);
   };
 
@@ -855,7 +888,33 @@ export const CompanyManagement = () => {
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                               <button
                                 type="button"
-                                title="Open Company Dashboard"
+                                title="Enter Company Tasks Workspace"
+                                onClick={async () => {
+                                  if (selectCompanyContext) {
+                                    await selectCompanyContext(comp);
+                                    navigate('/tasks/dashboard');
+                                  }
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '5px 8px',
+                                  borderRadius: 6,
+                                  border: '1px solid #bfdbfe',
+                                  background: '#eff6ff',
+                                  color: '#1d4ed8',
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <Layers size={13} />
+                                <span>Tasks</span>
+                              </button>
+                              <button
+                                type="button"
+                                title="Open Company Details"
                                 onClick={() => setSelectedCompanyId(comp._id)}
                                 style={{
                                   padding: '5px 8px',
@@ -1044,6 +1103,7 @@ export const CompanyManagement = () => {
               }}>
                 {[
                   { id: 'overview', label: 'Company Information', icon: Building },
+                  { id: 'departments', label: `Departments (${companyDepartments.length})`, icon: Layers },
                   { id: 'users', label: `Company Users (${companyUsers.length})`, icon: Users },
                   { id: 'tasks', label: `Company Tasks (${companyTasks.length})`, icon: Layers },
                   { id: 'reports', label: 'Performance & Reports', icon: BarChart3 },
@@ -1159,6 +1219,132 @@ export const CompanyManagement = () => {
                 </div>
               )}
 
+              {/* TAB: DEPARTMENTS */}
+              {activeTab === 'departments' && (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+                    <div>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                        Company Departments & HOD Structure
+                      </h3>
+                      <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
+                        Hierarchy: {selectedCompany?.companyName} → HOD → Departments → Users
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/tasks/companies/${selectedCompanyId}?tab=departments`)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '8px 16px',
+                        background: BRAND,
+                        color: '#fff',
+                        borderRadius: 8,
+                        border: 'none',
+                        fontWeight: 700,
+                        fontSize: 13,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Layers size={15} /> Manage Departments
+                    </button>
+                  </div>
+
+                  {companyDepartments.length === 0 ? (
+                    <div style={{ padding: 48, textAlign: 'center', background: '#ffffff', borderRadius: 12, border: '1px dashed #cbd5e1', color: '#64748b' }}>
+                      <Layers size={36} color="#94a3b8" style={{ margin: '0 auto 12px' }} />
+                      <div style={{ fontSize: 15, fontWeight: 600, color: '#475569' }}>No departments created for this company yet</div>
+                      <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>Departments help group employees under HODs with strict company isolation.</div>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/tasks/companies/${selectedCompanyId}?tab=departments`)}
+                        style={{ marginTop: 16, padding: '8px 16px', background: BRAND, color: '#fff', borderRadius: 8, border: 'none', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+                      >
+                        Create First Department
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+                      {companyDepartments.map((dept) => {
+                        const hod = dept.hodId || dept.hod;
+                        const deptUsers = Array.isArray(dept.users) ? dept.users : [];
+                        return (
+                          <div
+                            key={dept._id}
+                            style={{
+                              background: '#ffffff',
+                              borderRadius: 12,
+                              border: '1px solid #e2e8f0',
+                              padding: '16px 18px',
+                              boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 12
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{ width: 36, height: 36, borderRadius: 8, background: `${BRAND}15`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                  <Layers size={18} />
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
+                                    {dept.departmentName || dept.name}
+                                  </div>
+                                  <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', background: '#f1f5f9', padding: '1px 6px', borderRadius: 4, fontFamily: 'monospace' }}>
+                                    {dept.departmentCode || 'DEPT'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* HOD Info */}
+                            <div style={{ background: '#f8fafc', padding: '8px 12px', borderRadius: 8, border: '1px solid #f1f5f9' }}>
+                              <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                                Head of Department
+                              </div>
+                              {hod ? (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>{hod.name}</span>
+                                  <span style={{ fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '1px 5px', borderRadius: 4 }}>HOD</span>
+                                </div>
+                              ) : (
+                                <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>No HOD assigned</span>
+                              )}
+                            </div>
+
+                            {/* Assigned Members */}
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
+                                Team Members ({deptUsers.length})
+                              </div>
+                              {deptUsers.length === 0 ? (
+                                <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>No users assigned</span>
+                              ) : (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                  {deptUsers.slice(0, 6).map((u, i) => (
+                                    <span key={i} style={{ fontSize: 11, fontWeight: 600, color: '#1d4ed8', background: '#eff6ff', padding: '2px 6px', borderRadius: 5, border: '1px solid #dbeafe' }}>
+                                      {typeof u === 'object' ? (u.name || u.email) : 'User'}
+                                    </span>
+                                  ))}
+                                  {deptUsers.length > 6 && (
+                                    <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', background: '#f1f5f9', padding: '2px 6px', borderRadius: 5 }}>
+                                      +{deptUsers.length - 6} more
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* TAB 2: COMPANY USERS */}
               {activeTab === 'users' && (
                 <div>
@@ -1212,6 +1398,7 @@ export const CompanyManagement = () => {
                           <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase' }}>
                             <th style={{ padding: '12px 16px' }}>User</th>
                             <th style={{ padding: '12px 16px' }}>Role</th>
+                            <th style={{ padding: '12px 16px' }}>Departments</th>
                             <th style={{ padding: '12px 16px' }}>Mobile</th>
                             <th style={{ padding: '12px 16px' }}>Status</th>
                             <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
@@ -1221,7 +1408,14 @@ export const CompanyManagement = () => {
                           {companyUsers.map((u) => (
                             <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                               <td style={{ padding: '12px 16px' }}>
-                                <div style={{ fontWeight: 700, color: '#0f172a' }}>{u.name}</div>
+                                <div style={{ fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span>{u.name}</span>
+                                  {u.isHod && (
+                                    <span style={{ fontSize: 10, fontWeight: 700, background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '1px 5px', borderRadius: 4 }}>
+                                      HOD
+                                    </span>
+                                  )}
+                                </div>
                                 <div style={{ fontSize: 12, color: '#64748b' }}>{u.email}</div>
                               </td>
                               <td style={{ padding: '12px 16px' }}>
@@ -1236,6 +1430,23 @@ export const CompanyManagement = () => {
                                 }}>
                                   {u.role ? u.role.replace('_', ' ') : 'Employee'}
                                 </span>
+                              </td>
+                              <td style={{ padding: '12px 16px' }}>
+                                {(() => {
+                                  const assigned = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+                                    ? u.departmentIds
+                                    : (u.department ? [u.department] : []);
+                                  if (assigned.length === 0) return <span style={{ color: '#94a3b8' }}>—</span>;
+                                  return (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                      {assigned.map((d, i) => (
+                                        <span key={i} style={{ fontSize: 11, fontWeight: 600, background: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: 4 }}>
+                                          {d?.departmentName || d?.name || (typeof d === 'string' ? d : 'Dept')}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  );
+                                })()}
                               </td>
                               <td style={{ padding: '12px 16px', color: '#475569' }}>
                                 {u.mobile || '—'}
@@ -1665,6 +1876,164 @@ export const CompanyManagement = () => {
               </div>
 
 
+
+              
+                {/* SECTION 4: DATABASE CONFIGURATION (PER-COMPANY MONGODB) */}
+                <div style={{ background: '#f8fafc', padding: '16px', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 800, color: BRAND, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <Database size={15} />
+                      <span>4. Isolated Database Storage (MongoDB)</span>
+                    </div>
+                    <span style={{ fontSize: 11, color: '#64748b', background: '#ffffff', padding: '2px 8px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                      Per-Company Data Isolation
+                    </span>
+                  </div>
+
+                  <p style={{ fontSize: 11.5, color: '#64748b', margin: '0 0 12px' }}>
+                    Connect an external or isolated MongoDB database for this company. When specified, all company tasks, users, and audit records will be stored directly inside this database.
+                  </p>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                          MongoDB Connection URL (URI)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleTestMongoConnection}
+                          disabled={isTestingMongo || !companyForm.mongoDbUri}
+                          style={{
+                            padding: '3px 10px',
+                            borderRadius: 6,
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            color: BRAND,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: (isTestingMongo || !companyForm.mongoDbUri) ? 'not-allowed' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5
+                          }}
+                        >
+                          <RefreshCw size={11} className={isTestingMongo ? 'animate-spin' : ''} />
+                          <span>{isTestingMongo ? 'Testing...' : 'Test Connection'}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="mongodb+srv://user:password@cluster.mongodb.net/company_db"
+                        value={companyForm.mongoDbUri || ''}
+                        onChange={(e) => {
+                          setCompanyForm({ ...companyForm, mongoDbUri: e.target.value });
+                          if (mongoTestResult) setMongoTestResult(null);
+                        }}
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12.5, fontFamily: 'monospace' }}
+                      />
+                      {mongoTestResult && (
+                        <div style={{
+                          marginTop: 6,
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          backgroundColor: mongoTestResult.success ? '#ecfdf5' : '#fff1f2',
+                          color: mongoTestResult.success ? '#059669' : '#dc2626',
+                          border: mongoTestResult.success ? '1px solid #a7f3d0' : '1px solid #fecdd3',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6
+                        }}>
+                          {mongoTestResult.success ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                          <span>{mongoTestResult.message}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                          Database Name / Identifier
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. comp_nex_prod"
+                          value={companyForm.mongoDbDatabase || companyForm.mongoDbIdentifier || ''}
+                          onChange={(e) => setCompanyForm({ ...companyForm, mongoDbDatabase: e.target.value, mongoDbIdentifier: e.target.value })}
+                          style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                          Default Storage Fallback
+                        </label>
+                        <div style={{ padding: '8px 12px', borderRadius: 8, background: '#ffffff', border: '1px dashed #cbd5e1', fontSize: 12, color: '#64748b' }}>
+                          If URI empty, records use Primary System DB
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION 5: MEDIA & ATTACHMENTS (CLOUDINARY STORAGE - 3 FIELDS) */}
+                <div style={{ background: '#f8fafc', padding: '16px', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 800, color: BRAND, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <Cloud size={15} />
+                      <span>5. Media & Proof Storage (Cloudinary - 3 Fields)</span>
+                    </div>
+                    <span style={{ fontSize: 11, color: '#64748b', background: '#ffffff', padding: '2px 8px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                      Task Attachments & Camera Proofs
+                    </span>
+                  </div>
+
+                  <p style={{ fontSize: 11.5, color: '#64748b', margin: '0 0 12px' }}>
+                    Provide company-specific Cloudinary credentials to isolate task proof photos, camera captures, and documents. Leave blank to inherit master system storage.
+                  </p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                        Cloud Name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. acme-cloud"
+                        value={companyForm.cloudinaryCloudName || ''}
+                        onChange={(e) => setCompanyForm({ ...companyForm, cloudinaryCloudName: e.target.value })}
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                        API Key
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 123456789012345"
+                        value={companyForm.cloudinaryApiKey || ''}
+                        onChange={(e) => setCompanyForm({ ...companyForm, cloudinaryApiKey: e.target.value })}
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                        API Secret
+                      </label>
+                      <input
+                        type="password"
+                        placeholder={companyForm.cloudinaryApiKey ? '••••••••••••••••' : 'Enter API secret'}
+                        value={companyForm.cloudinaryApiSecret || ''}
+                        onChange={(e) => setCompanyForm({ ...companyForm, cloudinaryApiSecret: e.target.value })}
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                      />
+                    </div>
+                  </div>
+                </div>
 
               {/* Modal Buttons */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 10, borderTop: '1px solid #e2e8f0', paddingTop: 16 }}>

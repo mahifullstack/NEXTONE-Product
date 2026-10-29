@@ -1,14 +1,39 @@
 const dns = require('dns');
 
-// Fix for Windows / ISP DNS blocking MongoDB Atlas SRV records
-if (process.platform === 'win32' && !process.env.VERCEL) {
-  try {
-    dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
-    if (dns.setDefaultResultOrder) {
-      dns.setDefaultResultOrder('ipv4first');
-    }
-  } catch (e) { }
-}
+// Fix for Windows / ISP DNS blocking MongoDB Atlas SRV and host resolution
+try {
+  dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+  if (dns.setDefaultResultOrder) {
+    dns.setDefaultResultOrder('ipv4first');
+  }
+} catch (e) { }
+
+// Hook dns.lookup so that MongoDB Atlas shard connections resolve through 8.8.8.8 even when Windows getaddrinfo fails
+const originalLookup = dns.lookup;
+const atlasResolver = new dns.Resolver();
+try {
+  atlasResolver.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+} catch (e) { }
+
+dns.lookup = function (hostname, options, callback) {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  if (hostname && typeof hostname === 'string' && (hostname.includes('mongodb.net') || hostname.includes('cwpvxt8'))) {
+    atlasResolver.resolve4(hostname, (err, addresses) => {
+      if (!err && addresses && addresses.length > 0) {
+        if (options && options.all) {
+          return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+        }
+        return callback(null, addresses[0], 4);
+      }
+      return originalLookup.call(dns, hostname, options, callback);
+    });
+  } else {
+    return originalLookup.call(dns, hostname, options, callback);
+  }
+};
 
 const express = require('express');
 const path = require('path');
@@ -199,7 +224,7 @@ app.use(errorHandler);
 // Initialize Background Automation Cron Jobs (overdue scanner, recurring generator, 24h reminders)
 initCronJobs();
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 let server;
 
 // Start server if run directly

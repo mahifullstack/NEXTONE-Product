@@ -4,7 +4,7 @@ import {
   Bell, ChevronDown, ChevronRight,
   LogOut, Home, AlertTriangle, Clock, CheckCircle2,
   Shield, Check, Trash2, ExternalLink, Sparkles, X, Menu, Briefcase, Package,
-  Building2, Calendar, MapPin, Database, Cloud
+  Building2, Calendar, MapPin, Database, Cloud, Search
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { formatTime12 } from '../../utils/dataMappers.js';
@@ -35,8 +35,8 @@ const getRouteInfo = (pathname) => {
   if (pathname.includes('/tasks/companies')) return { title: 'Company Management', section: 'Enterprise' };
   if (pathname.includes('/tasks/task-list')) return { title: 'Daily Execution Checklist', section: 'Nextone Tasks' };
   if (pathname.includes('/tasks/users')) return { title: 'User Management', section: 'Administration' };
-  if (pathname.includes('/tasks/master-sheet')) return { title: 'Master Task Register', section: 'Niltone Tasks' };
-  if (pathname.includes('/tasks/doer-list')) return { title: 'Doer Directory', section: 'Niltone Tasks' };
+  if (pathname.includes('/tasks/master-sheet')) return { title: 'Master Task Register', section: 'Nexton Tasks' };
+  if (pathname.includes('/tasks/doer-list')) return { title: 'Doer Directory', section: 'Nexton Tasks' };
   if (pathname.includes('/tasks/dashboard')) return { title: 'Task Dashboard', section: 'Tasks' };
   if (pathname.includes('/tasks/my-tasks')) return { title: 'My Assigned Tasks', section: 'Tasks' };
   if (pathname.includes('/tasks/team')) return { title: 'Team Tasks & Roster', section: 'Tasks' };
@@ -78,7 +78,10 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
     markNotificationAsRead,
     markAllNotificationsAsRead,
     clearAllNotifications,
-    removeNotification
+    removeNotification,
+    activeCompanyContext,
+    clearCompanyContext,
+    openCompanySearchModal
   } = useTaskContext();
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -87,7 +90,7 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
   const [notifFilter, setNotifFilter] = useState('all'); // 'all' | 'alerts' | 'updates'
   const [dismissedTaskAlerts, setDismissedTaskAlerts] = useState(() => {
     try {
-      const saved = localStorage.getItem('niltone_dismissed_task_alerts');
+      const saved = localStorage.getItem('nexton_dismissed_task_alerts');
       return saved ? JSON.parse(saved) : [];
     } catch { return []; }
   });
@@ -313,15 +316,130 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
             <span style={{ fontSize: 11, color: BRAND, fontWeight: 650 }}>{route.title}</span>
           </div>
 
-          {/* Page Title */}
-          <h1 className="header-page-title" style={{
-            margin: 0, fontSize: 15, fontWeight: 700,
-            color: '#0f172a', letterSpacing: '-0.015em', lineHeight: 1.25,
-          }}>
-            {route.title}
-          </h1>
+          {/* Page Title & Active Company Pill */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h1 className="header-page-title" style={{
+              margin: 0, fontSize: 15, fontWeight: 700,
+              color: '#0f172a', letterSpacing: '-0.015em', lineHeight: 1.25,
+            }}>
+              {route.title}
+            </h1>
+
+            {activeCompanyContext && (
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '3px 8px 3px 10px',
+                borderRadius: 99,
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                color: '#1d4ed8',
+                fontSize: 11.5,
+                fontWeight: 650
+              }}>
+                <Building2 size={13} color="#2563eb" />
+                <span title={`Viewing workspace for ${activeCompanyContext.name}`}>
+                  {activeCompanyContext.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={openCompanySearchModal}
+                  title="Switch to another company workspace"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#2563eb',
+                    cursor: 'pointer',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textDecoration: 'underline',
+                    padding: '0 4px'
+                  }}
+                >
+                  Switch
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearCompanyContext();
+                    navigate('/tasks/companies');
+                  }}
+                  title="Exit company view (Return to Company Management)"
+                  style={{
+                    border: 'none',
+                    background: '#dbeafe',
+                    color: '#1e40af',
+                    cursor: 'pointer',
+                    borderRadius: '50%',
+                    width: 16,
+                    height: 16,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0,
+                    marginLeft: 2
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.background = '#fecaca'; e.currentTarget.style.color = '#dc2626'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = '#dbeafe'; e.currentTarget.style.color = '#1e40af'; }}
+                >
+                  <X size={10} strokeWidth={3} />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* ──────── CENTER: Super Admin Company Search Button ──────── */}
+      {isSuperAdmin && (
+        <div style={{ flex: 1, display: 'flex', justifyContent: 'center', padding: '0 16px' }}>
+          <button
+            type="button"
+            onClick={openCompanySearchModal}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '6px 16px',
+              borderRadius: 20,
+              border: '1.5px solid #cbd5e1',
+              backgroundColor: '#f8fafc',
+              color: '#334155',
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              transition: 'all 0.15s ease'
+            }}
+            onMouseEnter={e => {
+              e.currentTarget.style.borderColor = BRAND;
+              e.currentTarget.style.backgroundColor = '#ffffff';
+              e.currentTarget.style.boxShadow = '0 2px 8px rgba(46, 111, 160, 0.12)';
+            }}
+            onMouseLeave={e => {
+              e.currentTarget.style.borderColor = '#cbd5e1';
+              e.currentTarget.style.backgroundColor = '#f8fafc';
+              e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.04)';
+            }}
+            title="Search company workspace"
+          >
+            <Search size={14} color={BRAND} />
+            <span>Search Company Workspace...</span>
+            <kbd style={{
+              fontSize: 9.5,
+              fontWeight: 800,
+              padding: '2px 5px',
+              borderRadius: 4,
+              backgroundColor: '#e2e8f0',
+              color: '#64748b',
+              border: '1px solid #cbd5e1'
+            }}>
+              Ctrl + K
+            </kbd>
+          </button>
+        </div>
+      )}
 
       {/* ──────── RIGHT: Notification + Profile ──────── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
@@ -410,7 +528,7 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
                           markAllNotificationsAsRead();
                           const allIds = notificationsList.map(n => n.id);
                           setDismissedTaskAlerts(allIds);
-                          try { localStorage.setItem('niltone_dismissed_task_alerts', JSON.stringify(allIds)); } catch { }
+                          try { localStorage.setItem('nexton_dismissed_task_alerts', JSON.stringify(allIds)); } catch { }
                         }}
                         style={{
                           background: '#f8fafc', border: '1px solid #e2e8f0',
@@ -436,7 +554,7 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
                           const allIds = notificationsList.map(n => n.id);
                           setDismissedTaskAlerts(prev => {
                             const merged = Array.from(new Set([...prev, ...allIds])).slice(-500);
-                            try { localStorage.setItem('niltone_dismissed_task_alerts', JSON.stringify(merged)); } catch { }
+                            try { localStorage.setItem('nexton_dismissed_task_alerts', JSON.stringify(merged)); } catch { }
                             return merged;
                           });
                         }}
@@ -669,7 +787,7 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
                             }
                             setDismissedTaskAlerts(prev => {
                               const next = Array.from(new Set([...prev, item.id])).slice(-500);
-                              try { localStorage.setItem('niltone_dismissed_task_alerts', JSON.stringify(next)); } catch { }
+                              try { localStorage.setItem('nexton_dismissed_task_alerts', JSON.stringify(next)); } catch { }
                               return next;
                             });
                           }}

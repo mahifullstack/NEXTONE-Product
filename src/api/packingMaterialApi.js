@@ -1,5 +1,5 @@
 /**
- * NILTONE — Packing Material Inventory API Client
+ * NEXTON — Packing Material Inventory API Client
  * Fully aligned with backend (/api/packing-material-inventory) controller and models:
  * - Material Categories (CRUD)
  * - Packing Material Master (CRUD, lookup, live stock aggregates, deactivation)

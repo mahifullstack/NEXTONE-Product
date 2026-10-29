@@ -45,6 +45,7 @@ export function isJwtValid(token) {
  */
 export function getStoredToken() {
   const token = (
+    localStorage.getItem('nexton_token') ||
     localStorage.getItem('niltone_token') ||
     localStorage.getItem('token') ||
     localStorage.getItem('crm_token') ||
@@ -54,7 +55,9 @@ export function getStoredToken() {
   if (!isJwtValid(token)) {
     removeStoredToken();
     try {
+      localStorage.removeItem('nexton_task_user_v1');
       localStorage.removeItem('niltone_task_user_v1');
+      localStorage.removeItem('nexton_user');
       localStorage.removeItem('niltone_user');
     } catch { }
     return null;
@@ -64,15 +67,18 @@ export function getStoredToken() {
 
 export function setStoredToken(token) {
   if (token) {
+    localStorage.setItem('nexton_token', token);
     localStorage.setItem('niltone_token', token);
     localStorage.setItem('token', token);
   } else {
+    localStorage.removeItem('nexton_token');
     localStorage.removeItem('niltone_token');
     localStorage.removeItem('token');
   }
 }
 
 export function removeStoredToken() {
+  localStorage.removeItem('nexton_token');
   localStorage.removeItem('niltone_token');
   localStorage.removeItem('token');
   localStorage.removeItem('crm_token');
@@ -111,9 +117,19 @@ export async function apiRequest(endpoint, options = {}, isRetry = false) {
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
 
+  let activeCompanyId = null;
+  try {
+    const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+    if (rawComp) {
+      const parsedComp = JSON.parse(rawComp);
+      activeCompanyId = parsedComp._id || parsedComp.id || null;
+    }
+  } catch (e) { }
+
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(activeCompanyId ? { 'x-company-id': activeCompanyId } : {}),
     ...(options.headers || {})
   };
 
@@ -190,14 +206,20 @@ export const authApi = {
       method: 'POST'
     }).catch(() => ({})),
 
-  // Step 1: Forgot Password - Generate & Send OTP to Email/Mobile
+  // Step 1: Forgot Password - Generate & Send Real Reset Link to Email
   forgotPassword: (payload) =>
     apiRequest('/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
 
-  // Step 2: Verify Password Reset OTP
+  // Verify Reset Password Token
+  verifyResetToken: (token) =>
+    apiRequest(`/auth/verify-reset-token/${encodeURIComponent(token)}`, {
+      method: 'GET'
+    }),
+
+  // Step 2: Verify Password Reset OTP (optional fallback)
   verifyResetOtp: (payload) =>
     apiRequest('/auth/verify-reset-otp', {
       method: 'POST',
@@ -205,8 +227,8 @@ export const authApi = {
     }),
 
   // Step 3: Set New Password & Confirm Password
-  resetPassword: (payload) =>
-    apiRequest('/auth/reset-password', {
+  resetPassword: (payload, token = '') =>
+    apiRequest(token ? `/auth/reset-password/${encodeURIComponent(token)}` : '/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify(payload)
     })
@@ -218,12 +240,23 @@ export const authApi = {
 export const userApi = {
   getUsers: (params = {}) => {
     const cleanParams = {};
-    const allowed = ['role', 'isActive', 'search'];
+    const allowed = ['role', 'isActive', 'search', 'companyId', 'department', 'designation'];
     Object.keys(params).forEach((key) => {
       if (allowed.includes(key) && params[key] !== undefined && params[key] !== null && params[key] !== '') {
         cleanParams[key] = params[key];
       }
     });
+
+    if (!cleanParams.companyId) {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) cleanParams.companyId = parsed._id || parsed.id;
+        }
+      } catch (e) { }
+    }
+
     const query = new URLSearchParams(cleanParams).toString();
     return apiRequest(`/users${query ? `?${query}` : ''}`, { method: 'GET' });
   },
@@ -245,8 +278,19 @@ export const userApi = {
       permissions: Array.isArray(userData.permissions) ? userData.permissions : []
     };
 
-    if (userData.department && /^[0-9a-fA-F]{24}$/.test(String(userData.department))) {
-      payload.department = String(userData.department);
+    if (Array.isArray(userData.departmentIds) && userData.departmentIds.length > 0) {
+      payload.departmentIds = userData.departmentIds.map((d) => (d?._id || d?.id || d)).filter(Boolean);
+      payload.department = payload.departmentIds[0];
+    } else {
+      const deptId = userData.department?._id || userData.department?.id || userData.department;
+      if (deptId && /^[0-9a-fA-F]{24}$/.test(String(deptId))) {
+        payload.department = String(deptId);
+        payload.departmentIds = [String(deptId)];
+      }
+    }
+
+    if (userData.isHod !== undefined) {
+      payload.isHod = Boolean(userData.isHod);
     }
     if (userData.designation && /^[0-9a-fA-F]{24}$/.test(String(userData.designation))) {
       payload.designation = String(userData.designation);
@@ -254,6 +298,19 @@ export const userApi = {
 
     if (userData.reportingManager && /^[0-9a-fA-F]{24}$/.test(String(userData.reportingManager))) {
       payload.reportingManager = String(userData.reportingManager);
+    }
+    if (userData.mobile) {
+      payload.mobile = String(userData.mobile).trim();
+    }
+
+    if (!payload.company && !payload.companyId) {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) payload.company = parsed._id || parsed.id;
+        }
+      } catch (e) { }
     }
 
     return apiRequest('/users', {
@@ -275,8 +332,19 @@ export const userApi = {
       else payload.role = 'employee';
     }
     if (typeof userData.isActive === 'boolean') payload.isActive = userData.isActive;
-    if (userData.department !== undefined) {
-      payload.department = userData.department && /^[0-9a-fA-F]{24}$/.test(String(userData.department)) ? String(userData.department) : null;
+    if (Array.isArray(userData.departmentIds)) {
+      payload.departmentIds = userData.departmentIds.map((d) => (d?._id || d?.id || d)).filter(Boolean);
+      payload.department = payload.departmentIds.length > 0 ? payload.departmentIds[0] : null;
+    } else if (userData.department !== undefined) {
+      const deptId = userData.department?._id || userData.department?.id || userData.department;
+      payload.department = deptId && /^[0-9a-fA-F]{24}$/.test(String(deptId)) ? String(deptId) : null;
+      payload.departmentIds = payload.department ? [payload.department] : [];
+    }
+    if (userData.isHod !== undefined) {
+      payload.isHod = Boolean(userData.isHod);
+    }
+    if (userData.mobile !== undefined) {
+      payload.mobile = userData.mobile ? String(userData.mobile).trim() : null;
     }
     if (userData.designation !== undefined) {
       payload.designation = userData.designation && /^[0-9a-fA-F]{24}$/.test(String(userData.designation)) ? String(userData.designation) : null;
@@ -337,6 +405,17 @@ export const taskApi = {
         cleanParams[key] = params[key];
       }
     });
+
+    if (!cleanParams.companyId) {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) cleanParams.companyId = parsed._id || parsed.id;
+        }
+      } catch (e) { }
+    }
+
     const query = new URLSearchParams(cleanParams).toString();
     return apiRequest(`/tasks${query ? `?${query}` : ''}`, { method: 'GET' });
   },
@@ -348,21 +427,53 @@ export const taskApi = {
         cleanParams[key] = params[key];
       }
     });
+
+    if (!cleanParams.companyId) {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) cleanParams.companyId = parsed._id || parsed.id;
+        }
+      } catch (e) { }
+    }
+
     const query = new URLSearchParams(cleanParams).toString();
     return apiRequest(`/tasks/my-tasks${query ? `?${query}` : ''}`, { method: 'GET' });
   },
 
-  getDashboard: () =>
-    apiRequest('/tasks/dashboard', { method: 'GET' }),
+  getDashboard: (params = {}) => {
+    let companyQuery = '';
+    try {
+      const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+      if (rawComp) {
+        const parsed = JSON.parse(rawComp);
+        const cId = parsed._id || parsed.id;
+        if (cId) companyQuery = `?companyId=${cId}`;
+      }
+    } catch (e) { }
+    return apiRequest(`/tasks/dashboard${companyQuery}`, { method: 'GET' });
+  },
 
   getTaskById: (id) =>
     apiRequest(`/tasks/${id}`, { method: 'GET' }),
 
-  createTask: (taskData) =>
-    apiRequest('/tasks', {
+  createTask: (taskData) => {
+    const payload = { ...taskData };
+    if (!payload.company && !payload.companyId) {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) payload.company = parsed._id || parsed.id;
+        }
+      } catch (e) { }
+    }
+    return apiRequest('/tasks', {
       method: 'POST',
-      body: JSON.stringify(taskData)
-    }),
+      body: JSON.stringify(payload)
+    });
+  },
 
   updateTask: (id, taskData) =>
     apiRequest(`/tasks/${id}`, {
@@ -961,11 +1072,19 @@ export const companyApi = {
     return apiRequest(`/companies/${id}/tasks${qs ? `?${qs}` : ''}`);
   },
   getCompanyReports: (id) => apiRequest(`/companies/${id}/reports`),
+  getCompanyDepartments: (id) => apiRequest(`/companies/${id}/departments`),
+  createCompanyDepartment: (id, deptData) =>
+    apiRequest(`/companies/${id}/departments`, {
+      method: 'POST',
+      body: JSON.stringify(deptData),
+    }),
+  getCompanyHods: (id) => apiRequest(`/companies/${id}/hods`),
   testMongoConnection: (mongoDbUri) =>
     apiRequest('/companies/test-db', {
       method: 'POST',
       body: JSON.stringify({ mongoDbUri }),
     }),
+  getPublicInfo: (identifier) => apiRequest(`/companies/public/${encodeURIComponent(identifier)}`),
 };
 
 export default {

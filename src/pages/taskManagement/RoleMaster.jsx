@@ -155,12 +155,12 @@ export const RoleMaster = ({ embedded = false }) => {
   // System Settings State & Persistence
   const [sysSettings, setSysSettings] = useState(() => {
     try {
-      const saved = localStorage.getItem('niltone_system_settings');
+      const saved = localStorage.getItem('nexton_system_settings');
       if (saved) return JSON.parse(saved);
     } catch (e) { }
     return {
-      companyName: 'Niltone Enterprise Solutions',
-      supportEmail: 'admin@niltone.com',
+      companyName: 'Nexton Enterprise Solutions',
+      supportEmail: 'admin@nexton.com',
       timezone: 'Asia/Kolkata (IST +5:30)',
       currency: 'INR (₹)',
       defaultTaskPriority: 'Medium',
@@ -179,7 +179,7 @@ export const RoleMaster = ({ embedded = false }) => {
 
   const handleSaveSysSettings = () => {
     try {
-      localStorage.setItem('niltone_system_settings', JSON.stringify(sysSettings));
+      localStorage.setItem('nexton_system_settings', JSON.stringify(sysSettings));
       addToast('System & Task Settings saved successfully!', 'success');
     } catch (e) {
       addToast('Failed to save settings: ' + e.message, 'error');
@@ -478,17 +478,26 @@ export const RoleMaster = ({ embedded = false }) => {
     setDeptForm({
       departmentName: '',
       departmentCode: '',
-      description: ''
+      description: '',
+      hodId: '',
+      userIds: []
     });
     setShowDeptModal(true);
   };
 
   const handleOpenEditDept = (dept) => {
     setEditingDept(dept);
+    const assignedUserIds = Array.isArray(dept.users)
+      ? dept.users.map(u => (u?._id || u?.id || u).toString())
+      : [];
+    const hod = dept.hodId?._id || dept.hodId?.id || dept.hod?._id || dept.hod?.id || (typeof dept.hodId === 'string' ? dept.hodId : (typeof dept.hod === 'string' ? dept.hod : ''));
+
     setDeptForm({
-      departmentName: dept.departmentName || '',
+      departmentName: dept.departmentName || dept.name || '',
       departmentCode: dept.departmentCode || '',
-      description: dept.description || ''
+      description: dept.description || '',
+      hodId: hod ? hod.toString() : '',
+      userIds: assignedUserIds
     });
     setShowDeptModal(true);
   };
@@ -502,11 +511,21 @@ export const RoleMaster = ({ embedded = false }) => {
 
     setIsSubmitting(true);
     try {
+      const payload = {
+        ...deptForm,
+        name: deptForm.departmentName.trim(),
+        departmentName: deptForm.departmentName.trim(),
+        departmentCode: deptForm.departmentCode.trim().toUpperCase(),
+        hodId: deptForm.hodId || null,
+        users: deptForm.userIds || [],
+        userIds: deptForm.userIds || []
+      };
+
       let savedDept = null;
       if (editingDept) {
-        await updateDepartment(editingDept._id || editingDept.id, deptForm);
+        await updateDepartment(editingDept._id || editingDept.id, payload);
       } else {
-        savedDept = await createDepartment(deptForm);
+        savedDept = await createDepartment(payload);
         if (savedDept?.data) {
           const newDeptId = savedDept.data._id || savedDept.data.id;
           if (showCredModal) {
@@ -1110,7 +1129,7 @@ export const RoleMaster = ({ embedded = false }) => {
           };
           if (setCurrentUser) setCurrentUser(updatedCurrentUser);
           try {
-            localStorage.setItem('niltone_task_user_v1', JSON.stringify(updatedCurrentUser));
+            localStorage.setItem('nexton_task_user_v1', JSON.stringify(updatedCurrentUser));
             localStorage.setItem('crm_current_user', JSON.stringify(updatedCurrentUser));
           } catch (e) { }
         }
@@ -2343,7 +2362,7 @@ export const RoleMaster = ({ embedded = false }) => {
                             const payload = { ...matrixPerms, scope: matrixScope };
                             if (matrixTargetType === 'role') {
                               if (setAllRolePermissions) setAllRolePermissions(matrixTargetId, payload);
-                              else localStorage.setItem(`niltone_role_perms_${matrixTargetId}`, JSON.stringify(payload));
+                              else localStorage.setItem(`nexton_role_perms_${matrixTargetId}`, JSON.stringify(payload));
                               addToast('Role permissions saved successfully!', 'success');
                             } else if (matrixTargetType === 'desig') {
                               if (setAllDesignationPermissions) setAllDesignationPermissions(matrixTargetId, payload);
@@ -5099,12 +5118,83 @@ export const RoleMaster = ({ embedded = false }) => {
                   Description
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={deptForm.description}
                   onChange={e => setDeptForm(p => ({ ...p, description: e.target.value }))}
                   placeholder="Enter description..."
                   style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', fontSize: 12.5, border: '1px solid #cbd5e1', borderRadius: 7, resize: 'none' }}
                 />
+              </div>
+
+              {/* Head of Department (HOD) */}
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                  Department Head (HOD)
+                </label>
+                <select
+                  value={deptForm.hodId || ''}
+                  onChange={e => setDeptForm(p => ({ ...p, hodId: e.target.value }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', fontSize: 13, border: '1px solid #cbd5e1', borderRadius: 7, backgroundColor: '#ffffff' }}
+                >
+                  <option value="">-- No HOD Assigned --</option>
+                  {users.map(u => (
+                    <option key={u._id || u.id} value={u._id || u.id}>
+                      {u.name} ({u.email}) {u.isHod ? '★ Existing HOD' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Multi-User Selection (Department ↔ User Many-to-Many) */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                    Assign Users ({deptForm.userIds?.length || 0} selected)
+                  </label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => setDeptForm(p => ({ ...p, userIds: users.map(u => (u._id || u.id).toString()) }))}
+                      style={{ background: 'none', border: 'none', color: BRAND, fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                    >
+                      All
+                    </button>
+                    <span style={{ color: '#cbd5e1' }}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setDeptForm(p => ({ ...p, userIds: [] }))}
+                      style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 11, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <div style={{ maxHeight: 120, overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 7, padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 3, backgroundColor: '#f8fafc' }}>
+                  {users.length === 0 ? (
+                    <div style={{ padding: 6, fontSize: 11, color: '#94a3b8', textAlign: 'center' }}>No users found</div>
+                  ) : (
+                    users.map(u => {
+                      const uId = (u._id || u.id).toString();
+                      const isChecked = (deptForm.userIds || []).map(id => id.toString()).includes(uId);
+                      return (
+                        <label key={uId} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 6px', borderRadius: 5, backgroundColor: isChecked ? '#eff6ff' : '#ffffff', border: `1px solid ${isChecked ? '#bfdbfe' : '#e2e8f0'}`, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              const cur = (deptForm.userIds || []).map(id => id.toString());
+                              const updated = isChecked ? cur.filter(id => id !== uId) : [...cur, uId];
+                              setDeptForm(p => ({ ...p, userIds: updated }));
+                            }}
+                            style={{ accentColor: BRAND }}
+                          />
+                          <span style={{ fontSize: 12, fontWeight: 600, color: '#0f172a' }}>{u.name}</span>
+                          <span style={{ fontSize: 11, color: '#64748b', marginLeft: 'auto' }}>{u.email}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>

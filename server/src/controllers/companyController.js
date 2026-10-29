@@ -1,7 +1,14 @@
 const Company = require('../models/Company');
 const User = require('../models/User');
 const Task = require('../models/Task');
-const { testMongoConnection, withTenantContext } = require('../config/tenantManager');
+const Department = require('../models/Department');
+const {
+  testMongoConnection,
+  withTenantContext,
+  syncCompanyToTenantDb,
+  syncUserToTenantDb,
+  deleteUserFromTenantDb,
+} = require('../config/tenantManager');
 
 /**
  * Helper to compute validity status and days remaining
@@ -243,6 +250,17 @@ const createCompany = async (req, res, next) => {
     const cleanEmail = finalEmail;
     const cleanMobile = finalMobile;
 
+    // Validate tenant MongoDB URI if provided
+    if (mongoDbUri && mongoDbUri.trim()) {
+      const testResult = await testMongoConnection(mongoDbUri.trim());
+      if (!testResult.success) {
+        return res.status(400).json({
+          success: false,
+          message: `Tenant Database Connection Failed: ${testResult.message}. Please verify the MongoDB URL and ensure network access.`,
+        });
+      }
+    }
+
     // Check duplicate company email
     const existingCompany = await Company.findOne({
       $or: [{ email: cleanEmail }, { mobile: cleanMobile }],
@@ -293,6 +311,9 @@ const createCompany = async (req, res, next) => {
       cloudinaryCloudName: cloudinaryCloudName?.trim() || '',
       cloudinaryApiKey: cloudinaryApiKey?.trim() || '',
       cloudinaryApiSecret: cloudinaryApiSecret?.trim() || '',
+      customDomain: req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '',
+      cloudflareDnsRecordId: req.body.cloudflareDnsRecordId?.trim() || '',
+      companyLink: req.body.customDomain ? `https://${req.body.customDomain.trim().toLowerCase()}` : `${process.env.FRONTEND_URL || 'http://localhost:5173'}/?company=${cleanEmail}`,
       allowCompanyUserCreation: req.body.allowCompanyUserCreation !== undefined ? Boolean(req.body.allowCompanyUserCreation) : false,
     });
 
@@ -328,6 +349,17 @@ const createCompany = async (req, res, next) => {
     // Link admin user to company
     company.adminUser = adminUser._id;
     await company.save();
+
+    // 3. Immediately store and initialize this company & admin user directly inside the custom Tenant Database
+    if (company.mongoDbUri && company.mongoDbUri.trim()) {
+      try {
+        await syncCompanyToTenantDb(company, password, company.mongoDbUri);
+        await syncUserToTenantDb(adminUser, password, company.mongoDbUri);
+        console.log(`[CreateCompany] Tenant database initialized for "${company.name}"`);
+      } catch (tenantSyncErr) {
+        console.error(`[CreateCompany] Tenant database sync note:`, tenantSyncErr.message);
+      }
+    }
 
 
 
@@ -450,6 +482,18 @@ const updateCompany = async (req, res, next) => {
         }
         company.email = cleanEmail;
       }
+      if (req.body.customDomain !== undefined) {
+        company.customDomain = req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '';
+        company.companyLink = company.customDomain
+          ? `https://${company.customDomain}`
+          : `${process.env.FRONTEND_URL || 'http://localhost:5173'}/?company=${company.companyCode || company._id}`;
+      }
+      if (req.body.cloudflareDnsRecordId !== undefined) {
+        company.cloudflareDnsRecordId = req.body.cloudflareDnsRecordId?.trim() || '';
+      }
+      if (req.body.companyLink !== undefined && !company.customDomain) {
+        company.companyLink = req.body.companyLink?.trim() || '';
+      }
     }
 
     await company.save();
@@ -475,6 +519,7 @@ const updateCompany = async (req, res, next) => {
         isActive: company.isActive,
         mongoDbIdentifier: company.mongoDbIdentifier,
         cloudinaryCloudName: company.cloudinaryCloudName,
+        allowCompanyUserCreation: company.allowCompanyUserCreation,
         validityStatus,
         daysRemaining,
       },
@@ -625,26 +670,44 @@ const getCompanyUsers = async (req, res, next) => {
     const companyRec = await Company.findById(id).select('adminUser email mongoDbUri name');
     const userQuery = {
       company: id,
-      isCompanyAccount: { $ne: true },
     };
-    if (companyRec?.adminUser) userQuery._id = { $ne: companyRec.adminUser };
-    if (companyRec?.email) userQuery.email = { $ne: companyRec.email.toLowerCase() };
+    if (req.query.excludeCompanyAccount === 'true') {
+      userQuery.isCompanyAccount = { $ne: true };
+      if (companyRec?.adminUser) userQuery._id = { $ne: companyRec.adminUser };
+      if (companyRec?.email) userQuery.email = { $ne: companyRec.email.toLowerCase() };
+    }
 
     const executeUserQuery = async () => {
       return await User.find(userQuery)
         .select('-password')
         .populate('reportingManager', 'name email role')
-        .populate('department', 'departmentName departmentCode')
+        .populate('department', 'departmentName name departmentCode')
+        .populate('departmentIds', 'departmentName name departmentCode')
         .populate('designation', 'designationName designationCode level')
         .sort({ createdAt: -1 });
     };
 
-    const users = await executeUserQuery();
+    let users;
+    if (companyRec?.mongoDbUri) {
+      users = await withTenantContext(companyRec, executeUserQuery);
+      // Auto-sync fallback: If tenant DB has no users yet, replicate master users into tenant DB
+      if (!users || users.length === 0) {
+        const masterUsers = await executeUserQuery();
+        if (masterUsers && masterUsers.length > 0) {
+          for (const u of masterUsers) {
+            await syncUserToTenantDb(u, null, companyRec.mongoDbUri);
+          }
+          users = await withTenantContext(companyRec, executeUserQuery);
+        }
+      }
+    } else {
+      users = await executeUserQuery();
+    }
 
     res.json({
       success: true,
-      count: users.length,
-      data: users,
+      count: (users || []).length,
+      data: users || [],
     });
   } catch (error) {
     next(error);
@@ -683,7 +746,18 @@ const createCompanyUser = async (req, res, next) => {
       }
     }
 
-    const { name, email, mobile, password, role = 'sales_executive', isActive = true, permissions = [] } = req.body;
+    const {
+      name,
+      email,
+      mobile,
+      password,
+      role = 'sales_executive',
+      isActive = true,
+      permissions = [],
+      department,
+      departmentIds,
+      isHod = false,
+    } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: 'User name is required' });
@@ -714,6 +788,32 @@ const createCompanyUser = async (req, res, next) => {
       }
     }
 
+    // Validate departmentIds with Company Isolation
+    const rawDeptIds = Array.isArray(departmentIds)
+      ? departmentIds
+      : (department ? [department] : []);
+    const cleanDeptIds = [];
+    const mongoose = require('mongoose');
+    for (const d of rawDeptIds) {
+      const dId = d?._id || d?.id || d;
+      if (dId && mongoose.Types.ObjectId.isValid(dId)) {
+        cleanDeptIds.push(new mongoose.Types.ObjectId(dId));
+      }
+    }
+
+    if (cleanDeptIds.length > 0) {
+      const depts = await Department.find({ _id: { $in: cleanDeptIds } });
+      const invalidDept = depts.find(
+        (d) => (d.company || d.companyId) && (d.company || d.companyId).toString() !== company._id.toString()
+      );
+      if (invalidDept) {
+        return res.status(400).json({
+          success: false,
+          message: `Cross-company assignment forbidden: Department "${invalidDept.departmentName || invalidDept.name}" belongs to another company`,
+        });
+      }
+    }
+
     const isSuperAdmin = req.user.role === 'super_admin';
     // If Super Admin adds user -> directly Approved and Active
     // If Company Admin adds user -> Pending Approval and Inactive until Super Admin approves
@@ -728,10 +828,33 @@ const createCompanyUser = async (req, res, next) => {
       password,
       role: targetRole,
       company: company._id,
+      department: cleanDeptIds.length > 0 ? cleanDeptIds[0] : (department || null),
+      departmentIds: cleanDeptIds,
+      isHod: Boolean(isHod),
       isActive: activeState,
       approvalStatus: approvalStatus,
+      validFrom: req.body.validFrom ? new Date(req.body.validFrom) : null,
+      validUntil: req.body.validUntil ? new Date(req.body.validUntil) : null,
       permissions: Array.isArray(permissions) ? permissions : ['view_task', 'change_status', 'complete_task'],
     });
+
+    // Many-to-Many Sync: Link user to departments without duplicating user account
+    if (cleanDeptIds.length > 0) {
+      await Department.updateMany(
+        { _id: { $in: cleanDeptIds } },
+        { $addToSet: { users: newUser._id } }
+      );
+    }
+
+    // Replicate and store user directly in the company's custom Tenant Database
+    if (company.mongoDbUri) {
+      try {
+        await syncUserToTenantDb(newUser, password, company.mongoDbUri);
+        console.log(`[CreateCompanyUser] Replicated user "${newUser.email}" to tenant database`);
+      } catch (syncErr) {
+        console.error('[CreateCompanyUser] Tenant database sync note:', syncErr.message);
+      }
+    }
 
     // If added by Company Admin, also create a RegistrationRequest for Super Admin approval queue
     if (!isSuperAdmin) {
@@ -764,11 +887,253 @@ const createCompanyUser = async (req, res, next) => {
         mobile: newUser.mobile,
         role: newUser.role,
         company: company._id,
+        department: newUser.department,
+        departmentIds: newUser.departmentIds,
+        isHod: newUser.isHod,
         isActive: newUser.isActive,
         approvalStatus: newUser.approvalStatus,
         permissions: newUser.permissions,
         createdAt: newUser.createdAt,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get all departments of a specific company
+ * @route   GET /api/companies/:id/departments
+ * @access  Private
+ */
+const getCompanyDepartments = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (req.user?.role !== 'super_admin') {
+      const userCompId = req.user.company?._id?.toString() || req.user.company?.toString();
+      if (!userCompId || userCompId !== id) {
+        return res.status(403).json({ success: false, message: 'Access denied: You can only view your own company departments.' });
+      }
+    }
+
+    const company = await Company.findById(id);
+    if (!company) {
+      return res.status(404).json({ success: false, message: 'Company not found' });
+    }
+
+    const departments = await Department.find({
+      $or: [{ company: id }, { companyId: id }],
+    })
+      .populate('hodId', 'name email role mobile isHod')
+      .populate('hod', 'name email role mobile isHod')
+      .populate('users', 'name email role mobile isHod departmentIds')
+      .sort({ departmentName: 1 });
+
+    const departmentsWithCounts = await Promise.all(
+      departments.map(async (dept) => {
+        const userCount = await User.countDocuments({
+          $or: [
+            { department: dept._id },
+            { departmentIds: dept._id },
+            { _id: { $in: dept.users || [] } },
+          ],
+          company: id,
+          isCompanyAccount: { $ne: true },
+        });
+
+        return {
+          ...dept.toObject(),
+          userCount: Math.max(userCount, (dept.users || []).length),
+        };
+      })
+    );
+
+    res.json({
+      success: true,
+      count: departmentsWithCounts.length,
+      data: departmentsWithCounts,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Create a department inside a company
+ * @route   POST /api/companies/:id/departments
+ * @access  Private (Super Admin or Company Admin)
+ */
+const createCompanyDepartment = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const company = await Company.findById(id);
+    if (!company) {
+      return res.status(404).json({ success: false, message: 'Company not found' });
+    }
+
+    if (req.user.role !== 'super_admin') {
+      const userCompId = req.user.company?._id?.toString() || req.user.company?.toString();
+      if (!userCompId || userCompId !== id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: You can only manage departments in your own company.',
+        });
+      }
+    }
+
+    const {
+      departmentName,
+      name,
+      departmentCode,
+      description,
+      isActive,
+      hodId,
+      hod,
+      users,
+      userIds,
+    } = req.body;
+
+    const rawName = departmentName || name;
+    if (!rawName || !rawName.trim()) {
+      return res.status(400).json({ success: false, message: 'Department name is required' });
+    }
+
+    const cleanName = rawName.trim();
+
+    // Check duplicate name in this company
+    const duplicate = await Department.findOne({
+      $or: [
+        { departmentName: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+        { name: { $regex: new RegExp(`^${cleanName}$`, 'i') } },
+      ],
+      $and: [{ $or: [{ company: id }, { companyId: id }] }],
+    });
+
+    if (duplicate) {
+      return res.status(400).json({
+        success: false,
+        message: `Department with name '${cleanName}' already exists in this company`,
+      });
+    }
+
+    let targetHodId = hodId || hod || null;
+    if (targetHodId) {
+      const hodUser = await User.findById(targetHodId);
+      if (!hodUser) {
+        return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
+      }
+      if (hodUser.company && hodUser.company.toString() !== id.toString()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cross-company assignment forbidden: HOD must belong to the same company',
+        });
+      }
+      if (!hodUser.isHod) {
+        hodUser.isHod = true;
+        await hodUser.save();
+      }
+    }
+
+    const rawUsers = Array.isArray(users) ? users : (Array.isArray(userIds) ? userIds : []);
+    const mongoose = require('mongoose');
+    const cleanUserIds = [];
+    for (const u of rawUsers) {
+      const uId = u?._id || u?.id || u;
+      if (uId && mongoose.Types.ObjectId.isValid(uId)) {
+        cleanUserIds.push(new mongoose.Types.ObjectId(uId));
+      }
+    }
+
+    if (cleanUserIds.length > 0) {
+      const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
+      const invalidUser = userDocs.find(
+        (u) => u.company && u.company.toString() !== id.toString()
+      );
+      if (invalidUser) {
+        return res.status(400).json({
+          success: false,
+          message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
+        });
+      }
+    }
+
+    const department = await Department.create({
+      company: company._id,
+      companyId: company._id,
+      departmentName: cleanName,
+      name: cleanName,
+      departmentCode: departmentCode ? departmentCode.trim().toUpperCase() : undefined,
+      description: description ? description.trim() : '',
+      isActive: isActive !== undefined ? Boolean(isActive) : true,
+      hodId: targetHodId,
+      hod: targetHodId,
+      users: cleanUserIds,
+    });
+
+    // Many-to-Many Sync
+    if (cleanUserIds.length > 0) {
+      await User.updateMany(
+        { _id: { $in: cleanUserIds } },
+        { $addToSet: { departmentIds: department._id } }
+      );
+      const assignedUsers = await User.find({ _id: { $in: cleanUserIds }, department: null });
+      for (const u of assignedUsers) {
+        u.department = department._id;
+        await u.save();
+      }
+    }
+
+    // Tenant DB Sync
+    try {
+      const { syncDepartmentToTenantDb } = require('../config/tenantManager');
+      await syncDepartmentToTenantDb(department, company);
+    } catch (errSync) {
+      console.warn('[Department] Tenant DB sync notice:', errSync.message);
+    }
+
+    await department.populate([
+      { path: 'hodId', select: 'name email role mobile isHod' },
+      { path: 'users', select: 'name email role mobile isHod departmentIds' },
+    ]);
+
+    res.status(201).json({
+      success: true,
+      message: `Department '${cleanName}' created successfully in '${company.name}'`,
+      data: department,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get eligible HOD users for a specific company
+ * @route   GET /api/companies/:id/hods
+ * @access  Private
+ */
+const getCompanyHods = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (req.user?.role !== 'super_admin') {
+      const userCompId = req.user.company?._id?.toString() || req.user.company?.toString();
+      if (!userCompId || userCompId !== id) {
+        return res.status(403).json({ success: false, message: 'Access denied: You can only view your own company HODs.' });
+      }
+    }
+
+    const hodUsers = await User.find({
+      company: id,
+      isCompanyAccount: { $ne: true },
+      isActive: true,
+    })
+      .select('name email role mobile isHod department departmentIds')
+      .populate('department', 'departmentName name departmentCode')
+      .sort({ isHod: -1, name: 1 });
+
+    res.json({
+      success: true,
+      count: hodUsers.length,
+      data: hodUsers,
     });
   } catch (error) {
     next(error);
@@ -794,11 +1159,17 @@ const getCompanyTasks = async (req, res, next) => {
     const companyRec = await Company.findById(id).select('mongoDbUri name');
 
     const executeTaskQuery = async () => {
-      return await Task.find({ company: id })
+      const companyUserIds = await User.find({ company: id }).distinct('_id');
+      return await Task.find({
+        $or: [
+          { company: id },
+          { assignedTo: { $in: companyUserIds } }
+        ]
+      })
         .populate('assignedTo', 'name email role')
         .populate('assignedBy', 'name email role')
         .sort({ createdAt: -1 })
-        .limit(300);
+        .limit(500);
     };
 
     const tasks = await executeTaskQuery();
@@ -829,8 +1200,14 @@ const getCompanyReports = async (req, res, next) => {
       });
     }
 
+    const companyUserIds = await User.find({ company: id }).distinct('_id');
     const [tasks, users] = await Promise.all([
-      Task.find({ company: id }).lean(),
+      Task.find({
+        $or: [
+          { company: id },
+          { assignedTo: { $in: companyUserIds } }
+        ]
+      }).lean(),
       User.find({ company: id }).select('name email role isActive').lean(),
     ]);
 
@@ -957,6 +1334,16 @@ const approveCompanyUser = async (req, res, next) => {
     user.isActive = true;
     await user.save();
 
+    // Replicate approval status to company's Tenant Database
+    try {
+      const comp = await Company.findById(id).select('mongoDbUri');
+      if (comp?.mongoDbUri) {
+        await syncUserToTenantDb(user, null, comp.mongoDbUri);
+      }
+    } catch (e) {
+      console.warn('[ApproveUser] Tenant DB sync note:', e.message);
+    }
+
     // Also mark any corresponding registration request as Approved
     try {
       const RegistrationRequest = require('../models/RegistrationRequest');
@@ -1006,6 +1393,16 @@ const rejectCompanyUser = async (req, res, next) => {
     user.isActive = false;
     await user.save();
 
+    // Replicate rejection status to company's Tenant Database
+    try {
+      const comp = await Company.findById(id).select('mongoDbUri');
+      if (comp?.mongoDbUri) {
+        await syncUserToTenantDb(user, null, comp.mongoDbUri);
+      }
+    } catch (e) {
+      console.warn('[RejectUser] Tenant DB sync note:', e.message);
+    }
+
     try {
       const RegistrationRequest = require('../models/RegistrationRequest');
       await RegistrationRequest.updateMany(
@@ -1033,6 +1430,58 @@ const rejectCompanyUser = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Get public company portal branding & status by companyCode, ID, or custom domain
+ * @route   GET /api/companies/public/:identifier
+ * @access  Public
+ */
+const getCompanyPublicInfo = async (req, res, next) => {
+  try {
+    const { identifier } = req.params;
+    const mongoose = require('mongoose');
+    const isObjectId = mongoose.Types.ObjectId.isValid(identifier);
+
+    const query = {
+      isDeleted: { $ne: true },
+      $or: [
+        ...(isObjectId ? [{ _id: identifier }] : []),
+        { companyCode: identifier.toUpperCase() },
+        { email: identifier.toLowerCase() },
+        { customDomain: identifier.toLowerCase() },
+      ],
+    };
+
+    const company = await Company.findOne(query).select(
+      'name companyCode email mobile city state country startDate endDate status isActive customDomain companyLink'
+    );
+
+    if (!company) {
+      return res.status(404).json({
+        success: false,
+        message: 'Company portal not found',
+      });
+    }
+
+    const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
+
+    res.json({
+      success: true,
+      data: {
+        _id: company._id,
+        name: company.name,
+        companyCode: company.companyCode,
+        customDomain: company.customDomain,
+        companyLink: company.companyLink,
+        isActive: company.isActive,
+        validityStatus,
+        daysRemaining,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getCompanies,
   getCompanyById,
@@ -1048,4 +1497,8 @@ module.exports = {
   getCompanyTasks,
   getCompanyReports,
   testDbConnection,
+  getCompanyDepartments,
+  createCompanyDepartment,
+  getCompanyHods,
+  getCompanyPublicInfo,
 };

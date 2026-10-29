@@ -1,4 +1,4 @@
-// Centralized Role-Based Access Control (RBAC) System for Niltone Enterprise
+// Centralized Role-Based Access Control (RBAC) System for Nexton Enterprise
 // Shared across Task Management, CRM System, ERP System, and Administration modules.
 
 export const PERMISSION_MODULES = {

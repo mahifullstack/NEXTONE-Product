@@ -172,8 +172,11 @@ export const CreateTask = () => {
   const currentId = currentUser?.id || currentUser?._id;
 
   const assignableUsers = useMemo(() => {
-    const all = (users && users.length > 0) ? users : USERS;
-    if (isAdmin) return all;
+    let all = (users && users.length > 0) ? users : [];
+    if (all.length === 0 && currentUser) {
+      all = [currentUser];
+    }
+    if (isAdmin) return all.length > 0 ? all : (currentUser ? [currentUser] : []);
     if (isManager) {
       return all.filter(u => {
         const uId = u.id || u._id;

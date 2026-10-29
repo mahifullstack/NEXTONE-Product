@@ -41,6 +41,18 @@ const userSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    departmentIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Department',
+        index: true,
+      },
+    ],
+    isHod: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     designation: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Designation',
@@ -86,6 +98,15 @@ const userSchema = new mongoose.Schema(
       default: 'Pending Approval',
       index: true,
     },
+    validFrom: {
+      type: Date,
+      default: null,
+    },
+    validUntil: {
+      type: Date,
+      default: null,
+      index: true,
+    },
     resetPasswordOtp: {
       type: String,
       default: null,
@@ -101,11 +122,38 @@ const userSchema = new mongoose.Schema(
       default: false,
       select: false,
     },
+    resetPasswordToken: {
+      type: String,
+      default: null,
+      select: false,
+      index: true,
+    },
+    resetPasswordExpire: {
+      type: Date,
+      default: null,
+      select: false,
+    },
   },
   {
     timestamps: true,
   }
 );
+
+// Keep department and departmentIds synchronized
+userSchema.pre('save', function (next) {
+  if (Array.isArray(this.departmentIds) && this.departmentIds.length > 0) {
+    const deptStr = this.department ? this.department.toString() : null;
+    const exists = this.departmentIds.some(d => (d?._id ? d._id.toString() : d.toString()) === deptStr);
+    if (!this.department || !exists) {
+      this.department = this.departmentIds[0];
+    }
+  } else if (this.department && (!this.departmentIds || this.departmentIds.length === 0)) {
+    this.departmentIds = [this.department];
+  } else if (Array.isArray(this.departmentIds) && this.departmentIds.length === 0) {
+    this.department = null;
+  }
+  next();
+});
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {
@@ -120,6 +168,21 @@ userSchema.pre('save', async function (next) {
 // Compare password helper
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
+};
+
+// Generate and hash secure random reset token (valid 30 minutes)
+userSchema.methods.getResetPasswordToken = function () {
+  const crypto = require('crypto');
+  const resetToken = crypto.randomBytes(32).toString('hex');
+
+  this.resetPasswordToken = crypto
+    .createHash('sha256')
+    .update(resetToken)
+    .digest('hex');
+
+  this.resetPasswordExpire = Date.now() + 30 * 60 * 1000; // 30 minutes
+
+  return resetToken;
 };
 
 // Generate and hash 6-digit numeric OTP for password reset (valid 10 minutes)

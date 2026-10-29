@@ -32,11 +32,11 @@ const customerSchemas = {
       fileUrl: {
         type: 'string',
         example:
-          'https://res.cloudinary.com/djn7ivlo7/image/upload/v1789366229/niltone/customer-docs/GST_1789366229.pdf',
+          'https://res.cloudinary.com/djn7ivlo7/image/upload/v1789366229/nexton/customer-docs/GST_1789366229.pdf',
       },
       fileType: { type: 'string', example: 'application/pdf' },
       fileSize: { type: 'number', example: 45020 },
-      publicId: { type: 'string', example: 'niltone/customer-docs/GST_1789366229' },
+      publicId: { type: 'string', example: 'nexton/customer-docs/GST_1789366229' },
       documentType: {
         type: 'string',
         enum: [
@@ -104,10 +104,10 @@ const customerSchemas = {
     properties: {
       _id: { type: 'string', example: '6aa89f1023ad12b9c9f01200' },
       customerCode: { type: 'string', example: 'C-001' },
-      niltoneCode: {
+      nextonCode: {
         type: 'string',
         example: 'NILTON1',
-        description: 'Internal Niltone Code linked to customerCode (e.g. C-001 -> NILTON1)',
+        description: 'Internal Nexton Code linked to customerCode (e.g. C-001 -> NILTON1)',
       },
       customerName: { type: 'string', example: 'Acme Textiles' },
       companyName: { type: 'string', example: 'Acme Textiles Pvt Ltd' },
@@ -162,7 +162,7 @@ const customerSchemas = {
         properties: {
           _id: { type: 'string' },
           name: { type: 'string', example: 'Admin User' },
-          email: { type: 'string', example: 'admin@niltone.com' },
+          email: { type: 'string', example: 'admin@nexton.com' },
           role: { type: 'string', example: 'admin' },
         },
       },

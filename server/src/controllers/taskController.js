@@ -21,7 +21,7 @@ const {
 /**
  * Process a single file object or buffer to Cloudinary (with local fallback)
  */
-const uploadSingleFileToCloudinary = async (fileObj, folder = 'niltone/task-proof', extraMeta = {}) => {
+const uploadSingleFileToCloudinary = async (fileObj, folder = 'nexton/task-proof', extraMeta = {}) => {
   if (!fileObj) return null;
 
   try {
@@ -57,7 +57,7 @@ const uploadSingleFileToCloudinary = async (fileObj, folder = 'niltone/task-proo
 /**
  * Universal file & camera upload processor for Cloudinary (supports Multer file, Base64 data URI, raw Base64, and URLs)
  */
-const handleUploadedFile = async (req, folder = 'niltone/task-proof') => {
+const handleUploadedFile = async (req, folder = 'nexton/task-proof') => {
   // 1. Detect if camera source or explicit camera flag
   const isCameraExplicit =
     req.body.sourceType === 'camera' ||
@@ -177,7 +177,7 @@ const handleUploadedFile = async (req, folder = 'niltone/task-proof') => {
 /**
  * Collect all uploaded files (supports single, multiple, camera fields, and req.body.attachments)
  */
-const handleAllUploadedFiles = async (req, folder = 'niltone/task-proof') => {
+const handleAllUploadedFiles = async (req, folder = 'nexton/task-proof') => {
   const attachments = [];
 
   // Metadata
@@ -430,6 +430,7 @@ const createTask = async (req, res, next) => {
       remarks,
     } = req.body;
 
+    const mongoose = require('mongoose');
     let targetAssigneeId = assignedTo;
 
     // Sales Manager can only assign to self or team members who report to them
@@ -437,7 +438,7 @@ const createTask = async (req, res, next) => {
       if (!targetAssigneeId) {
         targetAssigneeId = req.user._id;
       } else if (targetAssigneeId.toString() !== req.user._id.toString()) {
-        const member = await User.findById(targetAssigneeId);
+        const member = mongoose.Types.ObjectId.isValid(targetAssigneeId) ? await User.findById(targetAssigneeId) : null;
         if (!member || !member.reportingManager || member.reportingManager.toString() !== req.user._id.toString()) {
           return res.status(403).json({
             success: false,
@@ -447,17 +448,39 @@ const createTask = async (req, res, next) => {
       }
     }
 
-    if (!targetAssigneeId) {
-      targetAssigneeId = req.user._id;
+    // Safely resolve targetAssigneeId if not a valid ObjectId
+    let assignee = null;
+    if (targetAssigneeId && mongoose.Types.ObjectId.isValid(targetAssigneeId)) {
+      assignee = await User.findById(targetAssigneeId);
+    }
+    if (!assignee && targetAssigneeId) {
+      // Lookup by email or name if mock ID or string passed
+      assignee = await User.findOne({
+        $or: [
+          { email: String(targetAssigneeId).toLowerCase() },
+          { name: String(targetAssigneeId) },
+        ],
+      });
+    }
+    if (!assignee) {
+      // Try company user or fall back to creator
+      const compId = req.companyId || req.user?.company;
+      if (compId && mongoose.Types.ObjectId.isValid(compId)) {
+        assignee = await User.findOne({ company: compId });
+      }
+      if (!assignee) {
+        assignee = await User.findById(req.user._id);
+      }
     }
 
-    const assignee = await User.findById(targetAssigneeId);
     if (!assignee) {
       return res.status(404).json({
         success: false,
         message: 'Assigned user does not exist',
       });
     }
+
+    targetAssigneeId = assignee._id;
 
     const initialRemarks = [];
     if (remarks) {
@@ -1255,7 +1278,7 @@ const uploadCameraProof = async (req, res, next) => {
     req.body.sourceType = 'camera';
     const folder = process.env.CLOUDINARY_FOLDER
       ? `${process.env.CLOUDINARY_FOLDER}/camera`
-      : 'niltone/task-proof/camera';
+      : 'nexton/task-proof/camera';
 
     const fileData = await handleUploadedFile(req, folder);
     if (!fileData) {
@@ -1306,7 +1329,7 @@ const addCameraProofToTask = async (req, res, next) => {
     req.body.sourceType = 'camera';
     const folder = process.env.CLOUDINARY_FOLDER
       ? `${process.env.CLOUDINARY_FOLDER}/camera`
-      : 'niltone/task-proof/camera';
+      : 'nexton/task-proof/camera';
 
     const fileData = await handleUploadedFile(req, folder);
     if (!fileData) {

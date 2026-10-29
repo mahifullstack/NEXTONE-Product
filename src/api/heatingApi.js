@@ -6,6 +6,19 @@ import crmApiClient from './axios.js';
  */
 export const heatingApi = {
   /**
+   * 0. GET /api/heating/overview
+   * Fetch all heating data in single ultra-fast call
+   */
+  getOverview: async () => {
+    try {
+      const response = await crmApiClient.get('/heating/overview');
+      return response.data || response;
+    } catch (err) {
+      throw err.response?.data || err;
+    }
+  },
+
+  /**
    * 1. GET /api/heating/pending-baskets
    * List baskets cleared by Pretreatment QC ready for oven heating
    */

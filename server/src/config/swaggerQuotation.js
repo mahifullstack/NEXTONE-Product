@@ -6,7 +6,7 @@ const quotationTags = [
   {
     name: 'Quotation Management',
     description:
-      'Complete production-ready Quotation Management for Niltone powder coating: Customer selection, multi-item pricing, server-calculated totals (subtotal, discounts, GST, grand total), approval workflow, PDF generation, revision tracking, customer accept/reject, and auto-expiry.',
+      'Complete production-ready Quotation Management for Nexton powder coating: Customer selection, multi-item pricing, server-calculated totals (subtotal, discounts, GST, grand total), approval workflow, PDF generation, revision tracking, customer accept/reject, and auto-expiry.',
   },
 ];
 
@@ -19,7 +19,7 @@ const quotationSchemas = {
       productOrService: { type: 'string', example: 'Powder Coating Service' },
       productCode: { type: 'string', example: 'PC-AL-WHITE' },
       customerColourCode: { type: 'string', example: 'NIC.1004', description: 'Customer Colour Code' },
-      niltoneColourCode: { type: 'string', example: 'NILTON4', description: 'Niltone Colour code' },
+      nextonColourCode: { type: 'string', example: 'NILTON4', description: 'Nexton Colour code' },
       description: { type: 'string', example: 'Pure Polyester Glossy White RAL 9016 coating' },
       quantity: { type: 'number', example: 500 },
       uom: { type: 'string', example: 'Meter', enum: ['Meter', 'SqFt', 'Kg', 'Pcs', 'Rft'] },
@@ -50,7 +50,7 @@ const quotationSchemas = {
             productOrService: { type: 'string', example: 'Powder Coating Service' },
             productCode: { type: 'string', example: 'PC-AL-WHITE' },
             customerColourCode: { type: 'string', example: 'NIC.1004', description: 'Customer Colour Code' },
-            niltoneColourCode: { type: 'string', example: 'NILTON4', description: 'Niltone Colour code' },
+            nextonColourCode: { type: 'string', example: 'NILTON4', description: 'Nexton Colour code' },
             description: { type: 'string', example: 'Pure Polyester Glossy White RAL 9016 coating' },
             quantity: { type: 'number', example: 100 },
             uom: { type: 'string', example: 'Meter' },
@@ -332,7 +332,7 @@ const quotationPaths = {
   '/api/quotations/{id}/pdf': {
     get: {
       tags: ['Quotation Management'],
-      summary: 'Generate and stream professional Niltone Quotation PDF',
+      summary: 'Generate and stream professional Nexton Quotation PDF',
       security: [{ bearerAuth: [] }],
       parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: 'QT-00001' }],
       responses: {

@@ -350,7 +350,7 @@ export const WeeklyOffTable = ({
                             {user.name}
                           </div>
                           <div style={{ fontSize: 11, color: '#8bafc4' }}>
-                            {user.email || 'Niltone Team'}
+                            {user.email || 'Nexton Team'}
                           </div>
                         </div>
                       </div>
@@ -563,7 +563,7 @@ export const WeeklyOffTable = ({
                           {user.name}
                         </div>
                         <div style={{ fontSize: 11, color: '#8bafc4' }}>
-                          {user.email || 'Niltone Team'}
+                          {user.email || 'Nexton Team'}
                         </div>
                       </div>
                     </div>

@@ -4,7 +4,7 @@ export const CRM_USERS = [
   {
     id: 'usr-admin',
     name: 'Rajesh Mehta',
-    email: 'admin@niltone.com',
+    email: 'admin@nexton.com',
     role: 'admin',
     roleLabel: 'Admin',
     designation: 'Managing Director & System Administrator',
@@ -15,7 +15,7 @@ export const CRM_USERS = [
   {
     id: 'usr-manager',
     name: 'Priya Sharma',
-    email: 'manager@niltone.com',
+    email: 'manager@nexton.com',
     role: 'sales_manager',
     roleLabel: 'Sales Manager',
     designation: 'Regional Sales Manager (West & North)',
@@ -26,7 +26,7 @@ export const CRM_USERS = [
   {
     id: 'usr-exec-1',
     name: 'Amit Patel',
-    email: 'executive@niltone.com',
+    email: 'executive@nexton.com',
     role: 'sales_executive',
     roleLabel: 'Sales Executive',
     designation: 'Senior Sales Executive - Industrial Equipments',
@@ -37,7 +37,7 @@ export const CRM_USERS = [
   {
     id: 'usr-exec-2',
     name: 'Vikram Singh',
-    email: 'vikram@niltone.com',
+    email: 'vikram@nexton.com',
     role: 'sales_executive',
     roleLabel: 'Sales Executive',
     designation: 'Field Sales Executive - Northern Belt',

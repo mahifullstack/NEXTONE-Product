@@ -247,6 +247,7 @@ export const TaskDashboard = () => {
   const navigate = useNavigate();
   const {
     currentUser,
+    activeCompanyContext,
     tasks,
     users,
     scores,
@@ -264,6 +265,12 @@ export const TaskDashboard = () => {
   const isAdmin = role === 'admin' || role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
   const isManager = (role === 'manager' || currentUser?.backendRole === 'sales_manager') && !isAdmin;
   const isExec = !isAdmin && !isManager;
+  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin' || currentUser?.roleName === 'super_admin';
+
+  // Super Admin with no active company workspace must redirect to company management
+  if (isSuperAdmin && !activeCompanyContext) {
+    return <Navigate to="/tasks/companies" replace />;
+  }
   const currentUid = currentUser?.id || currentUser?._id;
 
   // Live Backend State
@@ -398,11 +405,14 @@ export const TaskDashboard = () => {
     } finally {
       setIsFetchingLive(false);
     }
-  }, [isAdmin, isManager, users, tasks, currentUser]);
+  }, [isAdmin, isManager, users, tasks, currentUser, activeCompanyContext]);
 
+  // When company workspace switches, immediately reset dashboard data and refetch
   useEffect(() => {
+    setLiveDashboard(null);
+    setUserPerformance([]);
     fetchBackendMetrics();
-  }, [fetchBackendMetrics, currentUser?.id, users, tasks]);
+  }, [fetchBackendMetrics, currentUser?.id, users, tasks, activeCompanyContext]);
 
   // Combined metrics from live dashboard or fallback to context tasks
   const summary = useMemo(() => {
@@ -565,11 +575,13 @@ export const TaskDashboard = () => {
               textOverflow: 'ellipsis',
               lineHeight: 1.3
             }}>
-              {isAdmin
-                ? 'Admin Task Management & Operations'
-                : isManager
-                  ? 'Sales Manager Operations Hub'
-                  : 'Sales Executive Task Console'}
+              {activeCompanyContext
+                ? `${activeCompanyContext.name} • Task Management`
+                : isAdmin
+                  ? 'Admin Task Management & Operations'
+                  : isManager
+                    ? 'Sales Manager Operations Hub'
+                    : 'Sales Executive Task Console'}
             </h1>
             <p style={{
               fontSize: 12,
@@ -580,11 +592,13 @@ export const TaskDashboard = () => {
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap'
             }}>
-              {isAdmin
-                ? 'Full enterprise governance & deficit scoring'
-                : isManager
-                  ? 'Team governance, task monitoring & sales targets'
-                  : 'Daily action list & SLA score optimization'}
+              {activeCompanyContext
+                ? `Viewing tasks and operations for ${activeCompanyContext.name} (${activeCompanyContext.code || 'Workspace'})`
+                : isAdmin
+                  ? 'Full enterprise governance & deficit scoring'
+                  : isManager
+                    ? 'Team governance, task monitoring & sales targets'
+                    : 'Daily action list & SLA score optimization'}
             </p>
           </div>
         </div>
@@ -1493,7 +1507,8 @@ export const TaskDashboard = () => {
                   <tr>
                     <td colSpan={8} style={{ padding: '36px 18px', textAlign: 'center', color: '#64748b' }}>
                       <Users size={32} color="#cbd5e1" style={{ margin: '0 auto 8px' }} />
-                      <div style={{ fontWeight: 600 }}>Syncing performance records with live backend...</div>
+                      <div style={{ fontWeight: 600 }}>No employee performance records found</div>
+                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Add employees in User Management to track performance metrics</div>
                     </td>
                   </tr>
                 ) : (
