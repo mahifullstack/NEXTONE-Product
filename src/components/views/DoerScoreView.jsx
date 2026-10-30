@@ -27,8 +27,6 @@ import {
   Check,
   AlertCircle
 } from 'lucide-react';
-import { DOER_LIST } from '../../data/mockTasks.js';
-import { USERS } from '../../data/users.js';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { scoreApi, reportApi } from '../../utils/api.js';
 import { calculateDoerScore, isTaskCompletedDelayed, calculateMinusScore } from '../../utils/score.js';
@@ -39,7 +37,7 @@ export const DoerScoreView = () => {
   const { 
     currentUser, 
     tasks = [], 
-    users = USERS, 
+    users = [], 
     departments = [], 
     designations = [], 
     fetchRolesData, 
@@ -223,7 +221,7 @@ export const DoerScoreView = () => {
     }
 
     // 2. Users' departments
-    const allUsers = (users && users.length > 0) ? users : USERS;
+    const allUsers = Array.isArray(users) ? users : [];
     allUsers.forEach(u => {
       let dName = (u.department || '').trim();
       if (dName && /^[0-9a-fA-F]{24}$/.test(dName) && departments.length > 0) {
@@ -240,13 +238,6 @@ export const DoerScoreView = () => {
       const tDept = (t.department || '').trim();
       if (tDept) deptSet.add(tDept);
     });
-
-    // Fallback if completely empty
-    if (deptSet.size === 0) {
-      deptSet.add('Management');
-      deptSet.add('Sales & Marketing');
-      deptSet.add('Operations');
-    }
 
     return Array.from(deptSet).sort();
   }, [departments, users, tasks]);
@@ -267,7 +258,7 @@ export const DoerScoreView = () => {
    * 4. Score (-Deficit) = ((onTime * 1.0 + delayed * 0.5) / totalTask * 100) - 100%
    */
   const doerData = useMemo(() => {
-    const allUsers = (users && users.length > 0) ? users : USERS;
+    const allUsers = Array.isArray(users) ? users : [];
     let eligibleUsers = allUsers;
 
     // Role Scoping: Exec sees self, Manager sees self and allotted subordinates, Admin sees all
@@ -526,7 +517,7 @@ export const DoerScoreView = () => {
     };
 
     // Build user department lookup from ALL company users
-    const allUsers = (users && users.length > 0) ? users : USERS;
+    const allUsers = Array.isArray(users) ? users : [];
     const userDeptMap = {};
 
     allUsers.forEach(u => {
@@ -681,7 +672,9 @@ export const DoerScoreView = () => {
       });
     }
 
-    return Object.values(deptMap).map(dept => {
+    return Object.values(deptMap)
+      .filter(dept => (dept.members && dept.members.length > 0) || (dept.totalTask && dept.totalTask > 0))
+      .map(dept => {
       const performanceRate = dept.totalTask > 0 ? (dept.earnedPoints / dept.totalTask) * 100 : 100;
       const deficitScore = dept.totalTask > 0 ? Math.min(0, performanceRate - 100) : 0;
       const onTimeRate = dept.totalDone > 0 ? (dept.onTime / dept.totalDone) * 100 : (dept.totalTask === 0 ? 100 : 0);

@@ -245,7 +245,7 @@ const sendTaskReminderEmail = async ({ task, user, assignedBy, reminderNote }) =
   }
 
   const from = process.env.EMAIL_FROM || `"NEXTONE Task Alert" <${process.env.SMTP_USER || 'noreply@nextone.com'}>`;
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
   const taskUrl = `${frontendUrl}/tasks/${task._id || task.id}`;
 
   const taskTitle = task.title || 'Untitled Task';
@@ -378,7 +378,7 @@ ${taskUrl}
  */
 const sendSubscriptionReminderEmail = async ({ to, companyName, endDate, daysRemaining }) => {
   const from = process.env.EMAIL_FROM || `"NEXTONE Subscription Alert" <${process.env.SMTP_USER || 'noreply@nextone.com'}>`;
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
   const endFormatted = formatDateTime(endDate);
 
   const isCritical = daysRemaining <= 1;

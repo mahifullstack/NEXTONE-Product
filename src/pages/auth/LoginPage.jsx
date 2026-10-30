@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check, MailCheck } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { authApi } from '../../utils/api.js';
 import { backendUserToFrontend } from '../../utils/dataMappers.js';
@@ -443,107 +443,38 @@ export const LoginPage = () => {
                   : mode === 'register'
                     ? 'Create a new employee user account'
                     : forgotStep === 1
-                      ? 'Step 1 of 3: Enter email or mobile for OTP'
+                      ? 'Enter your registered email to receive an OTP'
                       : forgotStep === 2
-                        ? 'Step 2 of 3: Enter 6-digit verification code'
+                        ? `Enter the 6-digit code sent to ${forgotIdentifier || 'your email'}`
                         : forgotStep === 3
-                          ? 'Step 3 of 3: Set your new password'
+                          ? 'Set a new password for your account'
                           : 'Your credentials have been successfully updated'}
               </p>
             </div>
 
-            {/* Mode Switcher Pills or Forgot Password Step Indicator */}
-            {mode === 'forgot' ? (
-              <div style={{ marginBottom: 16 }}>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 10
-                }}>
-                  <button
-                    type="button"
-                    onClick={handleBackToLogin}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      background: 'none',
-                      border: 'none',
-                      color: BRAND,
-                      fontWeight: 700,
-                      fontSize: 12.5,
-                      cursor: 'pointer',
-                      padding: 0
-                    }}
-                  >
-                    <ArrowLeft size={15} /> Back to Sign In
-                  </button>
-                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#5a7d96', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    {forgotStep <= 3 ? `Step ${forgotStep} of 3` : 'Finished'}
-                  </span>
-                </div>
-
-                {/* 3-Step Progress Indicator */}
-                {forgotStep <= 3 && (
-                  <div style={{
-                    display: 'flex',
+            {/* Back button for Forgot Password */}
+            {mode === 'forgot' && forgotStep <= 3 && (
+              <div style={{ marginBottom: 14 }}>
+                <button
+                  type="button"
+                  onClick={handleBackToLogin}
+                  style={{
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
                     gap: 6,
-                    padding: '8px 12px',
-                    background: '#f8fafc',
-                    borderRadius: 10,
-                    border: '1px solid #e2e8f0'
-                  }}>
-                    {[
-                      { s: 1, label: 'Send OTP' },
-                      { s: 2, label: 'Verify' },
-                      { s: 3, label: 'Set Password' }
-                    ].map((stepItem, idx) => {
-                      const isCurrent = forgotStep === stepItem.s;
-                      const isDone = forgotStep > stepItem.s;
-                      return (
-                        <React.Fragment key={stepItem.s}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                            <div style={{
-                              width: 20,
-                              height: 20,
-                              borderRadius: '50%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: 10.5,
-                              fontWeight: 800,
-                              background: isDone ? '#059669' : isCurrent ? BRAND : '#cbd5e1',
-                              color: '#ffffff',
-                              transition: 'all 0.2s'
-                            }}>
-                              {isDone ? <Check size={12} strokeWidth={3} /> : stepItem.s}
-                            </div>
-                            <span style={{
-                              fontSize: 11,
-                              fontWeight: isCurrent ? 800 : 600,
-                              color: isCurrent ? BRAND : isDone ? '#059669' : '#64748b'
-                            }}>
-                              {stepItem.label}
-                            </span>
-                          </div>
-                          {idx < 2 && (
-                            <div style={{
-                              flex: 1,
-                              height: 2,
-                              background: forgotStep > stepItem.s ? '#059669' : '#e2e8f0',
-                              borderRadius: 1
-                            }} />
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                )}
+                    background: 'none',
+                    border: 'none',
+                    color: BRAND,
+                    fontWeight: 600,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                    padding: 0
+                  }}
+                >
+                  <ArrowLeft size={15} /> Back to Sign In
+                </button>
               </div>
-            ) : null}
+            )}
 
             {/* Success Banner */}
             {successMsg && (
@@ -763,59 +694,9 @@ export const LoginPage = () => {
                   </form>
                 )}
 
-                {/* Step 2: Email Sent Confirmation & OTP Verification */}
+                {/* Step 2: OTP Verification */}
                 {forgotStep === 2 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div style={{
-                      padding: '16px 14px',
-                      borderRadius: 12,
-                      background: '#f0fdf4',
-                      border: '1px solid #bbf7d0',
-                      textAlign: 'center',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 8
-                    }}>
-                      <div style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '50%',
-                        background: '#dcfce7',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: '#16a34a'
-                      }}>
-                        <MailCheck size={24} />
-                      </div>
-                      <div>
-                        <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#166534' }}>
-                          Password Reset OTP Sent!
-                        </h4>
-                        <p style={{ margin: '6px 0 0', fontSize: '13px', color: '#15803d', lineHeight: 1.5 }}>
-                          A 6-digit verification code has been dispatched to <strong>{forgotIdentifier}</strong>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div style={{
-                      padding: '11px 13px',
-                      borderRadius: 10,
-                      background: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      fontSize: 12,
-                      color: '#475569',
-                      lineHeight: 1.55
-                    }}>
-                      <div style={{ fontWeight: 700, color: '#334155', marginBottom: 4 }}>Next Steps:</div>
-                      <ul style={{ margin: 0, paddingLeft: 18 }}>
-                        <li>Open the email sent to <strong>{forgotIdentifier}</strong>.</li>
-                        <li>Check your Spam / Junk folder if not found in Inbox.</li>
-                        <li>Enter the 6-digit OTP code below (valid for 10 minutes).</li>
-                      </ul>
-                    </div>
-
                     <form onSubmit={handleForgotVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div className="auth-input-group" style={{ textAlign: 'left' }}>
                         <label className="auth-label">

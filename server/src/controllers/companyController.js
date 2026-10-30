@@ -313,7 +313,7 @@ const createCompany = async (req, res, next) => {
       cloudinaryApiSecret: cloudinaryApiSecret?.trim() || '',
       customDomain: req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '',
       cloudflareDnsRecordId: req.body.cloudflareDnsRecordId?.trim() || '',
-      companyLink: req.body.customDomain ? `https://${req.body.customDomain.trim().toLowerCase()}` : `${process.env.FRONTEND_URL || 'http://localhost:5173'}/?company=${cleanEmail}`,
+      companyLink: req.body.customDomain ? `https://${req.body.customDomain.trim().toLowerCase()}` : `${process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com'}/?company=${cleanEmail}`,
       allowCompanyUserCreation: req.body.allowCompanyUserCreation !== undefined ? Boolean(req.body.allowCompanyUserCreation) : false,
     });
 
@@ -486,7 +486,7 @@ const updateCompany = async (req, res, next) => {
         company.customDomain = req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '';
         company.companyLink = company.customDomain
           ? `https://${company.customDomain}`
-          : `${process.env.FRONTEND_URL || 'http://localhost:5173'}/?company=${company.companyCode || company._id}`;
+          : `${process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com'}/?company=${company.companyCode || company._id}`;
       }
       if (req.body.cloudflareDnsRecordId !== undefined) {
         company.cloudflareDnsRecordId = req.body.cloudflareDnsRecordId?.trim() || '';

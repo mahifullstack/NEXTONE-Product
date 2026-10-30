@@ -975,18 +975,18 @@ export const UserManagement = () => {
         </div>
       </div>
 
-      {/* ── Filters & Search Toolbar ── */}
+      {/* ── Filters & Search Toolbar (Single Clean Line) ── */}
       <div style={{
         background: '#ffffff',
-        padding: '14px 18px',
-        borderRadius: 14,
+        padding: '10px 16px',
+        borderRadius: 12,
         border: '1px solid #e2e8f0',
         marginBottom: 20,
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 12,
-        flexWrap: 'wrap'
+        flexWrap: 'nowrap',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
       }}>
         {/* Search */}
         <div style={{
@@ -995,12 +995,14 @@ export const UserManagement = () => {
           gap: 8,
           background: '#f8fafc',
           border: '1px solid #cbd5e1',
-          borderRadius: 10,
-          padding: '7px 12px',
-          minWidth: 260,
-          flex: 1
+          borderRadius: 8,
+          padding: '0 12px',
+          height: 38,
+          flex: 1,
+          minWidth: 220,
+          boxSizing: 'border-box'
         }}>
-          <Search size={16} color="#64748b" />
+          <Search size={16} color="#64748b" style={{ flexShrink: 0 }} />
           <input
             type="text"
             value={searchQuery}
@@ -1018,26 +1020,27 @@ export const UserManagement = () => {
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}
             >
               <X size={14} color="#94a3b8" />
             </button>
           )}
         </div>
 
-        {/* Filters Group */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        {/* Filters Group - strictly 1 horizontal line */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'nowrap' }}>
           {/* Department Filter */}
           <select
             value={deptFilter}
             onChange={e => setDeptFilter(e.target.value)}
             style={{
-              padding: '7px 12px',
+              height: 38,
+              padding: '0 12px',
               borderRadius: 8,
               border: '1px solid #cbd5e1',
               backgroundColor: '#ffffff',
-              fontSize: 12.5,
-              fontWeight: 600,
+              fontSize: 13,
+              fontWeight: 500,
               color: '#334155',
               cursor: 'pointer',
               outline: 'none'
@@ -1056,12 +1059,13 @@ export const UserManagement = () => {
             value={roleFilter}
             onChange={e => setRoleFilter(e.target.value)}
             style={{
-              padding: '7px 12px',
+              height: 38,
+              padding: '0 12px',
               borderRadius: 8,
               border: '1px solid #cbd5e1',
               backgroundColor: '#ffffff',
-              fontSize: 12.5,
-              fontWeight: 600,
+              fontSize: 13,
+              fontWeight: 500,
               color: '#334155',
               cursor: 'pointer',
               outline: 'none'
@@ -1079,12 +1083,13 @@ export const UserManagement = () => {
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value)}
             style={{
-              padding: '7px 12px',
+              height: 38,
+              padding: '0 12px',
               borderRadius: 8,
               border: '1px solid #cbd5e1',
               backgroundColor: '#ffffff',
-              fontSize: 12.5,
-              fontWeight: 600,
+              fontSize: 13,
+              fontWeight: 500,
               color: '#334155',
               cursor: 'pointer',
               outline: 'none'
@@ -1094,6 +1099,35 @@ export const UserManagement = () => {
             <option value="active">Active Only</option>
             <option value="inactive">Inactive Only</option>
           </select>
+
+          {/* Reset Filters Button (only shows when filters are active) */}
+          {(searchQuery || deptFilter !== 'all' || roleFilter !== 'all' || statusFilter !== 'all') && (
+            <button
+              onClick={() => {
+                setSearchQuery('');
+                setDeptFilter('all');
+                setRoleFilter('all');
+                setStatusFilter('all');
+              }}
+              style={{
+                height: 38,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                color: '#64748b',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5
+              }}
+              title="Reset all filters"
+            >
+              <X size={14} color="#64748b" /> Reset
+            </button>
+          )}
         </div>
       </div>
 

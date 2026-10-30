@@ -376,7 +376,7 @@ const forgotPassword = async (req, res, next) => {
     let emailError = null;
 
     if (user.email) {
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+      const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
       const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
 
       try {
