@@ -1,5 +1,5 @@
 import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute.jsx';
 import { TaskLayout } from '../components/layout/TaskLayout.jsx';
 import { useTaskContext } from '../context/TaskContext.jsx';
@@ -39,6 +39,27 @@ import { CompanyDetails } from '../pages/taskManagement/CompanyDetails.jsx';
 // ERP Routes
 import { ErpRoutes } from './ErpRoutes.jsx';
 
+// Root redirect helper that preserves company query parameters
+const RootRouteRedirect = () => {
+  const location = useLocation();
+  const { currentUser, isAuthChecking } = useTaskContext();
+
+  if (isAuthChecking) return null;
+
+  const searchParams = new URLSearchParams(location.search);
+  const hasCompanyParam = searchParams.has('company') || searchParams.has('companyId');
+
+  if (hasCompanyParam) {
+    return <Navigate to={`/login${location.search}`} replace />;
+  }
+
+  if (currentUser) {
+    return <Navigate to="/tasks/dashboard" replace />;
+  }
+
+  return <Navigate to="/login" replace />;
+};
+
 export const TaskRoutes = () => {
   const { currentUser, isAuthChecking, activeCompanyContext } = useTaskContext();
 
@@ -62,27 +83,9 @@ export const TaskRoutes = () => {
       <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
       <Route path="/qr/:qrCodeValue" element={<PublicQrVerificationPage />} />
 
-      {/* Root redirects: strictly redirect to /login if unauthenticated */}
-      <Route
-        path="/"
-        element={
-          isAuthChecking ? null : currentUser ? (
-            <Navigate to="/tasks/dashboard" replace />
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
-      <Route
-        path="/tasks"
-        element={
-          isAuthChecking ? null : currentUser ? (
-            <Navigate to="/tasks/dashboard" replace />
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
+      {/* Root redirects: redirect to /login with company query if present */}
+      <Route path="/" element={<RootRouteRedirect />} />
+      <Route path="/tasks" element={<RootRouteRedirect />} />
 
       {/* Doer Score — accessible by all authenticated roles */}
       <Route

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, User, CheckCircle2, UserPlus, Users, KeyRound, ArrowLeft, RefreshCw, Check, ExternalLink, LogOut, Building2 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { authApi } from '../../utils/api.js';
 import { backendUserToFrontend } from '../../utils/dataMappers.js';
@@ -15,14 +15,14 @@ const BRAND_HOVER = '#245a84';
 export const LoginPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentUser, isAuthChecking, setCurrentUser, loginUser, users, pendingRegistrations, submitRegistrationRequest } = useTaskContext();
+  const { currentUser, isAuthChecking, setCurrentUser, loginUser, logoutUser, selectCompanyContext, users, pendingRegistrations, submitRegistrationRequest } = useTaskContext();
 
   // Mode: 'login', 'register', or 'forgot'
   const [mode, setMode] = useState('login');
 
   // Login State - start completely empty, no pre-filled credentials
-  const [email, setEmail] = useState('admin@nexton.com');
-  const [password, setPassword] = useState('adminPassword123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
 
@@ -48,6 +48,8 @@ export const LoginPage = () => {
     const params = new URLSearchParams(location.search);
     const companyParam = params.get('company') || params.get('companyId');
     if (companyParam) {
+      setEmail('');
+      setPassword('');
       import('../../utils/api.js').then(({ companyApi }) => {
         companyApi.getPublicInfo(companyParam).then((res) => {
           if (res?.success && res.data) {
@@ -79,11 +81,17 @@ export const LoginPage = () => {
 
   // If already authenticated and active valid token present, redirect to destination
   useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const companyParam = params.get('company') || params.get('companyId');
+    // If accessing dedicated company portal link, DO NOT auto-redirect away to Super Admin
+    if (companyParam) {
+      return;
+    }
     const hasToken = !!(localStorage.getItem('nexton_token') || localStorage.getItem('niltone_token'));
     if (!isAuthChecking && currentUser && hasToken) {
       navigate(from, { replace: true });
     }
-  }, [currentUser, isAuthChecking, navigate, from]);
+  }, [currentUser, isAuthChecking, navigate, from, location.search]);
 
   // ── 1. Login Handler (POST /api/auth/login) ──
   const handleLogin = async (e) => {
@@ -135,11 +143,13 @@ export const LoginPage = () => {
 
         const compObj = backendUser.company || mappedUser.company || null;
         const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
+        const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation);
 
         const authenticatedUser = {
           ...mappedUser,
           company: compObj,
           allowCompanyUserCreation: canCreateUsers,
+          allowCompanyDepartmentCreation: canCreateDepartments,
           permissions: {
             hasTaskAccess: true,
             hasCrmAccess: isAdm,
@@ -156,7 +166,7 @@ export const LoginPage = () => {
         };
 
         loginUser(authenticatedUser, backendUser.token);
-        const destination = isSuperAdmin ? '/tasks/companies' : from;
+        const destination = isSuperAdmin ? '/tasks/companies' : '/tasks/dashboard';
         navigate(destination, { replace: true });
         return;
       }
@@ -493,24 +503,105 @@ export const LoginPage = () => {
             )}
 
             {/* Dedicated Company Portal Header Banner */}
-            {tenantCompany && (
-              <div style={{
-                marginBottom: 14,
-                padding: '9px 13px',
-                borderRadius: 8,
-                background: '#f0f9ff',
-                border: '1px solid #bae6fd',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 12.5,
-                color: '#0369a1',
-                fontWeight: 600
-              }}>
-                <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', backgroundColor: '#0284c7' }} />
-                <span>Signing in to <strong>{tenantCompany.name}</strong> Company Portal</span>
-              </div>
-            )}
+            {(() => {
+              const compQueryParam = new URLSearchParams(location.search).get('company') || new URLSearchParams(location.search).get('companyId');
+              if (!tenantCompany && !compQueryParam) return null;
+              return (
+                <div style={{
+                  marginBottom: 14,
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  background: '#f0f9ff',
+                  border: '1px solid #bae6fd',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 12.5,
+                  color: '#0369a1',
+                  fontWeight: 600
+                }}>
+                  <Building2 size={16} color="#0284c7" />
+                  <span>Signing in to <strong>{tenantCompany?.name || compQueryParam}</strong> Company Portal</span>
+                </div>
+              );
+            })()}
+
+            {/* If currently logged in as Super Admin or another user when viewing company portal */}
+            {(() => {
+              const compQueryParam = new URLSearchParams(location.search).get('company') || new URLSearchParams(location.search).get('companyId');
+              if (!currentUser || !compQueryParam) return null;
+              return (
+                <div style={{
+                  marginBottom: 16,
+                  padding: '12px 14px',
+                  borderRadius: 8,
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12.5px', color: '#1e40af', fontWeight: 600 }}>
+                    <ShieldCheck size={16} color="#2563eb" />
+                    <span>Logged in as: {currentUser.name || currentUser.email} ({isSuperAdminUser ? 'Super Admin' : currentUser.role})</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (tenantCompany) {
+                          await selectCompanyContext(tenantCompany);
+                        } else {
+                          await selectCompanyContext({ _id: compQueryParam, companyCode: compQueryParam, name: tenantCompany?.name || compQueryParam });
+                        }
+                        navigate('/tasks/dashboard');
+                      }}
+                      style={{
+                        flex: 1,
+                        minWidth: 150,
+                        padding: '8px 12px',
+                        borderRadius: 6,
+                        backgroundColor: BRAND,
+                        color: '#ffffff',
+                        border: 'none',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6
+                      }}
+                    >
+                      <ExternalLink size={13} /> Enter {tenantCompany?.name || 'Company'} Workspace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logoutUser();
+                        setEmail('');
+                        setPassword('');
+                      }}
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 6,
+                        backgroundColor: '#ffffff',
+                        color: '#dc2626',
+                        border: '1px solid #fca5a5',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6
+                      }}
+                    >
+                      <LogOut size={13} /> Sign In as Company User
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ── MODE 1: LOGIN FORM ── */}
             {mode === 'login' ? (

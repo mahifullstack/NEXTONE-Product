@@ -268,6 +268,37 @@ const createUser = async (req, res, next) => {
           message: 'Permission Restricted: Your company is not allowed to create users. Please contact Super Administrator to add users.',
         });
       }
+
+      // Strictly enforce User Limit:
+      const allowedLimit = comp.userLimit || 5;
+      const currentUsersCount = await User.countDocuments({
+        company: targetCompany,
+        isCompanyAccount: { $ne: true },
+        isDeleted: { $ne: true },
+      });
+
+      if (currentUsersCount >= allowedLimit) {
+        return res.status(403).json({
+          success: false,
+          isLimitExhausted: true,
+          message: 'Your user limit is exhausted. Please request renewal from Super Admin.',
+          userLimit: allowedLimit,
+          currentUsers: currentUsersCount,
+        });
+      }
+
+      // Strictly enforce User Subscription Validity:
+      if (comp.userSubscriptionEndDate) {
+        const subEnd = new Date(comp.userSubscriptionEndDate);
+        subEnd.setHours(23, 59, 59, 999);
+        if (new Date() > subEnd) {
+          return res.status(403).json({
+            success: false,
+            isUserSubscriptionExpired: true,
+            message: `Your user subscription period expired on ${new Date(comp.userSubscriptionEndDate).toLocaleDateString()}. Please request renewal from Super Admin.`,
+          });
+        }
+      }
     }
 
     const isSuperAdmin = req.user?.role === 'super_admin';
@@ -595,6 +626,20 @@ const updateUser = async (req, res, next) => {
       { path: 'roleRef', select: 'roleName roleCode permissions module' },
     ]);
 
+    // Sync updated user to tenant database if company has a dedicated mongoDbUri
+    if (user.company) {
+      try {
+        const Company = require('../models/Company');
+        const comp = await Company.findById(user.company).select('mongoDbUri');
+        if (comp?.mongoDbUri) {
+          const { syncUserToTenantDb } = require('../config/tenantManager');
+          await syncUserToTenantDb(user, password ? password.trim() : null, comp.mongoDbUri);
+        }
+      } catch (tenantErr) {
+        console.error('[updateUser] Tenant database sync error:', tenantErr.message);
+      }
+    }
+
     res.json({
       success: true,
       message: 'User updated successfully',
@@ -612,6 +657,9 @@ const updateUser = async (req, res, next) => {
         mobile: user.mobile,
         permissions: user.permissions,
         isActive: user.isActive,
+        approvalStatus: user.approvalStatus,
+        validUntil: user.validUntil,
+        validFrom: user.validFrom,
       },
     });
   } catch (error) {

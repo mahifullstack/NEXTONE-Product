@@ -115,6 +115,10 @@ const getCompanies = async (req, res, next) => {
       const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
       const isExpired = validityStatus === 'expired';
       const cId = company._id.toString();
+      const uLimit = company.userLimit || 5;
+      const curUsers = userCountMap[cId] || 0;
+      const isLimitExhausted = curUsers >= uLimit;
+      const availableSlots = Math.max(0, uLimit - curUsers);
       return {
         ...company,
         companyName: company.name,
@@ -122,7 +126,13 @@ const getCompanies = async (req, res, next) => {
         isExpired,
         validityStatus,
         daysRemaining,
-        userCount: userCountMap[cId] || 0,
+        userLimit: uLimit,
+        userCount: curUsers,
+        activeUsersCount: curUsers,
+        availableSlots,
+        isLimitExhausted,
+        userSubscriptionStartDate: company.userSubscriptionStartDate,
+        userSubscriptionEndDate: company.userSubscriptionEndDate,
         taskCount: taskCountMap[cId] || 0,
       };
     });
@@ -173,6 +183,9 @@ const getCompanyById = async (req, res, next) => {
 
     const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
     const isExpired = validityStatus === 'expired';
+    const uLimit = company.userLimit || 5;
+    const isLimitExhausted = userCount >= uLimit;
+    const availableSlots = Math.max(0, uLimit - userCount);
 
     res.json({
       success: true,
@@ -183,7 +196,13 @@ const getCompanyById = async (req, res, next) => {
         isExpired,
         validityStatus,
         daysRemaining,
+        userLimit: uLimit,
         userCount,
+        activeUsersCount: userCount,
+        availableSlots,
+        isLimitExhausted,
+        userSubscriptionStartDate: company.userSubscriptionStartDate,
+        userSubscriptionEndDate: company.userSubscriptionEndDate,
         taskCount,
       },
     });
@@ -289,7 +308,7 @@ const createCompany = async (req, res, next) => {
 
     // 1. Create Company record
     const company = await Company.create({
-      name: name.trim(),
+      name: finalName,
       email: cleanEmail,
       mobile: cleanMobile,
       password,
@@ -312,14 +331,17 @@ const createCompany = async (req, res, next) => {
       cloudinaryApiKey: cloudinaryApiKey?.trim() || '',
       cloudinaryApiSecret: cloudinaryApiSecret?.trim() || '',
       customDomain: req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '',
-      cloudflareDnsRecordId: req.body.cloudflareDnsRecordId?.trim() || '',
-      companyLink: req.body.customDomain ? `https://${req.body.customDomain.trim().toLowerCase()}` : `${process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com'}/?company=${cleanEmail}`,
+      companyLink: req.body.customDomain ? `https://${req.body.customDomain.trim().toLowerCase()}` : `${process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com'}/login?company=${cleanEmail}`,
       allowCompanyUserCreation: req.body.allowCompanyUserCreation !== undefined ? Boolean(req.body.allowCompanyUserCreation) : false,
+      allowCompanyDepartmentCreation: req.body.allowCompanyDepartmentCreation !== undefined ? Boolean(req.body.allowCompanyDepartmentCreation) : false,
+      userLimit: req.body.userLimit ? Math.max(1, Number(req.body.userLimit)) : 5,
+      userSubscriptionStartDate: req.body.userSubscriptionStartDate ? new Date(req.body.userSubscriptionStartDate) : new Date(startDate),
+      userSubscriptionEndDate: req.body.userSubscriptionEndDate ? new Date(req.body.userSubscriptionEndDate) : new Date(endDate),
     });
 
     // 2. Provision initial Company Admin User (Root Tenant Account)
     const adminUser = await User.create({
-      name: `${name.trim()} Admin`,
+      name: `${finalName} Admin`,
       email: cleanEmail,
       mobile: cleanMobile,
       password,
@@ -389,7 +411,12 @@ const createCompany = async (req, res, next) => {
         },
         validityStatus,
         daysRemaining,
-        userCount: 1,
+        userLimit: company.userLimit || 5,
+        userSubscriptionStartDate: company.userSubscriptionStartDate,
+        userSubscriptionEndDate: company.userSubscriptionEndDate,
+        availableSlots: Math.max(0, (company.userLimit || 5)),
+        isLimitExhausted: false,
+        userCount: 0,
         taskCount: 0,
       },
     });
@@ -474,6 +501,32 @@ const updateCompany = async (req, res, next) => {
       if (req.body.allowCompanyUserCreation !== undefined) {
         company.allowCompanyUserCreation = Boolean(req.body.allowCompanyUserCreation);
       }
+      if (req.body.allowCompanyDepartmentCreation !== undefined) {
+        company.allowCompanyDepartmentCreation = Boolean(req.body.allowCompanyDepartmentCreation);
+      }
+      if (req.body.userLimit !== undefined) {
+        const parsedLimit = Number(req.body.userLimit);
+        if (!isNaN(parsedLimit) && parsedLimit > 0) {
+          if (company.userLimit !== parsedLimit) {
+            company.renewalHistory.push({
+              renewedAt: new Date(),
+              renewedBy: req.user._id,
+              type: 'user_limit',
+              previousLimit: company.userLimit || 5,
+              newLimit: parsedLimit,
+              additionalSlots: parsedLimit - (company.userLimit || 5),
+              notes: req.body.renewalNotes || 'Direct user limit update by Super Admin',
+            });
+            company.userLimit = parsedLimit;
+          }
+        }
+      }
+      if (req.body.userSubscriptionStartDate !== undefined) {
+        company.userSubscriptionStartDate = req.body.userSubscriptionStartDate ? new Date(req.body.userSubscriptionStartDate) : null;
+      }
+      if (req.body.userSubscriptionEndDate !== undefined) {
+        company.userSubscriptionEndDate = req.body.userSubscriptionEndDate ? new Date(req.body.userSubscriptionEndDate) : null;
+      }
       if (email && email.toLowerCase().trim() !== company.email) {
         const cleanEmail = email.toLowerCase().trim();
         const existing = await Company.findOne({ email: cleanEmail, _id: { $ne: company._id } });
@@ -520,6 +573,10 @@ const updateCompany = async (req, res, next) => {
         mongoDbIdentifier: company.mongoDbIdentifier,
         cloudinaryCloudName: company.cloudinaryCloudName,
         allowCompanyUserCreation: company.allowCompanyUserCreation,
+        userLimit: company.userLimit || 5,
+        userSubscriptionStartDate: company.userSubscriptionStartDate || null,
+        userSubscriptionEndDate: company.userSubscriptionEndDate || null,
+        renewalHistory: company.renewalHistory || [],
         validityStatus,
         daysRemaining,
       },
@@ -743,6 +800,37 @@ const createCompanyUser = async (req, res, next) => {
           success: false,
           message: 'Permission Restricted: Your company is not allowed to create users. Please contact Super Administrator to add users.',
         });
+      }
+
+      // Strictly enforce User Limit:
+      const allowedLimit = company.userLimit || 5;
+      const currentUsersCount = await User.countDocuments({
+        company: company._id,
+        isCompanyAccount: { $ne: true },
+        isDeleted: { $ne: true },
+      });
+
+      if (currentUsersCount >= allowedLimit) {
+        return res.status(403).json({
+          success: false,
+          isLimitExhausted: true,
+          message: 'Your user limit is exhausted. Please request renewal from Super Admin.',
+          userLimit: allowedLimit,
+          currentUsers: currentUsersCount,
+        });
+      }
+
+      // Strictly enforce User Subscription Validity:
+      if (company.userSubscriptionEndDate) {
+        const subEnd = new Date(company.userSubscriptionEndDate);
+        subEnd.setHours(23, 59, 59, 999);
+        if (new Date() > subEnd) {
+          return res.status(403).json({
+            success: false,
+            isUserSubscriptionExpired: true,
+            message: `Your user subscription period expired on ${new Date(company.userSubscriptionEndDate).toLocaleDateString()}. Please request renewal from Super Admin.`,
+          });
+        }
       }
     }
 
@@ -977,6 +1065,12 @@ const createCompanyDepartment = async (req, res, next) => {
         return res.status(403).json({
           success: false,
           message: 'Access denied: You can only manage departments in your own company.',
+        });
+      }
+      if (!company.allowCompanyDepartmentCreation) {
+        return res.status(403).json({
+          success: false,
+          message: 'Department creation is restricted for this company. Please contact Super Admin.',
         });
       }
     }

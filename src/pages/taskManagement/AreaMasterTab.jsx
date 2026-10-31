@@ -122,7 +122,25 @@ export const AreaMasterTab = ({ initialCityFilter = 'all' }) => {
     window.addEventListener('cities-updated', handleCityUpdate);
     window.addEventListener('areas-updated', handleAreaUpdate);
 
+    // Auto-refresh areas & cities periodically
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        loadAreas(true);
+        loadMasterCities();
+      }
+    }, 25000);
+
+    const handleFocus = () => {
+      if (!document.hidden) {
+        loadAreas(true);
+        loadMasterCities();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+
     return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('cities-updated', handleCityUpdate);
       window.removeEventListener('areas-updated', handleAreaUpdate);
     };

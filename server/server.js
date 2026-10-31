@@ -69,6 +69,7 @@ const customerRoutes = require('./src/routes/customerRoutes');
 const cityRoutes = require('./src/routes/cityRoutes');
 const registrationRequestRoutes = require('./src/routes/registrationRequestRoutes');
 const companyRoutes = require('./src/routes/companyRoutes');
+const renewalRequestRoutes = require('./src/routes/renewalRequestRoutes');
 
 // Connect to MongoDB
 const mongoose = require('mongoose');
@@ -201,6 +202,8 @@ app.use('/api/cities', cityRoutes);
 app.use('/api/city-master', cityRoutes);
 app.use('/api/registration-requests', registrationRequestRoutes);
 app.use('/api/approvals', registrationRequestRoutes);
+app.use('/api/renewal-requests', renewalRequestRoutes);
+app.use('/api/company-renewals', renewalRequestRoutes);
 
 // Catch 404 for undefined API routes
 app.use('/api/*', notFound);

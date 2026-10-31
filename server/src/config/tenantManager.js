@@ -235,6 +235,11 @@ const syncCompanyToTenantDb = async (companyDoc, rawPassword = null, customUri =
       cloudinaryCloudName: companyDoc.cloudinaryCloudName || '',
       cloudinaryApiKey: companyDoc.cloudinaryApiKey || '',
       allowCompanyUserCreation: Boolean(companyDoc.allowCompanyUserCreation),
+      allowCompanyDepartmentCreation: Boolean(companyDoc.allowCompanyDepartmentCreation),
+      userLimit: companyDoc.userLimit || 5,
+      userSubscriptionStartDate: companyDoc.userSubscriptionStartDate || null,
+      userSubscriptionEndDate: companyDoc.userSubscriptionEndDate || null,
+      renewalHistory: Array.isArray(companyDoc.renewalHistory) ? companyDoc.renewalHistory : [],
       adminUser: companyDoc.adminUser,
     };
     if (pwd) compData.password = pwd;
@@ -300,6 +305,8 @@ const syncUserToTenantDb = async (userDoc, rawPassword = null, companyOrUri = nu
       designation: userDoc.designation?._id || userDoc.designation || null,
       roleRef: userDoc.roleRef?._id || userDoc.roleRef || null,
       reportingManager: userDoc.reportingManager?._id || userDoc.reportingManager || null,
+      validUntil: userDoc.validUntil || null,
+      validFrom: userDoc.validFrom || null,
     };
 
     if (rawPassword) {

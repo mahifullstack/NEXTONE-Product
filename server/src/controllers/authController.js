@@ -100,7 +100,7 @@ const login = async (req, res, next) => {
       ],
     })
       .select('+password')
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode userSubscriptionStartDate userSubscriptionEndDate userLimit')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
@@ -174,6 +174,19 @@ const login = async (req, res, next) => {
           });
         }
       }
+
+      // Check User Subscription End Date (Separate from company tenure validity)
+      if (company.userSubscriptionEndDate) {
+        const userSubEndOfDay = new Date(company.userSubscriptionEndDate);
+        userSubEndOfDay.setHours(23, 59, 59, 999);
+        if (now > userSubEndOfDay) {
+          return res.status(403).json({
+            success: false,
+            isUserSubscriptionExpired: true,
+            message: `Company user subscription expired on ${new Date(company.userSubscriptionEndDate).toLocaleDateString()}. Access restricted. Please contact Super Administrator to renew.`,
+          });
+        }
+      }
     }
 
     // Enforce Individual User Validity and Expiration (User-wise Validity)
@@ -237,7 +250,7 @@ const login = async (req, res, next) => {
 const getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id)
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')

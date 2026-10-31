@@ -461,6 +461,11 @@ export function backendUserToFrontend(bUser) {
     bUser.allowCompanyUserCreation ?? 
     bUser._raw?.company?.allowCompanyUserCreation
   );
+  const allowCompanyDepartmentCreation = Boolean(
+    companyObj?.allowCompanyDepartmentCreation ?? 
+    bUser.allowCompanyDepartmentCreation ?? 
+    bUser._raw?.company?.allowCompanyDepartmentCreation
+  );
 
   return {
     id: bUser._id || bUser.id,
@@ -479,6 +484,7 @@ export function backendUserToFrontend(bUser) {
     company: companyObj || (companyId ? { _id: companyId } : null),
     companyId,
     allowCompanyUserCreation,
+    allowCompanyDepartmentCreation,
     reportingManager: bUser.reportingManager,
     isActive: bUser.isActive !== false,
     permissions: Array.isArray(bUser.permissions) ? bUser.permissions : [],

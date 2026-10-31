@@ -46,8 +46,7 @@ const authenticate = async (req, res, next) => {
   // 3. Query User from Database (pass DB errors to global handler, do not mask as 401)
   try {
     const user = await User.findById(decoded.id)
-      .select('-password')
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation mongoDbIdentifier mongoDbUri')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri userSubscriptionStartDate userSubscriptionEndDate userLimit')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
@@ -74,6 +73,33 @@ const authenticate = async (req, res, next) => {
         success: false,
         message: 'User account is inactive. Please contact administrator',
       });
+    }
+
+    // Enforce Individual User Validity (User-wise Validity)
+    if (user.role !== 'super_admin') {
+      const now = new Date();
+      if (user.validUntil) {
+        const userEndOfDay = new Date(user.validUntil);
+        userEndOfDay.setHours(23, 59, 59, 999);
+        if (now > userEndOfDay) {
+          return res.status(403).json({
+            success: false,
+            isUserExpired: true,
+            message: `Your user account access expired on ${new Date(user.validUntil).toLocaleDateString()}. Access restricted. Please contact your administrator to renew your access.`,
+          });
+        }
+      }
+
+      if (user.validFrom) {
+        const userStartOfDay = new Date(user.validFrom);
+        userStartOfDay.setHours(0, 0, 0, 0);
+        if (now < userStartOfDay) {
+          return res.status(403).json({
+            success: false,
+            message: `Your user account access begins on ${new Date(user.validFrom).toLocaleDateString()}.`,
+          });
+        }
+      }
     }
 
     // Enforce Company Validity and Expiration (Inclusive Start and End Date)
@@ -107,6 +133,19 @@ const authenticate = async (req, res, next) => {
           return res.status(403).json({
             success: false,
             message: `Company access period starts on ${new Date(company.startDate).toLocaleDateString()}.`,
+          });
+        }
+      }
+
+      // Enforce Company User Subscription Validity (Separated from company tenure)
+      if (company.userSubscriptionEndDate) {
+        const userSubEndOfDay = new Date(company.userSubscriptionEndDate);
+        userSubEndOfDay.setHours(23, 59, 59, 999);
+        if (now > userSubEndOfDay) {
+          return res.status(403).json({
+            success: false,
+            isUserSubscriptionExpired: true,
+            message: `Company user subscription expired on ${new Date(company.userSubscriptionEndDate).toLocaleDateString()}. Please contact Super Administrator to renew.`,
           });
         }
       }

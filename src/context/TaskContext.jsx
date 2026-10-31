@@ -104,6 +104,7 @@ export function TaskProvider({ children }) {
   // 8. Integration & Status State
   const [isLiveBackend, setIsLiveBackend] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(() => new Date());
 
   // 9. Dynamic Roles & Permissions State
   const [rolePermissions, setRolePermissions] = useState(getSavedRolePermissions);
@@ -154,10 +155,13 @@ export function TaskProvider({ children }) {
     }
   }, []);
 
-  // Load registration requests once for admin / super_admin
+  // Load registration requests ONLY for super_admin (Companies / Company Admins cannot approve registrations)
   useEffect(() => {
-    const role = currentUser?.role || currentUser?.backendRole;
-    if (!currentUser || (role !== 'admin' && role !== 'super_admin')) return;
+    const isSuper = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
+    if (!currentUser || !isSuper) {
+      setPendingRegistrations([]);
+      return;
+    }
     fetchPendingRegistrations();
   }, [currentUser, fetchPendingRegistrations]);
 
@@ -642,7 +646,8 @@ export function TaskProvider({ children }) {
   // -------------------------------------------------------------
   // Live Backend Data Fetching (Protected against infinite loops)
   // -------------------------------------------------------------
-  const fetchLiveBackendData = useCallback(async () => {
+  const fetchLiveBackendData = useCallback(async (options = {}) => {
+    const isSilent = Boolean(typeof options === 'object' && options?.silent);
     if (isFetchingRef.current) return;
     let token = getStoredToken();
     if (!token) {
@@ -653,7 +658,9 @@ export function TaskProvider({ children }) {
     }
     isFetchingRef.current = true;
 
-    setIsLoadingData(true);
+    if (!isSilent) {
+      setIsLoadingData(true);
+    }
 
     try {
       // 0. Verify and fetch live authenticated user profile (/api/auth/me)
@@ -663,6 +670,7 @@ export function TaskProvider({ children }) {
           const liveUser = backendUserToFrontend(meRes.data);
           const compObj = meRes.data?.company || liveUser.company || null;
           const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? liveUser.allowCompanyUserCreation);
+          const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? liveUser.allowCompanyDepartmentCreation);
 
           setCurrentUser(prev => {
             if (
@@ -670,6 +678,7 @@ export function TaskProvider({ children }) {
               prev?.role === liveUser.role &&
               prev?.email === liveUser.email &&
               Boolean(prev?.allowCompanyUserCreation) === canCreateUsers &&
+              Boolean(prev?.allowCompanyDepartmentCreation) === canCreateDepartments &&
               prev?.company?._id === (compObj?._id || compObj)
             ) {
               return prev; // Avoid new object reference if identical
@@ -682,6 +691,7 @@ export function TaskProvider({ children }) {
               ...liveUser,
               company: compObj || prev?.company || null,
               allowCompanyUserCreation: canCreateUsers,
+              allowCompanyDepartmentCreation: canCreateDepartments,
               permissions: {
                 hasTaskAccess: true,
                 hasCrmAccess: isAdm || userPerms.includes('crm'),
@@ -850,11 +860,15 @@ export function TaskProvider({ children }) {
       } catch (err) {
         console.warn('Could not fetch live roles master:', err.message);
       }
+
+      setLastRefreshedAt(new Date());
     } catch (overallErr) {
       console.warn('Backend sync completed with notices:', overallErr.message);
     } finally {
       isFetchingRef.current = false;
-      setIsLoadingData(false);
+      if (!isSilent) {
+        setIsLoadingData(false);
+      }
     }
   }, []);
 
@@ -880,6 +894,7 @@ export function TaskProvider({ children }) {
           const mappedUser = backendUserToFrontend(backendUser);
           const compObj = backendUser?.company || mappedUser.company || null;
           const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
+          const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation);
           const isAdm = mappedUser.role === 'admin' || mappedUser.role === 'super_admin' || mappedUser.backendRole === 'admin' || mappedUser.backendRole === 'super_admin';
           const isMgr = isAdm || mappedUser.role === 'manager';
           const userPerms = Array.isArray(mappedUser.permissions) ? mappedUser.permissions : [];
@@ -887,6 +902,7 @@ export function TaskProvider({ children }) {
             ...mappedUser,
             company: compObj,
             allowCompanyUserCreation: canCreateUsers,
+            allowCompanyDepartmentCreation: canCreateDepartments,
             permissions: {
               hasTaskAccess: true,
               hasCrmAccess: isAdm || userPerms.includes('crm'),
@@ -950,6 +966,52 @@ export function TaskProvider({ children }) {
       isMounted = false;
     };
   }, [fetchLiveBackendData]);
+
+  // -------------------------------------------------------------
+  // Automatic Real-Time Data Refresh (Periodic Polling & Focus Sync)
+  // Automatically keeps tasks, scores, users, and notifications fresh!
+  // -------------------------------------------------------------
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token || !currentUser) return;
+
+    let isSubscribed = true;
+    let lastRefreshTimestamp = Date.now();
+    const AUTO_REFRESH_INTERVAL_MS = 20000; // 20 seconds auto refresh for latest data
+
+    const runSilentAutoRefresh = async () => {
+      if (!isSubscribed) return;
+      if (document.hidden) return; // Do not poll if user minimized or switched tab
+      lastRefreshTimestamp = Date.now();
+      try {
+        await fetchLiveBackendData({ silent: true });
+      } catch (err) {
+        console.warn('Auto refresh notice:', err?.message || err);
+      }
+    };
+
+    // 1. Regular 20s interval
+    const timer = setInterval(() => {
+      runSilentAutoRefresh();
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    // 2. Immediate auto-refresh when user switches back to this browser tab
+    const handleVisibilityOrFocus = () => {
+      if (!document.hidden && Date.now() - lastRefreshTimestamp > 6000) {
+        runSilentAutoRefresh();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      isSubscribed = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [currentUser?.id, fetchLiveBackendData]);
 
   // Role and Auth Actions
   const switchRole = async (roleName) => {
@@ -2691,6 +2753,7 @@ export function TaskProvider({ children }) {
         fetchLiveBackendData,
         isLiveBackend,
         isLoadingData,
+        lastRefreshedAt,
         rolePermissions,
         userPermissions,
         designationPermissions,

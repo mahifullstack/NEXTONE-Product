@@ -103,6 +103,29 @@ const companySchema = new mongoose.Schema(
       default: false,
     },
 
+    // Department creation permission: if true, company admin can create departments; if false, only Super Admin can create departments
+    allowCompanyDepartmentCreation: {
+      type: Boolean,
+      default: false,
+    },
+
+    // Allowed User Limit (Capacity for non-root company users)
+    userLimit: {
+      type: Number,
+      default: 5,
+      min: [1, 'User limit must be at least 1'],
+    },
+
+    // User Subscription Validity Dates (Separated from company validity)
+    userSubscriptionStartDate: {
+      type: Date,
+      default: null,
+    },
+    userSubscriptionEndDate: {
+      type: Date,
+      default: null,
+    },
+
     adminUser: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -112,9 +135,16 @@ const companySchema = new mongoose.Schema(
       {
         renewedAt: { type: Date, default: Date.now },
         renewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        type: { type: String, enum: ['company_validity', 'user_limit', 'user_subscription'], default: 'user_limit' },
+        previousLimit: { type: Number },
+        newLimit: { type: Number },
+        additionalSlots: { type: Number },
         previousEndDate: { type: Date },
         newEndDate: { type: Date },
+        previousUserSubscriptionEndDate: { type: Date },
+        newUserSubscriptionEndDate: { type: Date },
         notes: { type: String, default: '' },
+        requestId: { type: mongoose.Schema.Types.ObjectId, ref: 'RenewalRequest' },
       },
     ],
     createdBy: {

@@ -8,7 +8,7 @@ import {
   UserCheck, UserX, UserPlus, Check, X, Sparkles, ChevronRight
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
-import { companyApi, userApi } from '../../utils/api.js';
+import { companyApi, userApi, renewalApi } from '../../utils/api.js';
 
 const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
@@ -55,6 +55,101 @@ export const CompanyManagement = () => {
   // User modal state (within company)
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+
+  // Directory View Switcher: 'directory' | 'renewals'
+  const [directoryViewTab, setDirectoryViewTab] = useState('directory');
+  const [renewalRequests, setRenewalRequests] = useState([]);
+  const [isLoadingRenewals, setIsLoadingRenewals] = useState(false);
+  const [renewalStatusFilter, setRenewalStatusFilter] = useState('all');
+
+  // Approval / Rejection Modals
+  const [selectedRenewalRequest, setSelectedRenewalRequest] = useState(null);
+  const [isApproveRenewalModalOpen, setIsApproveRenewalModalOpen] = useState(false);
+  const [isRejectRenewalModalOpen, setIsRejectRenewalModalOpen] = useState(false);
+  const [approvedSlotsInput, setApprovedSlotsInput] = useState(5);
+  const [approvalNotesInput, setApprovalNotesInput] = useState('');
+  const [rejectionNotesInput, setRejectionNotesInput] = useState('');
+  const [isProcessingRenewalAction, setIsProcessingRenewalAction] = useState(false);
+
+  // Fetch all renewal requests across companies
+  const fetchAllRenewalRequests = useCallback(async () => {
+    try {
+      setIsLoadingRenewals(true);
+      const res = await renewalApi.getRequests();
+      if (res?.success && Array.isArray(res.data)) {
+        setRenewalRequests(res.data);
+      }
+    } catch (err) {
+      console.warn('Could not load renewal requests:', err);
+    } finally {
+      setIsLoadingRenewals(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAllRenewalRequests();
+  }, [fetchAllRenewalRequests]);
+
+  const pendingRenewalsCount = useMemo(() => {
+    return renewalRequests.filter((r) => r.status === 'Pending').length;
+  }, [renewalRequests]);
+
+  const filteredRenewalRequests = useMemo(() => {
+    return renewalRequests.filter((r) => {
+      if (renewalStatusFilter === 'all') return true;
+      return r.status === renewalStatusFilter;
+    });
+  }, [renewalRequests, renewalStatusFilter]);
+
+  // Handle Approve Renewal Request
+  const handleApproveRenewal = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!selectedRenewalRequest) return;
+    setIsProcessingRenewalAction(true);
+    try {
+      const res = await renewalApi.approveRequest(selectedRenewalRequest._id, {
+        approvedSlots: Number(approvedSlotsInput),
+        reviewNotes: approvalNotesInput.trim(),
+      });
+      if (res?.success) {
+        addToast?.({ type: 'success', message: res.message || 'Renewal request approved!' });
+        setIsApproveRenewalModalOpen(false);
+        setSelectedRenewalRequest(null);
+        fetchAllRenewalRequests();
+        fetchCompanies();
+      } else {
+        addToast?.({ type: 'error', message: res?.message || 'Failed to approve renewal' });
+      }
+    } catch (err) {
+      addToast?.({ type: 'error', message: err?.data?.message || err?.message || 'Error approving renewal' });
+    } finally {
+      setIsProcessingRenewalAction(false);
+    }
+  };
+
+  // Handle Reject Renewal Request
+  const handleRejectRenewal = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!selectedRenewalRequest) return;
+    setIsProcessingRenewalAction(true);
+    try {
+      const res = await renewalApi.rejectRequest(selectedRenewalRequest._id, {
+        reviewNotes: rejectionNotesInput.trim() || 'Declined by Super Administrator',
+      });
+      if (res?.success) {
+        addToast?.({ type: 'info', message: res.message || 'Renewal request rejected' });
+        setIsRejectRenewalModalOpen(false);
+        setSelectedRenewalRequest(null);
+        fetchAllRenewalRequests();
+      } else {
+        addToast?.({ type: 'error', message: res?.message || 'Failed to reject renewal' });
+      }
+    } catch (err) {
+      addToast?.({ type: 'error', message: err?.data?.message || err?.message || 'Error rejecting renewal' });
+    } finally {
+      setIsProcessingRenewalAction(false);
+    }
+  };
 
   // Create/Edit Company Form State
   const [isTestingMongo, setIsTestingMongo] = useState(false);
@@ -104,6 +199,9 @@ export const CompanyManagement = () => {
     cloudinaryApiKey: '',
     cloudinaryApiSecret: '',
     hideUsers: false,
+    userLimit: 5,
+    userSubscriptionStartDate: new Date().toISOString().split('T')[0],
+    userSubscriptionEndDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
   });
 
   // Renew Form State
@@ -126,24 +224,45 @@ export const CompanyManagement = () => {
   const [formSubmitting, setFormSubmitting] = useState(false);
 
   // ── Load Companies ──
-  const fetchCompanies = useCallback(async () => {
+  const fetchCompanies = useCallback(async (isSilent = false) => {
     try {
-      setLoading(true);
+      if (!isSilent) setLoading(true);
       const res = await companyApi.getCompanies();
       if (res?.success && Array.isArray(res.data)) {
         setCompanies(res.data);
       }
     } catch (err) {
       console.error('Error fetching companies:', err);
-      addToast?.({ type: 'error', message: err?.message || 'Failed to load companies' });
+      if (!isSilent) {
+        addToast?.({ type: 'error', message: err?.message || 'Failed to load companies' });
+      }
     } finally {
-      setLoading(false);
+      if (!isSilent) setLoading(false);
     }
   }, [addToast]);
 
   useEffect(() => {
     fetchCompanies();
-  }, [fetchCompanies]);
+
+    // Auto-refresh companies every 25 seconds
+    const interval = setInterval(() => {
+      if (!document.hidden && !formSubmitting) {
+        fetchCompanies(true);
+      }
+    }, 25000);
+
+    const handleFocus = () => {
+      if (!document.hidden && !formSubmitting) {
+        fetchCompanies(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [fetchCompanies, formSubmitting]);
 
   // ── Load Single Company Details ──
   const fetchCompanyDetails = useCallback(async (companyId) => {
@@ -248,6 +367,9 @@ export const CompanyManagement = () => {
       cloudinaryCloudName: '',
       cloudinaryApiKey: '',
       cloudinaryApiSecret: '',
+      userLimit: 5,
+      userSubscriptionStartDate: today,
+      userSubscriptionEndDate: oneYearLater,
     });
     setMongoTestResult(null);
     setIsCreateModalOpen(true);
@@ -317,6 +439,9 @@ export const CompanyManagement = () => {
       cloudinaryApiKey: comp.cloudinaryApiKey || '',
       cloudinaryApiSecret: '',
       hideUsers: Boolean(comp.hideUsers) || false,
+      userLimit: comp.userLimit || 5,
+      userSubscriptionStartDate: comp.userSubscriptionStartDate ? new Date(comp.userSubscriptionStartDate).toISOString().split('T')[0] : '',
+      userSubscriptionEndDate: comp.userSubscriptionEndDate ? new Date(comp.userSubscriptionEndDate).toISOString().split('T')[0] : '',
     });
     setMongoTestResult(null);
     setIsEditModalOpen(true);
@@ -673,9 +798,75 @@ export const CompanyManagement = () => {
         </div>
       </div>
 
-      {/* ── IF NO COMPANY SELECTED: DIRECTORY VIEW ── */}
+      {/* ── IF NO COMPANY SELECTED: DIRECTORY OR RENEWAL REQUESTS VIEW ── */}
       {!selectedCompanyId ? (
         <>
+          {/* TOP DIRECTORY VIEW SWITCHER TABS */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+            <button
+              type="button"
+              onClick={() => setDirectoryViewTab('directory')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 18px',
+                borderRadius: 10,
+                border: 'none',
+                backgroundColor: directoryViewTab === 'directory' ? BRAND : '#ffffff',
+                color: directoryViewTab === 'directory' ? '#ffffff' : '#475569',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: directoryViewTab === 'directory' ? '0 2px 8px rgba(46,111,160,0.25)' : 'none',
+                borderBottom: directoryViewTab === 'directory' ? 'none' : '1px solid #e2e8f0',
+              }}
+            >
+              <Building size={16} />
+              <span>Companies Directory ({companies.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDirectoryViewTab('renewals');
+                fetchAllRenewalRequests();
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 18px',
+                borderRadius: 10,
+                border: 'none',
+                backgroundColor: directoryViewTab === 'renewals' ? BRAND : '#ffffff',
+                color: directoryViewTab === 'renewals' ? '#ffffff' : '#475569',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: directoryViewTab === 'renewals' ? '0 2px 8px rgba(46,111,160,0.25)' : 'none',
+                borderBottom: directoryViewTab === 'renewals' ? 'none' : '1px solid #e2e8f0',
+              }}
+            >
+              <RefreshCw size={16} />
+              <span>Renewal Requests</span>
+              {pendingRenewalsCount > 0 && (
+                <span style={{
+                  padding: '2px 7px',
+                  borderRadius: 10,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  backgroundColor: directoryViewTab === 'renewals' ? '#ffffff' : '#e11d48',
+                  color: directoryViewTab === 'renewals' ? BRAND : '#ffffff'
+                }}>
+                  {pendingRenewalsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {directoryViewTab === 'directory' ? (
+            <>
           {/* KPI CARDS */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 20 }}>
             <div style={{ background: '#ffffff', borderRadius: 12, padding: '16px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
@@ -796,7 +987,7 @@ export const CompanyManagement = () => {
                       <th style={{ padding: '12px 16px' }}>Location</th>
                       <th style={{ padding: '12px 16px' }}>Validity Period</th>
                       <th style={{ padding: '12px 16px' }}>Status</th>
-                      <th style={{ padding: '12px 16px' }}>Users</th>
+                      <th style={{ padding: '12px 16px' }}>User Limit</th>
                       <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
@@ -866,21 +1057,33 @@ export const CompanyManagement = () => {
                             {renderStatusBadge(comp)}
                           </td>
 
-                          {/* Users Count */}
+                          {/* User Limit & Capacity */}
                           <td style={{ padding: '14px 16px' }}>
-                            <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '3px 8px',
-                              borderRadius: 8,
-                              background: '#f1f5f9',
-                              fontSize: 12,
-                              fontWeight: 700,
-                              color: '#334155'
-                            }}>
-                              <Users size={12} /> {comp.userCount || 0}
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '3px 8px',
+                                borderRadius: 8,
+                                background: comp.isLimitExhausted ? '#fff1f2' : '#f1f5f9',
+                                border: comp.isLimitExhausted ? '1px solid #fecdd3' : '1px solid transparent',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: comp.isLimitExhausted ? '#e11d48' : '#334155'
+                              }}>
+                                <Users size={12} /> {comp.activeUsersCount || comp.userCount || 0} / {comp.userLimit || 5}
+                              </span>
+                              {comp.isLimitExhausted ? (
+                                <span style={{ fontSize: 10, color: '#e11d48', fontWeight: 700 }}>
+                                  Limit Exhausted
+                                </span>
+                              ) : (
+                                <span style={{ fontSize: 10, color: '#059669', fontWeight: 600 }}>
+                                  {comp.availableSlots ?? Math.max(0, (comp.userLimit || 5) - (comp.userCount || 0))} slots open
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Actions */}
@@ -1000,6 +1203,234 @@ export const CompanyManagement = () => {
               </div>
             )}
           </div>
+            </>
+          ) : (
+            /* ── RENEWAL REQUESTS VIEW (SUPER ADMIN) ── */
+            <div style={{ background: '#ffffff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+              {/* Header & Filter Controls */}
+              <div style={{ padding: '18px 22px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14, background: '#f8fafc' }}>
+                <div>
+                  <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <RefreshCw size={18} style={{ color: BRAND }} />
+                    <span>Company User Limit Renewal Requests</span>
+                    <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 12, background: '#e0f2fe', color: '#0369a1', fontWeight: 700 }}>
+                      {renewalRequests.length} Total
+                    </span>
+                  </h3>
+                  <p style={{ fontSize: 12.5, color: '#64748b', margin: '4px 0 0' }}>
+                    Review and approve or reject additional user capacity requests submitted by tenant Company Admins.
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {/* Status Filter */}
+                  <div style={{ display: 'flex', alignItems: 'center', background: '#ffffff', borderRadius: 8, padding: 3, border: '1px solid #cbd5e1' }}>
+                    {['all', 'Pending', 'Approved', 'Rejected'].map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setRenewalStatusFilter(status)}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: 6,
+                          border: 'none',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          backgroundColor: renewalStatusFilter === status ? BRAND : 'transparent',
+                          color: renewalStatusFilter === status ? '#ffffff' : '#64748b'
+                        }}
+                      >
+                        {status === 'all' ? 'All' : status}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={fetchAllRenewalRequests}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#475569',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <RefreshCw size={13} className={isLoadingRenewals ? 'spin' : ''} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Table or Empty State */}
+              {isLoadingRenewals ? (
+                <div style={{ padding: 60, textAlign: 'center', color: '#64748b' }}>
+                  <RefreshCw size={24} style={{ animation: 'spin 1s linear infinite', color: BRAND, marginBottom: 8 }} />
+                  <div>Loading renewal requests...</div>
+                </div>
+              ) : filteredRenewalRequests.length === 0 ? (
+                <div style={{ padding: 60, textAlign: 'center', color: '#64748b' }}>
+                  <Users size={36} style={{ color: '#cbd5e1', marginBottom: 10 }} />
+                  <div style={{ fontSize: 15, fontWeight: 700, color: '#334155' }}>No renewal requests found</div>
+                  <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>
+                    {renewalStatusFilter !== 'all' ? `No requests with status "${renewalStatusFilter}"` : 'Tenant companies have not submitted any user limit renewal requests yet.'}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', color: '#475569', fontSize: 12, fontWeight: 700, borderBottom: '1px solid #e2e8f0', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        <th style={{ padding: '12px 16px' }}>Company</th>
+                        <th style={{ padding: '12px 16px' }}>Current Capacity</th>
+                        <th style={{ padding: '12px 16px' }}>Requested Addition</th>
+                        <th style={{ padding: '12px 16px' }}>Proposed Total</th>
+                        <th style={{ padding: '12px 16px' }}>Reason / Notes</th>
+                        <th style={{ padding: '12px 16px' }}>Requested By</th>
+                        <th style={{ padding: '12px 16px' }}>Status</th>
+                        <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRenewalRequests.map((req) => {
+                        const compName = req.company?.companyName || req.companyName || 'Company';
+                        const compCode = req.company?.companyCode || '';
+                        const currentCap = req.currentLimit || req.company?.userLimit || 5;
+                        const reqSlots = req.requestedSlots || 0;
+                        const proposedCap = currentCap + reqSlots;
+
+                        return (
+                          <tr key={req._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                            <td style={{ padding: '14px 16px' }}>
+                              <div style={{ fontWeight: 700, color: '#0f172a' }}>{compName}</div>
+                              {compCode && <div style={{ fontSize: 11, color: '#64748b' }}>Code: {compCode}</div>}
+                            </td>
+                            <td style={{ padding: '14px 16px' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, background: '#f1f5f9', fontWeight: 700, color: '#334155' }}>
+                                <Users size={12} /> {currentCap} users
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px 16px' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, background: '#ecfdf5', color: '#059669', fontWeight: 800 }}>
+                                +{reqSlots} slots
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px 16px' }}>
+                              <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                                {proposedCap} users
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px 16px', maxWidth: 220 }}>
+                              <div style={{ fontSize: 12.5, color: '#334155', lineHeight: 1.4 }}>
+                                {req.reason || 'No description provided'}
+                              </div>
+                              {req.reviewNotes && (
+                                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4, fontStyle: 'italic' }}>
+                                  Reviewer: {req.reviewNotes}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: '14px 16px' }}>
+                              <div style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                                {req.requestedBy?.name || 'Company Admin'}
+                              </div>
+                              <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                                {new Date(req.createdAt).toLocaleDateString()}
+                              </div>
+                            </td>
+                            <td style={{ padding: '14px 16px' }}>
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '3px 8px',
+                                borderRadius: 12,
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                background: req.status === 'Approved' ? '#ecfdf5' : req.status === 'Rejected' ? '#fee2e2' : '#fef3c7',
+                                color: req.status === 'Approved' ? '#047857' : req.status === 'Rejected' ? '#b91c1c' : '#b45309'
+                              }}>
+                                {req.status === 'Approved' && <CheckCircle2 size={12} />}
+                                {req.status === 'Rejected' && <XCircle size={12} />}
+                                {req.status === 'Pending' && <Clock size={12} />}
+                                <span>{req.status}</span>
+                              </span>
+                            </td>
+                            <td style={{ padding: '14px 16px', textAlign: 'right' }}>
+                              {req.status === 'Pending' ? (
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedRenewalRequest(req);
+                                      setApprovedSlotsInput(req.requestedSlots || 5);
+                                      setApprovalNotesInput(`Approved ${req.requestedSlots || 5} user slots by Super Admin.`);
+                                      setIsApproveRenewalModalOpen(true);
+                                    }}
+                                    style={{
+                                      padding: '5px 10px',
+                                      borderRadius: 6,
+                                      border: '1px solid #a7f3d0',
+                                      background: '#ecfdf5',
+                                      color: '#059669',
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4
+                                    }}
+                                  >
+                                    <CheckCircle2 size={13} />
+                                    <span>Approve</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedRenewalRequest(req);
+                                      setRejectionNotesInput('');
+                                      setIsRejectRenewalModalOpen(true);
+                                    }}
+                                    style={{
+                                      padding: '5px 10px',
+                                      borderRadius: 6,
+                                      border: '1px solid #fecdd3',
+                                      background: '#fff1f2',
+                                      color: '#e11d48',
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4
+                                    }}
+                                  >
+                                    <XCircle size={13} />
+                                    <span>Reject</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                                  {req.reviewedAt ? new Date(req.reviewedAt).toLocaleDateString() : 'Processed'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </>
       ) : (
         /* ── COMPANY DETAILS VIEW (TABS: OVERVIEW, USERS, TASKS, REPORTS) ── */
@@ -1875,6 +2306,59 @@ export const CompanyManagement = () => {
                 </div>
               </div>
 
+              {/* SECTION 3B: USER LIMIT & USER SUBSCRIPTION */}
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: BRAND, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 12 }}>
+                  4. Allowed User Limit & User Subscription Validity
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                      Allowed User Limit (Capacity) *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      placeholder="e.g. 5"
+                      value={companyForm.userLimit || 5}
+                      onChange={(e) => setCompanyForm({ ...companyForm, userLimit: Math.max(1, parseInt(e.target.value) || 1) })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontWeight: 700 }}
+                    />
+                    <span style={{ fontSize: 11, color: '#64748b', display: 'block', marginTop: 3 }}>
+                      Max non-root employee accounts allowed.
+                    </span>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                      User Subscription Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={companyForm.userSubscriptionStartDate || ''}
+                      onChange={(e) => setCompanyForm({ ...companyForm, userSubscriptionStartDate: e.target.value })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                      User Subscription End Date
+                    </label>
+                    <input
+                      type="date"
+                      value={companyForm.userSubscriptionEndDate || ''}
+                      onChange={(e) => setCompanyForm({ ...companyForm, userSubscriptionEndDate: e.target.value })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                    />
+                    <span style={{ fontSize: 11, color: '#64748b', display: 'block', marginTop: 3 }}>
+                      Independent from company validity.
+                    </span>
+                  </div>
+                </div>
+              </div>
+
 
 
               
@@ -2400,6 +2884,203 @@ export const CompanyManagement = () => {
                 {formSubmitting ? 'Deleting...' : 'Yes, Delete Company'}
               </button>
             </div>
+          </div>
+        </div>
+      {/* ── APPROVE RENEWAL MODAL ── */}
+      {isApproveRenewalModalOpen && selectedRenewalRequest && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+          padding: 16
+        }}>
+          <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 480, padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <CheckCircle2 size={22} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 17, fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    Approve Renewal Request
+                  </h3>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    {selectedRenewalRequest.company?.companyName || selectedRenewalRequest.companyName}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsApproveRenewalModalOpen(false)}
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleApproveRenewal}>
+              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                  <span style={{ color: '#64748b' }}>Current User Limit:</span>
+                  <span style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRenewalRequest.currentLimit || selectedRenewalRequest.company?.userLimit || 5} users</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                  <span style={{ color: '#64748b' }}>Requested Slots:</span>
+                  <span style={{ fontWeight: 700, color: '#059669' }}>+{selectedRenewalRequest.requestedSlots || 0} users</span>
+                </div>
+                {selectedRenewalRequest.reason && (
+                  <div style={{ fontSize: 12, color: '#475569', marginTop: 8, borderTop: '1px dashed #cbd5e1', paddingTop: 6 }}>
+                    <strong>Reason:</strong> {selectedRenewalRequest.reason}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                  Approved Additional User Slots *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={approvedSlotsInput}
+                  onChange={(e) => setApprovedSlotsInput(Math.max(1, parseInt(e.target.value) || 1))}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700 }}
+                />
+                <div style={{ fontSize: 11.5, color: '#059669', fontWeight: 600, marginTop: 4 }}>
+                  New Limit will become: {(selectedRenewalRequest.currentLimit || selectedRenewalRequest.company?.userLimit || 5) + Number(approvedSlotsInput)} users
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                  Super Admin Approval Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={approvalNotesInput}
+                  onChange={(e) => setApprovalNotesInput(e.target.value)}
+                  placeholder="Notes or approval terms..."
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, resize: 'vertical' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setIsApproveRenewalModalOpen(false)}
+                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessingRenewalAction}
+                  style={{
+                    padding: '8px 20px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#059669',
+                    color: '#ffffff',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isProcessingRenewalAction ? 'Approving...' : 'Confirm Approval & Increase Limit'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── REJECT RENEWAL MODAL ── */}
+      {isRejectRenewalModalOpen && selectedRenewalRequest && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+          padding: 16
+        }}>
+          <div style={{ background: '#ffffff', borderRadius: 16, width: '100%', maxWidth: 460, padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <XCircle size={22} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 17, fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    Reject Renewal Request
+                  </h3>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    {selectedRenewalRequest.company?.companyName || selectedRenewalRequest.companyName}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRejectRenewalModalOpen(false)}
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleRejectRenewal}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+                  Rejection Reason / Notes for Company Admin *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={rejectionNotesInput}
+                  onChange={(e) => setRejectionNotesInput(e.target.value)}
+                  placeholder="Explain why this request is being declined..."
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, resize: 'vertical' }}
+                />
+                <span style={{ fontSize: 11, color: '#64748b', display: 'block', marginTop: 4 }}>
+                  The existing user limit will remain unchanged. This message will be visible to the Company Admin.
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setIsRejectRenewalModalOpen(false)}
+                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessingRenewalAction}
+                  style={{
+                    padding: '8px 20px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#dc2626',
+                    color: '#ffffff',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isProcessingRenewalAction ? 'Rejecting...' : 'Confirm Rejection'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -137,14 +137,26 @@ export const RoleMaster = ({ embedded = false }) => {
   } = useTaskContext();
 
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
+  const canCompanyCreateDept = isSuperAdmin || Boolean(
+    currentUser?.allowCompanyDepartmentCreation ??
+    currentUser?.company?.allowCompanyDepartmentCreation
+  );
 
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
-  const validTabs = ['credentials', 'approvals', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system'];
+  const validTabs = isSuperAdmin
+    ? ['credentials', 'approvals', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system']
+    : ['credentials', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system'];
   const initialTab = (rawTab && validTabs.includes(rawTab)) ? (rawTab === 'roles' || rawTab === 'system' ? 'credentials' : rawTab) : 'credentials';
 
   // Active Main Tab: Departments, Designations, Credentials, Approvals, Cities, Areas, Settings
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (!isSuperAdmin && activeTab === 'approvals') {
+      setActiveTab('credentials');
+    }
+  }, [isSuperAdmin, activeTab]);
   const [selectedCityForArea, setSelectedCityForArea] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDepartment, setFilterDepartment] = useState('all');
@@ -1272,27 +1284,48 @@ export const RoleMaster = ({ embedded = false }) => {
 
             {activeTab === 'departments' && (
               <>
-                <button
-                  type="button"
-                  onClick={handleOpenCreateDept}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '7px 14px',
-                    borderRadius: 7,
-                    border: 'none',
-                    backgroundColor: BRAND,
-                    color: '#ffffff',
-                    fontSize: 12.5,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 1px 3px rgba(46,111,160,0.2)'
-                  }}
-                >
-                  <Plus size={14} />
-                  <span>Add Department</span>
-                </button>
+                {canCompanyCreateDept ? (
+                  <button
+                    type="button"
+                    onClick={handleOpenCreateDept}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '7px 14px',
+                      borderRadius: 7,
+                      border: 'none',
+                      backgroundColor: BRAND,
+                      color: '#ffffff',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      boxShadow: '0 1px 3px rgba(46,111,160,0.2)'
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>Add Department</span>
+                  </button>
+                ) : (
+                  <div
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 7,
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      color: '#92400e',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                    title="Department creation is restricted. Contact Super Admin."
+                  >
+                    <ShieldAlert size={14} color="#d97706" />
+                    <span>Department Creation Restricted (Contact Super Admin)</span>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -1525,43 +1558,45 @@ export const RoleMaster = ({ embedded = false }) => {
           </div>
         </div>
 
-        {/* Pending Approvals */}
-        <div
-          onClick={() => setActiveTab('approvals')}
-          style={{
-            background: pendingRegistrations.length > 0 ? '#fffbeb' : (activeTab === 'approvals' ? '#edf5fb' : '#ffffff'),
-            borderRadius: 8,
-            border: `1px solid ${pendingRegistrations.length > 0 ? '#fde68a' : (activeTab === 'approvals' ? '#c0d8ec' : '#e2e8f0')}`,
-            padding: '10px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            cursor: 'pointer',
-            transition: 'all 0.15s ease'
-          }}
-        >
-          <div style={{
-            width: 34,
-            height: 34,
-            borderRadius: 7,
-            background: pendingRegistrations.length > 0 ? '#fef3c7' : '#f8fafc',
-            color: pendingRegistrations.length > 0 ? '#d97706' : '#64748b',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <UserCheck size={16} />
-          </div>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 600, color: pendingRegistrations.length > 0 ? '#92400e' : '#64748b' }}>
-              Pending Approvals
+        {/* Pending Approvals (Super Admin Only) */}
+        {isSuperAdmin && (
+          <div
+            onClick={() => setActiveTab('approvals')}
+            style={{
+              background: pendingRegistrations.length > 0 ? '#fffbeb' : (activeTab === 'approvals' ? '#edf5fb' : '#ffffff'),
+              borderRadius: 8,
+              border: `1px solid ${pendingRegistrations.length > 0 ? '#fde68a' : (activeTab === 'approvals' ? '#c0d8ec' : '#e2e8f0')}`,
+              padding: '10px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              cursor: 'pointer',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <div style={{
+              width: 34,
+              height: 34,
+              borderRadius: 7,
+              background: pendingRegistrations.length > 0 ? '#fef3c7' : '#f8fafc',
+              color: pendingRegistrations.length > 0 ? '#d97706' : '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}>
+              <UserCheck size={16} />
             </div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: pendingRegistrations.length > 0 ? '#b45309' : '#0f172a' }}>
-              {pendingRegistrations.length}
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 600, color: pendingRegistrations.length > 0 ? '#92400e' : '#64748b' }}>
+                Pending Approvals
+              </div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: pendingRegistrations.length > 0 ? '#b45309' : '#0f172a' }}>
+                {pendingRegistrations.length}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* System Settings */}
         <div
@@ -1588,8 +1623,8 @@ export const RoleMaster = ({ embedded = false }) => {
         </div>
       </div>
 
-      {/* ── Pending Approvals Alert Banner (Visible when there are pending registrations) ── */}
-      {pendingRegistrations.length > 0 && activeTab !== 'approvals' && (
+      {/* ── Pending Approvals Alert Banner (Visible only to Super Admin when there are pending registrations) ── */}
+      {isSuperAdmin && pendingRegistrations.length > 0 && activeTab !== 'approvals' && (
         <div style={{
           background: 'linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%)',
           border: '1px solid #fde68a',
@@ -1684,13 +1719,13 @@ export const RoleMaster = ({ embedded = false }) => {
               { id: 'plants', label: 'Plant Master', icon: Factory },
               { id: 'cities', label: 'City Master', icon: Building2 },
               { id: 'areas', label: 'Area Master', icon: MapPin },
-              {
+              ...(isSuperAdmin ? [{
                 id: 'approvals',
                 label: 'Pending Approvals',
                 icon: UserCheck,
                 count: pendingRegistrations.length,
                 isAlert: pendingRegistrations.length > 0
-              }
+              }] : [])
             ].map(tab => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -3203,7 +3238,7 @@ export const RoleMaster = ({ embedded = false }) => {
             {/* ══════════════════════════════════════════════════════════════
             TAB: PENDING REGISTRATION APPROVALS QUEUE (ADMIN APPROVAL)
            ══════════════════════════════════════════════════════════════ */}
-            {activeTab === 'approvals' && (
+            {isSuperAdmin && activeTab === 'approvals' && (
               <div>
                 {/* Approvals Header & Sub-bar */}
                 <div style={{

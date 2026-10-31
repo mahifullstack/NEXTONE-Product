@@ -41,6 +41,10 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
   const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
+  const canCompanyCreateDept = isSuperAdmin || Boolean(
+    currentUser?.allowCompanyDepartmentCreation ??
+    currentUser?.company?.allowCompanyDepartmentCreation
+  );
 
   // Dedicated single module: Task Management
   const activeModuleId = 'task';
@@ -90,6 +94,10 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     if (!item || !item.to) return false;
     const currentPath = location.pathname;
     const currentSearch = location.search;
+
+    if (item.id === 'company-departments' && (currentPath === '/tasks/departments' || (currentPath === '/tasks/settings' && currentSearch.includes('tab=departments')))) {
+      return true;
+    }
 
     if (item.to.includes('?')) {
       const [itemPath, itemQuery] = item.to.split('?');

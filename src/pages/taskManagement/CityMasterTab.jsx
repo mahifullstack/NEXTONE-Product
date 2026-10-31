@@ -70,6 +70,25 @@ export const CityMasterTab = ({ onNavigateToAreas }) => {
 
   useEffect(() => {
     loadCities();
+
+    // Auto-refresh cities periodically
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        loadCities(true);
+      }
+    }, 25000);
+
+    const handleFocus = () => {
+      if (!document.hidden) {
+        loadCities(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   // Unique States list for filter

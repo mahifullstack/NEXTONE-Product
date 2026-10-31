@@ -302,6 +302,12 @@ export const userApi = {
     if (userData.mobile) {
       payload.mobile = String(userData.mobile).trim();
     }
+    if (userData.validUntil !== undefined) {
+      payload.validUntil = userData.validUntil ? userData.validUntil : null;
+    }
+    if (userData.validFrom !== undefined) {
+      payload.validFrom = userData.validFrom ? userData.validFrom : null;
+    }
 
     if (!payload.company && !payload.companyId) {
       try {
@@ -356,6 +362,12 @@ export const userApi = {
     }
     if (Array.isArray(userData.permissions)) {
       payload.permissions = userData.permissions;
+    }
+    if (userData.validUntil !== undefined) {
+      payload.validUntil = userData.validUntil ? userData.validUntil : null;
+    }
+    if (userData.validFrom !== undefined) {
+      payload.validFrom = userData.validFrom ? userData.validFrom : null;
     }
     return apiRequest(`/users/${id}`, {
       method: 'PUT',
@@ -1085,6 +1097,58 @@ export const companyApi = {
       body: JSON.stringify({ mongoDbUri }),
     }),
   getPublicInfo: (identifier) => apiRequest(`/companies/public/${encodeURIComponent(identifier)}`),
+  getRenewalHistory: (companyId) => apiRequest(`/renewal-requests/company/${companyId}`),
+  createRenewalRequest: (data) =>
+    apiRequest('/renewal-requests', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getRenewalRequests: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') query.append(k, v);
+    });
+    const qs = query.toString();
+    return apiRequest(`/renewal-requests${qs ? `?${qs}` : ''}`);
+  },
+  approveRenewalRequest: (id, data = {}) =>
+    apiRequest(`/renewal-requests/${id}/approve`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  rejectRenewalRequest: (id, data = {}) =>
+    apiRequest(`/renewal-requests/${id}/reject`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+};
+
+export const renewalApi = {
+  createRequest: (data) =>
+    apiRequest('/renewal-requests', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getRequests: (params = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') query.append(k, v);
+    });
+    const qs = query.toString();
+    return apiRequest(`/renewal-requests${qs ? `?${qs}` : ''}`);
+  },
+  getCompanyRenewalHistory: (companyId) =>
+    apiRequest(`/renewal-requests/company/${companyId}`),
+  approveRequest: (id, data = {}) =>
+    apiRequest(`/renewal-requests/${id}/approve`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  rejectRequest: (id, data = {}) =>
+    apiRequest(`/renewal-requests/${id}/reject`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
 };
 
 export default {
@@ -1110,6 +1174,7 @@ export default {
   leadApi,
   cityApi,
   companyApi,
+  renewalApi,
   getStoredToken,
   setStoredToken,
   removeStoredToken,

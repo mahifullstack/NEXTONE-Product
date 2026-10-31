@@ -8,6 +8,13 @@ const User = require('../models/User');
  */
 const getRegistrationRequests = async (req, res, next) => {
   try {
+    if (req.user?.role !== 'super_admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only Super Administrator is authorized to view or manage registration requests.',
+      });
+    }
+
     const { status, search } = req.query;
     const filter = {};
 

@@ -13,13 +13,13 @@ const { authorize } = require('../middlewares/roleMiddleware');
 
 router
   .route('/')
-  .get(authenticate, getRegistrationRequests)
+  .get(authenticate, authorize('super_admin'), getRegistrationRequests)
   .post(createRegistrationRequest);
 
 router
   .route('/:id')
-  .get(authenticate, getRegistrationRequestById)
-  .delete(authenticate, authorize('admin'), deleteRegistrationRequest);
+  .get(authenticate, authorize('super_admin'), getRegistrationRequestById)
+  .delete(authenticate, authorize('super_admin'), deleteRegistrationRequest);
 
 router.post('/:id/approve', authenticate, authorize('super_admin'), approveRegistrationRequest);
 router.post('/:id/reject', authenticate, authorize('super_admin'), rejectRegistrationRequest);

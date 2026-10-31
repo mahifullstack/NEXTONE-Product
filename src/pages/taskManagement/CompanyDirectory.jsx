@@ -82,6 +82,9 @@ export const CompanyDirectory = () => {
     postalCode: '',
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    userLimit: 5,
+    userSubscriptionStartDate: new Date().toISOString().split('T')[0],
+    userSubscriptionEndDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     mongoDbIdentifier: '',
     mongoDbHost: '127.0.0.1',
     mongoDbPort: 27017,
@@ -94,6 +97,7 @@ export const CompanyDirectory = () => {
     isActive: true,
     hideUsers: false,
     allowCompanyUserCreation: false,
+    allowCompanyDepartmentCreation: false,
   };
   const [formData, setFormData] = useState(initialFormState);
 
@@ -176,6 +180,9 @@ export const CompanyDirectory = () => {
       postalCode: company.postalCode || '',
       startDate: company.startDate ? new Date(company.startDate).toISOString().split('T')[0] : '',
       endDate: company.endDate ? new Date(company.endDate).toISOString().split('T')[0] : '',
+      userLimit: company.userLimit || 5,
+      userSubscriptionStartDate: company.userSubscriptionStartDate ? new Date(company.userSubscriptionStartDate).toISOString().split('T')[0] : '',
+      userSubscriptionEndDate: company.userSubscriptionEndDate ? new Date(company.userSubscriptionEndDate).toISOString().split('T')[0] : '',
       mongoDbIdentifier: company.mongoDbIdentifier || '',
       mongoDbHost: company.mongoDbHost || '127.0.0.1',
       mongoDbPort: company.mongoDbPort || 27017,
@@ -188,6 +195,7 @@ export const CompanyDirectory = () => {
       isActive: company.isActive !== false,
       hideUsers: Boolean(company.hideUsers) || false,
       allowCompanyUserCreation: Boolean(company.allowCompanyUserCreation) || false,
+      allowCompanyDepartmentCreation: Boolean(company.allowCompanyDepartmentCreation) || false,
     });
     setFormError('');
     setDbTestResult(null);
@@ -701,12 +709,30 @@ export const CompanyDirectory = () => {
                         )}
                       </td>
 
-                      {/* User Count */}
+                      {/* User Limit & Capacity */}
                       <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, backgroundColor: '#eff6ff', color: '#2563eb', fontWeight: 600, fontSize: '12px' }}>
-                          <Users size={12} />
-                          <span>{company.userCount || 0}</span>
-                        </span>
+                        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '3px 8px',
+                            borderRadius: 6,
+                            backgroundColor: company.isLimitExhausted ? '#fff1f2' : '#eff6ff',
+                            border: company.isLimitExhausted ? '1px solid #fecdd3' : '1px solid transparent',
+                            color: company.isLimitExhausted ? '#e11d48' : '#2563eb',
+                            fontWeight: 700,
+                            fontSize: '12px'
+                          }}>
+                            <Users size={12} />
+                            <span>{company.activeUsersCount || company.userCount || 0} / {company.userLimit || 5}</span>
+                          </span>
+                          {company.isLimitExhausted && (
+                            <span style={{ fontSize: '10px', color: '#e11d48', fontWeight: 700 }}>
+                              Limit Reached
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Task Count */}
@@ -1146,6 +1172,60 @@ export const CompanyDirectory = () => {
                 </div>
               </div>
 
+              {/* Section 3B: Allowed User Limit & User Subscription */}
+              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                <h4 style={{ margin: '0 0 12px 0', fontSize: '13.5px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Users size={16} color={BRAND} />
+                  <span>3B. Allowed User Limit & User Subscription</span>
+                </h4>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                      Allowed User Limit *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={formData.userLimit || 5}
+                      onChange={(e) => setFormData({ ...formData, userLimit: Math.max(1, parseInt(e.target.value) || 1) })}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, boxSizing: 'border-box' }}
+                    />
+                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: 3 }}>
+                      Max non-root employee accounts.
+                    </span>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                      User Subscription Start
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.userSubscriptionStartDate || ''}
+                      onChange={(e) => setFormData({ ...formData, userSubscriptionStartDate: e.target.value })}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                      User Subscription End
+                    </label>
+                    <input
+                      type="date"
+                      value={formData.userSubscriptionEndDate || ''}
+                      onChange={(e) => setFormData({ ...formData, userSubscriptionEndDate: e.target.value })}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    />
+                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: 3 }}>
+                      Independent validity.
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Section 4: MongoDB Connection URL */}
               <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
@@ -1332,6 +1412,36 @@ export const CompanyDirectory = () => {
                         {formData.allowCompanyUserCreation
                           ? 'Permission Enabled: This company\'s admin can independently add and manage users.'
                           : 'Permission Restricted: This company cannot create users. Company users must be created exclusively by Super Admin.'}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Section 7: Company Department Creation Permission */}
+                <div style={{
+                  padding: '14px 16px',
+                  borderRadius: 10,
+                  backgroundColor: formData.allowCompanyDepartmentCreation ? '#f0fdf4' : '#fffbeb',
+                  border: formData.allowCompanyDepartmentCreation ? '1.5px solid #86efac' : '1px solid #fde68a',
+                  transition: 'all 0.2s ease',
+                  marginTop: '12px'
+                }}>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer', userSelect: 'none' }}>
+                    <input
+                      type="checkbox"
+                      name="comp_allow_dept_creation"
+                      checked={Boolean(formData.allowCompanyDepartmentCreation)}
+                      onChange={(e) => setFormData({ ...formData, allowCompanyDepartmentCreation: e.target.checked })}
+                      style={{ width: 18, height: 18, accentColor: BRAND, cursor: 'pointer', marginTop: 2, flexShrink: 0 }}
+                    />
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: formData.allowCompanyDepartmentCreation ? '#15803d' : '#b45309' }}>
+                        Allow Company to Create Departments
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: 3, lineHeight: 1.45 }}>
+                        {formData.allowCompanyDepartmentCreation
+                          ? 'Permission Enabled: This company\'s admin can create, edit, and organize departments.'
+                          : 'Permission Restricted: This company cannot create departments. Departments must be created exclusively by Super Admin.'}
                       </div>
                     </div>
                   </label>

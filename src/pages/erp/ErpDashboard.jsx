@@ -160,6 +160,25 @@ export const ErpDashboard = () => {
 
   useEffect(() => {
     loadDashboardData(false);
+
+    // Auto-refresh ERP dashboard data every 25 seconds
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        loadDashboardData(true);
+      }
+    }, 25000);
+
+    const handleFocus = () => {
+      if (!document.hidden) {
+        loadDashboardData(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [loadDashboardData]);
 
   // Safe String Helpers

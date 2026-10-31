@@ -198,6 +198,16 @@ const createDepartment = async (req, res, next) => {
       });
     }
 
+    if (req.user?.role !== 'super_admin' && company) {
+      const compDoc = await Company.findById(company);
+      if (compDoc && !compDoc.allowCompanyDepartmentCreation) {
+        return res.status(403).json({
+          success: false,
+          message: 'Department creation is restricted for this company. Please contact Super Admin.',
+        });
+      }
+    }
+
     // Check duplicate name within the same company
     const existingName = await Department.findOne({
       $or: [
