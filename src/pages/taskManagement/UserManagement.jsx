@@ -45,14 +45,32 @@ export const UserManagement = () => {
 
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
-  const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
   const isCompanyOwner = Boolean(
-    currentUser?.isCompanyAccount ||
-    (currentUser?.company?.adminUser && (String(currentUser.company.adminUser) === String(currentUser._id) || String(currentUser.company.adminUser._id) === String(currentUser._id))) ||
-    (roleName === 'admin' && currentUser?.isCompany)
+    !isSuperAdmin && (
+      currentUser?.isCompanyAccount === true ||
+      currentUser?.isCompanyOwner === true ||
+      currentUser?.companyRole === 'owner' ||
+      roleName === 'owner' ||
+      roleName === 'company_owner' ||
+      (currentUser?.company?.adminUser && (
+        String(currentUser.company.adminUser) === String(currentUser._id || currentUser.id) ||
+        String(currentUser.company.adminUser?._id) === String(currentUser._id || currentUser.id)
+      )) ||
+      (currentUser?.company?.email && currentUser?.email && (
+        currentUser.company.email.toLowerCase() === currentUser.email.toLowerCase()
+      ))
+    )
   );
-  const isCompanyAdmin = isAdmin && !isCompanyOwner && !isSuperAdmin;
-  const isHod = Boolean(currentUser?.isHod);
+  const isCompanyAdmin = Boolean(
+    !isSuperAdmin && !isCompanyOwner && (
+      roleName === 'admin' ||
+      roleName === 'company_admin' ||
+      roleName === 'company admin' ||
+      currentUser?.backendRole === 'admin'
+    )
+  );
+  const isHod = Boolean(!isSuperAdmin && !isCompanyOwner && !isCompanyAdmin && (currentUser?.isHod || roleName.includes('hod')));
+  const isAdmin = isSuperAdmin || isCompanyOwner || isCompanyAdmin;
   const isEmployee = !isAdmin && !isHod;
 
   // Live state of company's user creation permission directly from backend
@@ -78,15 +96,20 @@ export const UserManagement = () => {
     checkCompanyPermission();
   }, [checkCompanyPermission]);
 
-  const canCompanyCreateUser = isSuperAdmin || 
+  // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can create users or departments
+  const canCompanyCreateUser = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
+    isSuperAdmin || 
     (liveCompanyPermission !== null
       ? liveCompanyPermission
-      : Boolean(currentUser?.company?.allowCompanyUserCreation || currentUser?.allowCompanyUserCreation));
+      : Boolean(currentUser?.company?.allowCompanyUserCreation || currentUser?.allowCompanyUserCreation))
+  );
 
-  const canCompanyCreateDepartment = isSuperAdmin || 
+  const canCompanyCreateDepartment = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
+    isSuperAdmin || 
     (liveCompanyDeptPermission !== null
       ? liveCompanyDeptPermission
-      : Boolean(currentUser?.company?.allowCompanyDepartmentCreation || currentUser?.allowCompanyDepartmentCreation));
+      : Boolean(currentUser?.company?.allowCompanyDepartmentCreation || currentUser?.allowCompanyDepartmentCreation))
+  );
 
   // Local state
   // Local state - initialize with context users if already loaded to eliminate any first-render empty blink
@@ -462,12 +485,23 @@ export const UserManagement = () => {
     return found ? (found.departmentName || found.name) : '—';
   }, [effectiveDepartments]);
 
-  // Effective users list: always fall back to context users if userList is empty so data never flickers/blinks
+  // Effective users list: always filter out the root company owner account from the regular users directory
   const effectiveUserList = useMemo(() => {
-    if (Array.isArray(userList) && userList.length > 0) return userList;
-    if (Array.isArray(users) && users.length > 0) return users;
-    return [];
-  }, [userList, users]);
+    const rawList = Array.isArray(userList) && userList.length > 0 ? userList : (Array.isArray(users) && users.length > 0 ? users : []);
+    const comp = currentUser?.company || activeCompanyContext;
+    const compEmail = (comp?.email || '').toLowerCase().trim();
+    const compAdminId = (comp?.adminUser?._id || comp?.adminUser || '').toString();
+
+    return rawList.filter(u => {
+      // Exclude root company owner / company account
+      if (u.isCompanyAccount === true || u.isCompanyOwner === true || u.companyRole === 'owner') return false;
+      const uId = (u._id || u.id || '').toString();
+      if (compAdminId && uId === compAdminId) return false;
+      const uEmail = (u.email || '').toLowerCase().trim();
+      if (compEmail && uEmail === compEmail) return false;
+      return true;
+    });
+  }, [userList, users, currentUser, activeCompanyContext]);
 
   // Stats
   const stats = useMemo(() => {
@@ -1138,7 +1172,7 @@ export const UserManagement = () => {
                 <Building size={16} />
                 <span>+ Add Department</span>
               </button>
-            ) : (
+            ) : (isCompanyAdmin || isCompanyOwner) ? (
               <div
                 style={{
                   padding: '8px 14px',
@@ -1157,7 +1191,7 @@ export const UserManagement = () => {
                 <ShieldAlert size={15} color="#d97706" />
                 <span>Department Creation Restricted (Contact Super Admin)</span>
               </div>
-            )
+            ) : null
           )}
         </div>
       </div>
@@ -1244,7 +1278,7 @@ export const UserManagement = () => {
         <>
 
       {/* ── COMPANY USER LIMIT & RENEWAL STATUS BAR ── */}
-      {companyRenewalData && (
+      {companyRenewalData && (isAdmin || isCompanyOwner || isSuperAdmin) && (
         <div style={{
           background: companyRenewalData.isLimitExhausted ? '#fff1f2' : '#ffffff',
           borderRadius: 14,

@@ -1856,10 +1856,10 @@ export const CompanyManagement = () => {
                                   fontSize: 11.5,
                                   fontWeight: 700,
                                   textTransform: 'capitalize',
-                                  background: u.role === 'admin' ? '#e0f2fe' : u.role === 'manager' ? '#fef3c7' : '#f1f5f9',
-                                  color: u.role === 'admin' ? '#0369a1' : u.role === 'manager' ? '#b45309' : '#475569'
+                                  background: (u.role === 'owner' || u.isCompanyOwner) ? '#eff6ff' : u.role === 'admin' ? '#e0f2fe' : u.role === 'manager' ? '#fef3c7' : '#f1f5f9',
+                                  color: (u.role === 'owner' || u.isCompanyOwner) ? '#2563eb' : u.role === 'admin' ? '#0369a1' : u.role === 'manager' ? '#b45309' : '#475569'
                                 }}>
-                                  {u.role ? u.role.replace('_', ' ') : 'Employee'}
+                                  {(u.role === 'owner' || u.isCompanyOwner) ? 'Owner' : u.role ? u.role.replace('_', ' ') : 'Employee'}
                                 </span>
                               </td>
                               <td style={{ padding: '12px 16px' }}>

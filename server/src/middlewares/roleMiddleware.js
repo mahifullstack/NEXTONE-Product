@@ -21,9 +21,9 @@ const authorize = (...roles) => {
       return next();
     }
 
-    // 2. Admin role inheritance (admin satisfies 'admin' or 'manager' or 'employee')
-    if (userRole === 'admin') {
-      if (roles.includes('super_admin') && !roles.includes('admin')) {
+    // 2. Owner & Admin role inheritance (owner/admin satisfies 'admin', 'manager', 'employee', 'owner')
+    if (userRole === 'owner' || userRole === 'admin' || req.user.isCompanyOwner === true || req.user.isCompanyAccount === true) {
+      if (roles.includes('super_admin') && !roles.includes('admin') && !roles.includes('owner')) {
         return res.status(403).json({
           success: false,
           message: 'Forbidden: Super Admin privilege is required',

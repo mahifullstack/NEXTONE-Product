@@ -5,6 +5,54 @@ const Role = require('../models/Role');
 const Company = require('../models/Company');
 const RegistrationRequest = require('../models/RegistrationRequest');
 const rbacService = require('../services/rbacService');
+const { withTenantContext, syncUserToTenantDb, deleteUserFromTenantDb } = require('../config/tenantManager');
+
+/**
+ * Helper to find a user across master DB or dedicated tenant DB
+ */
+const findUserInMasterOrTenant = async (userId, targetCompanyId = null) => {
+  let user = await User.findById(userId);
+  let tenantCompany = null;
+
+  if (!user) {
+    if (targetCompanyId) {
+      const comp = await Company.findById(targetCompanyId);
+      if (comp?.mongoDbUri) {
+        try {
+          const tUser = await withTenantContext(comp, async () => {
+            return await User.findById(userId);
+          });
+          if (tUser) {
+            user = tUser;
+            tenantCompany = comp;
+          }
+        } catch (e) {
+          console.warn('[findUserInMasterOrTenant] Tenant lookup note:', e.message);
+        }
+      }
+    }
+
+    if (!user) {
+      const companiesWithTenant = await Company.find({ mongoDbUri: { $exists: true, $ne: '' } }).select('_id name mongoDbUri');
+      for (const comp of companiesWithTenant) {
+        try {
+          const tUser = await withTenantContext(comp, async () => {
+            return await User.findById(userId);
+          });
+          if (tUser) {
+            user = tUser;
+            tenantCompany = comp;
+            break;
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+  }
+
+  return { user, tenantCompany };
+};
 
 /**
  * @desc    Get all users (Admin only)
@@ -20,8 +68,10 @@ const getUsers = async (req, res, next) => {
     const rbacFilter = await rbacService.getAuthorizedUserFilter(req.user, activeCompany);
     const query = { ...rbacFilter };
 
-    if (req.query.excludeCompanyAccount === 'true') {
+    // By default, exclude the root Company Owner account from the regular user directory
+    if (req.query.includeCompanyAccount !== 'true') {
       query.isCompanyAccount = { $ne: true };
+      query.isCompanyOwner = { $ne: true };
       const companyIdForExclusion = req.user?.role === 'super_admin' ? activeCompany : (req.companyId || req.user?.company);
       if (companyIdForExclusion) {
         const companyRec = await Company.findById(companyIdForExclusion).select('adminUser email');
@@ -77,13 +127,10 @@ const getUsers = async (req, res, next) => {
  */
 const getUserById = async (req, res, next) => {
   try {
-    const user = await User.findById(req.params.id)
-      .select('-password')
-      .populate('reportingManager', 'name email role')
-      .populate('department', 'departmentName name departmentCode')
-      .populate('departmentIds', 'departmentName name departmentCode')
-      .populate('designation', 'designationName designationCode level')
-      .populate('roleRef', 'roleName roleCode permissions module');
+    let { user } = await findUserInMasterOrTenant(
+      req.params.id,
+      req.query.companyId || req.companyId || req.headers['x-company-id']
+    );
 
     if (!user) {
       return res.status(404).json({
@@ -438,7 +485,10 @@ const updateUser = async (req, res, next) => {
       permissions,
     } = req.body;
 
-    let user = await User.findById(req.params.id);
+    let { user, tenantCompany } = await findUserInMasterOrTenant(
+      req.params.id,
+      req.body?.companyId || req.body?.company || req.query?.companyId || req.companyId || req.headers?.['x-company-id']
+    );
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -503,13 +553,14 @@ const updateUser = async (req, res, next) => {
       user.email = email.toLowerCase();
     }
 
+    let cleanDeptIds = undefined;
     if (req.body.departmentIds !== undefined || department !== undefined) {
       const rawDeptIds = req.body.departmentIds !== undefined
         ? (Array.isArray(req.body.departmentIds) ? req.body.departmentIds : [])
         : (department !== undefined ? (department ? [department] : []) : null);
 
       if (rawDeptIds !== null) {
-        const cleanDeptIds = [];
+        cleanDeptIds = [];
         const mongoose = require('mongoose');
         for (const d of rawDeptIds) {
           const dId = d?._id || d?.id || d;
@@ -643,26 +694,78 @@ const updateUser = async (req, res, next) => {
       user.isHod = Boolean(req.body.isHod);
     }
 
-    await user.save();
-    await user.populate([
-      { path: 'reportingManager', select: 'name email role' },
-      { path: 'department', select: 'departmentName name departmentCode' },
-      { path: 'departmentIds', select: 'departmentName name departmentCode' },
-      { path: 'designation', select: 'designationName designationCode level' },
-      { path: 'roleRef', select: 'roleName roleCode permissions module' },
-    ]);
-
-    // Sync updated user to tenant database if company has a dedicated mongoDbUri
-    if (user.company) {
-      try {
-        const Company = require('../models/Company');
-        const comp = await Company.findById(user.company).select('mongoDbUri');
-        if (comp?.mongoDbUri) {
-          const { syncUserToTenantDb } = require('../config/tenantManager');
-          await syncUserToTenantDb(user, password ? password.trim() : null, comp.mongoDbUri);
+    if (tenantCompany) {
+      // 1. Update inside tenant database
+      await withTenantContext(tenantCompany, async () => {
+        const tUser = await User.findById(req.params.id);
+        if (tUser) {
+          if (name) tUser.name = name;
+          if (email && email.toLowerCase() !== tUser.email) tUser.email = email.toLowerCase();
+          if (role) {
+            const validRoles = ['super_admin', 'admin', 'manager', 'employee', 'sales_manager', 'sales_executive'];
+            if (validRoles.includes(role.toLowerCase())) tUser.role = role.toLowerCase();
+          }
+          if (cleanDeptIds !== undefined) {
+            tUser.departmentIds = cleanDeptIds;
+            tUser.department = cleanDeptIds.length > 0 ? cleanDeptIds[0] : null;
+          }
+          if (designation !== undefined) tUser.designation = designation || null;
+          if (roleRef !== undefined) tUser.roleRef = roleRef || null;
+          if (reportingManager !== undefined) tUser.reportingManager = reportingManager || null;
+          if (isActive !== undefined) tUser.isActive = Boolean(isActive);
+          if (password && password.trim()) tUser.password = password.trim();
+          if (mobile !== undefined) tUser.mobile = mobile;
+          if (Array.isArray(permissions)) tUser.permissions = permissions;
+          if (req.body.validUntil !== undefined) tUser.validUntil = req.body.validUntil ? new Date(req.body.validUntil) : null;
+          if (req.body.isHod !== undefined) tUser.isHod = Boolean(req.body.isHod);
+          await tUser.save();
         }
-      } catch (tenantErr) {
-        console.error('[updateUser] Tenant database sync error:', tenantErr.message);
+      });
+
+      // 2. Also replicate to Master DB so user is kept in sync
+      try {
+        let masterUser = await User.findById(req.params.id);
+        const plainUser = typeof user.toObject === 'function' ? user.toObject() : user;
+        delete plainUser.__v;
+        if (!masterUser) {
+          masterUser = new User({
+            ...plainUser,
+            _id: req.params.id,
+            company: tenantCompany._id,
+          });
+        }
+        if (name) masterUser.name = name;
+        if (email) masterUser.email = email.toLowerCase();
+        if (role) masterUser.role = role.toLowerCase();
+        if (cleanDeptIds !== undefined) {
+          masterUser.departmentIds = cleanDeptIds;
+          masterUser.department = cleanDeptIds.length > 0 ? cleanDeptIds[0] : null;
+        }
+        if (designation !== undefined) masterUser.designation = designation || null;
+        if (roleRef !== undefined) masterUser.roleRef = roleRef || null;
+        if (reportingManager !== undefined) masterUser.reportingManager = reportingManager || null;
+        if (isActive !== undefined) masterUser.isActive = Boolean(isActive);
+        if (password && password.trim()) masterUser.password = password.trim();
+        if (mobile !== undefined) masterUser.mobile = mobile;
+        if (Array.isArray(permissions)) masterUser.permissions = permissions;
+        if (req.body.validUntil !== undefined) masterUser.validUntil = req.body.validUntil ? new Date(req.body.validUntil) : null;
+        if (req.body.isHod !== undefined) masterUser.isHod = Boolean(req.body.isHod);
+        await masterUser.save();
+      } catch (errSync) {
+        console.warn('[updateUser] Master DB sync note:', errSync.message);
+      }
+    } else {
+      await user.save();
+      // Sync updated user to tenant database if company has a dedicated mongoDbUri
+      if (user.company) {
+        try {
+          const comp = await Company.findById(user.company).select('mongoDbUri');
+          if (comp?.mongoDbUri) {
+            await syncUserToTenantDb(user, password ? password.trim() : null, comp.mongoDbUri);
+          }
+        } catch (tenantErr) {
+          console.error('[updateUser] Tenant database sync error:', tenantErr.message);
+        }
       }
     }
 
@@ -733,6 +836,14 @@ const deleteUser = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Super Administrator accounts cannot be deleted',
+      });
+    }
+
+    // 1b. Prevent deleting Company Owner / Root Company Account
+    if (user.isCompanyAccount || user.isCompanyOwner) {
+      return res.status(400).json({
+        success: false,
+        message: 'Company Owner account cannot be deleted from User Directory. Manage company status via Company Management.',
       });
     }
 

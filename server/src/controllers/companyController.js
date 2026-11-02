@@ -339,15 +339,17 @@ const createCompany = async (req, res, next) => {
       userSubscriptionEndDate: req.body.userSubscriptionEndDate ? new Date(req.body.userSubscriptionEndDate) : new Date(endDate),
     });
 
-    // 2. Provision initial Company Admin User (Root Tenant Account)
+    // 2. Provision initial Company Owner User (Root Tenant Account)
     const adminUser = await User.create({
-      name: `${finalName} Admin`,
+      name: `${finalName} (Owner)`,
       email: cleanEmail,
       mobile: cleanMobile,
       password,
-      role: 'admin',
+      role: 'owner',
+      companyRole: 'owner',
       company: company._id,
       isCompanyAccount: true,
+      isCompanyOwner: true,
       isActive: true,
       approvalStatus: 'Approved',
       permissions: [
@@ -761,10 +763,40 @@ const getCompanyUsers = async (req, res, next) => {
       users = await executeUserQuery();
     }
 
+    // Ensure company owner user has role 'owner', isCompanyOwner: true, and companyRole: 'owner'
+    const ownerIdsToUpdate = [];
+    const formattedUsers = (users || []).map((u) => {
+      const uObj = typeof u.toObject === 'function' ? u.toObject() : { ...u };
+      const isOwner = Boolean(
+        uObj.role === 'owner' ||
+        uObj.isCompanyOwner === true ||
+        uObj.isCompanyAccount === true ||
+        uObj.companyRole === 'owner' ||
+        (companyRec?.adminUser && String(companyRec.adminUser) === String(uObj._id)) ||
+        (companyRec?.email && uObj.email && companyRec.email.toLowerCase() === uObj.email.toLowerCase())
+      );
+
+      if (isOwner) {
+        uObj.role = 'owner';
+        uObj.isCompanyOwner = true;
+        uObj.isCompanyAccount = true;
+        uObj.companyRole = 'owner';
+        if (u._id) ownerIdsToUpdate.push(u._id);
+      }
+      return uObj;
+    });
+
+    if (ownerIdsToUpdate.length > 0) {
+      User.updateMany(
+        { _id: { $in: ownerIdsToUpdate } },
+        { $set: { role: 'owner', isCompanyOwner: true, isCompanyAccount: true, companyRole: 'owner' } }
+      ).catch(() => {});
+    }
+
     res.json({
       success: true,
-      count: (users || []).length,
-      data: users || [],
+      count: formattedUsers.length,
+      data: formattedUsers,
     });
   } catch (error) {
     next(error);

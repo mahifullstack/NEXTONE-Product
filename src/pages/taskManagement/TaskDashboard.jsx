@@ -261,11 +261,51 @@ export const TaskDashboard = () => {
   } = useTaskContext();
 
   // Role resolution
+  const rawRole = (currentUser?.role || currentUser?.backendRole || currentUser?.roleName || 'employee').toLowerCase();
   const role = currentUser?.role || 'user';
-  const isAdmin = role === 'admin' || role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
-  const isManager = (role === 'manager' || currentUser?.backendRole === 'sales_manager') && !isAdmin;
-  const isExec = !isAdmin && !isManager;
-  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin' || currentUser?.roleName === 'super_admin';
+  const isSuperAdmin = rawRole === 'super_admin' || rawRole === 'superadmin' || rawRole === 'super admin';
+  const isCompanyOwner = Boolean(
+    !isSuperAdmin && (
+      currentUser?.isCompanyAccount === true ||
+      currentUser?.isCompanyOwner === true ||
+      currentUser?.companyRole === 'owner' ||
+      rawRole === 'owner' ||
+      rawRole === 'company_owner' ||
+      (currentUser?.company?.adminUser && (
+        String(currentUser.company.adminUser) === String(currentUser._id || currentUser.id) ||
+        String(currentUser.company.adminUser?._id) === String(currentUser._id || currentUser.id)
+      )) ||
+      (currentUser?.company?.email && currentUser?.email && (
+        currentUser.company.email.toLowerCase() === currentUser.email.toLowerCase()
+      ))
+    )
+  );
+  const isCompanyAdmin = Boolean(
+    !isSuperAdmin && !isCompanyOwner && (
+      rawRole === 'admin' ||
+      rawRole === 'company_admin' ||
+      rawRole === 'company admin'
+    )
+  );
+  const isHod = Boolean(
+    !isSuperAdmin && !isCompanyOwner && !isCompanyAdmin && (
+      currentUser?.isHod === true ||
+      currentUser?.isHOD === true ||
+      rawRole.includes('hod') ||
+      (currentUser?.roleName || '').toLowerCase().includes('hod')
+    )
+  );
+  const isManager = Boolean(
+    !isSuperAdmin && !isCompanyOwner && !isCompanyAdmin && !isHod && (
+      rawRole === 'manager' ||
+      rawRole === 'sales_manager' ||
+      (currentUser?.roleName || '').toLowerCase().includes('manager')
+    )
+  );
+  const isAdmin = isSuperAdmin || isCompanyOwner || isCompanyAdmin;
+
+  const isExec = !isAdmin && !isManager && !isHod;
+
 
   // Super Admin with no active company workspace must redirect to company management
   if (isSuperAdmin && !activeCompanyContext) {
@@ -296,7 +336,8 @@ export const TaskDashboard = () => {
       }
 
       // 2. User Performance Report (auto-scoped by role on backend)
-      if (isAdmin || isManager) {
+      // Fetch for all authenticated roles - backend and frontend enforce 5-tier RBAC
+      {
         try {
           // Only call if we have a valid auth token (avoids 401 on first load)
           if (!getStoredToken()) return;
@@ -312,36 +353,90 @@ export const TaskDashboard = () => {
             if (item.name) perfMap.set(String(item.name).toLowerCase(), item);
           });
 
-          // Candidates to show: all live users who are sales executives, team members, or managers
-          const teamUsers = (users || []).filter((u) => {
-            const r = (u.backendRole || u.role || '').toLowerCase();
-            return r.includes('executive') || r.includes('sales') || r === 'user' || r.includes('manager');
+          const currentUidStr = String(currentUser?.id || currentUser?._id || '');
+          const currentEmail = String(currentUser?.email || '').toLowerCase();
+          const compAdminId = String(currentUser?.company?.adminUser?._id || currentUser?.company?.adminUser || '');
+          const compEmail = String(currentUser?.company?.email || '').toLowerCase();
+
+          const myDeptIds = [
+            currentUser?.department?._id || currentUser?.department,
+            ...(Array.isArray(currentUser?.departmentIds) ? currentUser.departmentIds.map((d) => (d?._id || d)) : []),
+            ...(Array.isArray(currentUser?.managedDepartments) ? currentUser.managedDepartments.map((d) => (d?._id || d)) : []),
+          ].filter(Boolean).map(String);
+
+          // 5-tier role hierarchy filtering helper:
+          // 1. Super Admin: sees all
+          // 2. Company Owner: sees all in company
+          // 3. Company Admin: sees HOD, Manager, Employees - but NOT Company Owner
+          // 4. HOD: sees department members + self - but NOT Company Owner and NOT Company Admin
+          // 5. Manager: sees self + reporting subordinates
+          // 6. Employee: ONLY self
+          const isUserAuthorized = (uId, uEmail, uRole, uDeptIds = [], uRepMgrId = '', uObj = null) => {
+            const isSelf = (uId && uId === currentUidStr) || (currentEmail && uEmail && uEmail === currentEmail);
+
+            if (isSuperAdmin) return true;
+            if (isCompanyOwner) return true;
+
+            if (isCompanyAdmin) {
+              const isOwner =
+                uObj?.isCompanyAccount === true ||
+                uObj?.isCompanyOwner === true ||
+                uObj?.companyRole === 'owner' ||
+                (compAdminId && uId === compAdminId) ||
+                (compEmail && uEmail === compEmail) ||
+                uRole === 'super_admin';
+              return !isOwner;
+            }
+
+            if (isHod) {
+              if (isSelf) return true;
+              const isOwnerOrAdmin =
+                uObj?.isCompanyAccount === true ||
+                uObj?.isCompanyOwner === true ||
+                uObj?.companyRole === 'owner' ||
+                uRole === 'admin' ||
+                uRole === 'super_admin' ||
+                (compAdminId && uId === compAdminId) ||
+                (compEmail && uEmail === compEmail);
+              if (isOwnerOrAdmin) return false;
+
+              return uDeptIds.some((dId) => myDeptIds.includes(String(dId)));
+            }
+
+            if (isManager) {
+              if (isSelf) return true;
+              const isSub = (uRepMgrId && uRepMgrId === currentUidStr) ||
+                (Array.isArray(currentUser?.subordinates) && currentUser.subordinates.map(String).includes(uId));
+              return isSub;
+            }
+
+            // Employee: ONLY self
+            return isSelf;
+          };
+
+          const initialPerf = rawPerf.filter((item) => {
+            const itemUid = String(item.userId || item._id || '');
+            const itemEmail = String(item.email || '').toLowerCase();
+            const itemRole = String(item.role || '').toLowerCase();
+            const repMgr = String(item.reportingManager?._id || item.reportingManager || '');
+            const itemDepts = [
+              item.department?._id || item.department,
+              ...(Array.isArray(item.departmentIds) ? item.departmentIds.map((d) => d?._id || d) : [])
+            ].filter(Boolean).map(String);
+            return isUserAuthorized(itemUid, itemEmail, itemRole, itemDepts, repMgr, item);
           });
 
-          let targetUsers = teamUsers.length > 0 ? teamUsers : (users || []).filter(u => (u.backendRole || u.role) !== 'admin');
-
-          let initialPerf = rawPerf;
-          if (isManager && !isAdmin) {
-            const currentUidStr = String(currentUser?.id || currentUser?._id || '');
-            const currentEmail = currentUser?.email?.toLowerCase();
-            targetUsers = targetUsers.filter((u) => {
-              const uid = String(u.id || u._id || '');
-              const isSelf = uid === currentUidStr || (currentEmail && u.email?.toLowerCase() === currentEmail);
-              const repMgrId = String(u.reportingManager?._id || u.reportingManager || '');
-              const isSubordinate = repMgrId === currentUidStr ||
-                (Array.isArray(currentUser?.subordinates) && currentUser.subordinates.map(String).includes(uid));
-              return isSelf || isSubordinate;
-            });
-
-            initialPerf = rawPerf.filter((item) => {
-              const uid = String(item.userId || item._id || '');
-              const isSelf = uid === currentUidStr || (currentEmail && item.email?.toLowerCase() === currentEmail);
-              const repMgrId = String(item.reportingManager?._id || item.reportingManager || '');
-              const isSubordinate = repMgrId === currentUidStr ||
-                (Array.isArray(currentUser?.subordinates) && currentUser.subordinates.map(String).includes(uid));
-              return isSelf || isSubordinate;
-            });
-          }
+          let targetUsers = (users || []).filter((u) => {
+            const uId = String(u.id || u._id || '');
+            const uEmail = String(u.email || '').toLowerCase();
+            const uRole = String(u.backendRole || u.role || '').toLowerCase();
+            const repMgr = String(u.reportingManager?._id || u.reportingManager || '');
+            const uDepts = [
+              u.department?._id || u.department,
+              ...(Array.isArray(u.departmentIds) ? u.departmentIds.map((d) => d?._id || d) : [])
+            ].filter(Boolean).map(String);
+            return isUserAuthorized(uId, uEmail, uRole, uDepts, repMgr, u);
+          });
 
           const merged = [...initialPerf];
           targetUsers.forEach((u) => {
@@ -405,7 +500,7 @@ export const TaskDashboard = () => {
     } finally {
       setIsFetchingLive(false);
     }
-  }, [isAdmin, isManager, users, tasks, currentUser, activeCompanyContext]);
+  }, [isSuperAdmin, isCompanyOwner, isCompanyAdmin, isHod, isManager, isAdmin, users, tasks, currentUser, activeCompanyContext]);
 
   // When company workspace switches, immediately reset dashboard data and refetch
   useEffect(() => {
@@ -1363,19 +1458,24 @@ export const TaskDashboard = () => {
         </div>
       )}
 
-      {/* ── SECTION B: EMPLOYEE / TEAM PERFORMANCE TABLE (Admin & Manager) ── */}
-      {(isAdmin || isManager) && (
-        <div style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', borderRadius: 18, overflow: 'hidden', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
-          {/* Header */}
-          <div style={{ padding: '18px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 34, height: 34, borderRadius: 10, background: '#e0edf5', color: B, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Users size={18} />
-              </div>
-              <div>
-                <h2 style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', margin: 0 }}>
-                  {isAdmin ? 'Employee Performance Register' : 'Team Performance Register'}
-                </h2>
+      {/* ── SECTION B: EMPLOYEE / TEAM PERFORMANCE TABLE (All Roles Scoped by RBAC) ── */}
+      <div style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', borderRadius: 18, overflow: 'hidden', boxShadow: '0 2px 8px rgba(15,23,42,0.04)' }}>
+        {/* Header */}
+        <div style={{ padding: '18px 22px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 10, background: '#e0edf5', color: B, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Users size={18} />
+            </div>
+            <div>
+              <h2 style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', margin: 0 }}>
+                {isSuperAdmin || isCompanyOwner || isCompanyAdmin
+                  ? 'Employee Performance Register'
+                  : isHod
+                  ? 'Department Performance Register'
+                  : isManager
+                  ? 'Team Performance Register'
+                  : 'My Performance Register'}
+              </h2>
                 <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 1 }}>
                   Live metrics directly synced from Render live database • Minus deficit scoring enabled
                 </div>
@@ -1418,7 +1518,7 @@ export const TaskDashboard = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #e2e8f0', color: '#475569', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  <th style={{ padding: '12px 18px' }}>{isAdmin ? 'Employee' : 'Sales Executive'}</th>
+                  <th style={{ padding: '12px 18px' }}>{isSuperAdmin || isCompanyOwner || isCompanyAdmin ? 'Employee' : isHod ? 'Department Member' : isManager ? 'Team Member' : 'Member / Self'}</th>
                   <th style={{ padding: '12px 14px', textAlign: 'center' }}>Assigned</th>
                   <th style={{ padding: '12px 14px', textAlign: 'center' }}>Done</th>
                   <th style={{ padding: '12px 14px', textAlign: 'center' }}>On-Time</th>
@@ -1433,8 +1533,8 @@ export const TaskDashboard = () => {
                   <tr>
                     <td colSpan={8} style={{ padding: '36px 18px', textAlign: 'center', color: '#64748b' }}>
                       <Users size={32} color="#cbd5e1" style={{ margin: '0 auto 8px' }} />
-                      <div style={{ fontWeight: 600 }}>No employee performance records found</div>
-                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Add employees in User Management to track performance metrics</div>
+                      <div style={{ fontWeight: 600 }}>{!isAdmin && !isHod && !isManager ? 'No performance records found for your account' : 'No employee performance records found'}</div>
+                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>{!isAdmin && !isHod && !isManager ? 'Your completed tasks will appear here once tracked' : 'Add employees in User Management to track performance metrics'}</div>
                     </td>
                   </tr>
                 ) : (
@@ -1601,7 +1701,6 @@ export const TaskDashboard = () => {
             </table>
           </div>
         </div>
-      )}
 
 
       {/* Complete Task Modal */}

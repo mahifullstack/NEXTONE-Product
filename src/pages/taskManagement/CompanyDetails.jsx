@@ -450,6 +450,8 @@ export const CompanyDetails = () => {
         isHod: Boolean(editUserFormData.isHod),
         validUntil: editUserFormData.validUntil ? editUserFormData.validUntil : null,
         permissions: editUserFormData.permissions || [],
+        companyId: companyId,
+        company: companyId,
       };
 
       if (editUserFormData.password && editUserFormData.password.trim()) {
@@ -826,8 +828,19 @@ export const CompanyDetails = () => {
         (u.email && u.email.toLowerCase().includes(q)) ||
         (u.mobile && u.mobile.includes(q));
 
+      const isOwner = Boolean(
+        u.role === 'owner' ||
+        u.isCompanyOwner === true ||
+        u.isCompanyAccount === true ||
+        u.companyRole === 'owner' ||
+        (company?.adminUser && (String(company.adminUser) === String(u._id) || String(company.adminUser?._id) === String(u._id))) ||
+        (company?.email && u.email && company.email.toLowerCase() === u.email.toLowerCase())
+      );
+
       const matchRole =
         userRoleFilter === 'all' ||
+        (userRoleFilter === 'owner' && isOwner) ||
+        (userRoleFilter === 'admin' && (u.role === 'admin' && !isOwner)) ||
         u.role === userRoleFilter ||
         (userRoleFilter === 'employee' && (u.role === 'employee' || u.role === 'sales_executive')) ||
         (userRoleFilter === 'manager' && (u.role === 'manager' || u.role === 'sales_manager'));
@@ -1001,33 +1014,7 @@ export const CompanyDetails = () => {
         {/* Header Action Buttons */}
         {isSuperAdmin && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <button
-              type="button"
-              onClick={async () => {
-                if (selectCompanyContext) {
-                  await selectCompanyContext(company);
-                  navigate('/tasks/dashboard');
-                }
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                backgroundColor: '#2563eb',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: 8,
-                padding: '9px 16px',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: 'pointer',
-                boxShadow: '0 2px 4px rgba(37,99,235,0.2)'
-              }}
-              title="Open Task Management Workspace for this company"
-            >
-              <Layers size={15} />
-              <span>Open Tasks Workspace</span>
-            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -2350,6 +2337,7 @@ export const CompanyDetails = () => {
                 style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#fff', color: '#334155' }}
               >
                 <option value="all">All Roles</option>
+                <option value="owner">Owner</option>
                 <option value="admin">Company Admin</option>
                 <option value="manager">Manager</option>
                 <option value="employee">Employee</option>
@@ -2455,15 +2443,26 @@ export const CompanyDetails = () => {
                 </thead>
                 <tbody>
                   {filteredUsers.map((u) => {
-                    const roleLabel =
-                      u.role === 'admin'
+                    const isOwner = Boolean(
+                      u.role === 'owner' ||
+                      u.isCompanyOwner === true ||
+                      u.isCompanyAccount === true ||
+                      u.companyRole === 'owner' ||
+                      (company?.adminUser && (String(company.adminUser) === String(u._id) || String(company.adminUser?._id) === String(u._id))) ||
+                      (company?.email && u.email && company.email.toLowerCase() === u.email.toLowerCase())
+                    );
+
+                    const roleLabel = isOwner
+                      ? 'Owner'
+                      : u.role === 'admin'
                         ? 'Company Admin'
                         : u.role === 'manager' || u.role === 'sales_manager'
                           ? 'Manager'
                           : 'Employee';
 
-                    const roleBadgeColor =
-                      u.role === 'admin'
+                    const roleBadgeColor = isOwner
+                      ? { bg: '#eff6ff', text: '#2563eb' }
+                      : u.role === 'admin'
                         ? { bg: '#eff6ff', text: '#2563eb' }
                         : u.role === 'manager' || u.role === 'sales_manager'
                           ? { bg: '#fef3c7', text: '#d97706' }

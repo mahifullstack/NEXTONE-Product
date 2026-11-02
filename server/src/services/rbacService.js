@@ -15,15 +15,24 @@ const getUserRoleType = (user) => {
   const role = (user.role || '').toLowerCase();
   if (role === 'super_admin') return 'super_admin';
 
-  if (user.isCompanyAccount === true || user.isCompanyOwner === true) return 'company_owner';
+  if (
+    user.isCompanyAccount === true ||
+    user.isCompanyOwner === true ||
+    role === 'owner' ||
+    user.companyRole === 'owner'
+  ) return 'company_owner';
 
-  // Check if company adminUser
+  // Check if company adminUser or matching company email
   const companyAdminUser = user.company?.adminUser;
   if (
     companyAdminUser &&
     (companyAdminUser.toString() === user._id.toString() ||
       (companyAdminUser._id && companyAdminUser._id.toString() === user._id.toString()))
   ) {
+    return 'company_owner';
+  }
+
+  if (user.company?.email && user.email && user.company.email.toLowerCase() === user.email.toLowerCase()) {
     return 'company_owner';
   }
 

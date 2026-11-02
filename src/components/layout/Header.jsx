@@ -255,31 +255,83 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
   }, [notificationsList]);
 
   // ── Role / Avatar ──────────────────────────────────────────
-  const role = currentUser?.role || 'user';
-  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
-  const isCompanyLogin = Boolean(
-    currentUser?.isCompanyAccount ||
-    currentUser?.company ||
-    currentUser?.companyId ||
-    currentUser?.companyRole === 'owner' ||
-    (role === 'admin' && !isSuperAdmin) ||
-    (currentUser?.backendRole === 'admin' && !isSuperAdmin)
+  const rawRole = (currentUser?.role || currentUser?.backendRole || currentUser?.roleName || 'employee').toLowerCase();
+  const isSuperAdmin = rawRole === 'super_admin' || rawRole === 'superadmin' || rawRole === 'super admin';
+
+  const isCompanyOwner = Boolean(
+    !isSuperAdmin && (
+      currentUser?.isCompanyAccount === true ||
+      currentUser?.isCompanyOwner === true ||
+      currentUser?.companyRole === 'owner' ||
+      rawRole === 'owner' ||
+      rawRole === 'company_owner' ||
+      (currentUser?.company?.adminUser && (
+        String(currentUser.company.adminUser) === String(currentUser._id || currentUser.id) ||
+        String(currentUser.company.adminUser?._id) === String(currentUser._id || currentUser.id)
+      )) ||
+      (currentUser?.company?.email && currentUser?.email && (
+        currentUser.company.email.toLowerCase() === currentUser.email.toLowerCase()
+      ))
+    )
   );
-  const isAdmin = isSuperAdmin || isCompanyLogin || role === 'admin' || currentUser?.backendRole === 'admin';
-  const isManager = role === 'manager' || role === 'sales_manager' || isAdmin;
-  const avatarBg = isSuperAdmin ? '#4f46e5' : isCompanyLogin ? '#0284c7' : isAdmin ? '#2563eb' : isManager ? '#7c3aed' : '#059669';
+
+  const isCompanyAdmin = Boolean(
+    !isSuperAdmin && !isCompanyOwner && (
+      rawRole === 'admin' ||
+      rawRole === 'company_admin' ||
+      rawRole === 'company admin'
+    )
+  );
+
+  const isHod = Boolean(
+    !isSuperAdmin && !isCompanyOwner && !isCompanyAdmin && (
+      currentUser?.isHod === true ||
+      currentUser?.isHOD === true ||
+      rawRole.includes('hod') ||
+      (currentUser?.roleName || '').toLowerCase().includes('hod')
+    )
+  );
+
+  const isManager = Boolean(
+    !isSuperAdmin && !isCompanyOwner && !isCompanyAdmin && !isHod && (
+      rawRole === 'manager' ||
+      rawRole === 'sales_manager' ||
+      (currentUser?.roleName || '').toLowerCase().includes('manager')
+    )
+  );
+
+  const isAdmin = isSuperAdmin || isCompanyOwner || isCompanyAdmin;
+
+  let roleTag = 'Employee';
+  if (isSuperAdmin) {
+    roleTag = 'Super Admin';
+  } else if (isCompanyOwner) {
+    roleTag = 'Owner';
+  } else if (isCompanyAdmin) {
+    roleTag = 'Company Admin';
+  } else if (isHod) {
+    roleTag = 'HOD';
+  } else if (isManager) {
+    roleTag = 'Manager';
+  } else {
+    roleTag = 'Employee';
+  }
+
+  const avatarBg = isSuperAdmin
+    ? '#7c3aed'
+    : isCompanyOwner
+      ? '#0284c7'
+      : isCompanyAdmin
+        ? '#2563eb'
+        : isHod
+          ? '#d97706'
+          : isManager
+            ? '#0891b2'
+            : '#059669';
+
   const initials = currentUser?.name
     ? currentUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
     : 'U';
-  const roleTag = isSuperAdmin
-    ? 'Super Admin'
-    : (isCompanyLogin && (isAdmin || currentUser?.isCompanyAccount || role === 'admin'))
-      ? 'Company Owner'
-      : isAdmin
-        ? 'Company Owner'
-        : isManager
-          ? 'Sales Manager'
-          : 'Sales Executive';
   const displayName = currentUser?.name?.replace(/\s*\([^)]*\)/, '') || 'User';
 
   return (

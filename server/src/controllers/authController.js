@@ -91,20 +91,159 @@ const login = async (req, res, next) => {
     }
 
     const cleanLower = rawIdentifier.toLowerCase();
+    // Build array of identifier candidates to handle common email typos (@gamil.com vs @gmail.com)
+    const emailVariants = [cleanLower];
+    if (cleanLower.includes('@gamil.com')) {
+      emailVariants.push(cleanLower.replace('@gamil.com', '@gmail.com'));
+    } else if (cleanLower.includes('@gmail.com')) {
+      emailVariants.push(cleanLower.replace('@gmail.com', '@gamil.com'));
+    }
+
     // Support Login via Email OR Mobile Number
-    const user = await User.findOne({
+    let user = await User.findOne({
       $or: [
-        { email: cleanLower },
+        ...emailVariants.map(e => ({ email: e })),
         { mobile: rawIdentifier },
         { mobile: cleanLower },
       ],
     })
       .select('+password')
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode userSubscriptionStartDate userSubscriptionEndDate userLimit')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode userSubscriptionStartDate userSubscriptionEndDate userLimit adminUser')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode permissions module');
+
+    // Tenant lookup fallback: If user was registered in a dedicated company tenant DB
+    if (!user) {
+      const Company = require('../models/Company');
+      const { withTenantContext } = require('../config/tenantManager');
+      const companiesWithTenant = await Company.find({ mongoDbUri: { $exists: true, $ne: '' } });
+      for (const comp of companiesWithTenant) {
+        try {
+          const tenantUser = await withTenantContext(comp, async () => {
+            return await User.findOne({
+              $or: [
+                ...emailVariants.map(e => ({ email: e })),
+                { mobile: rawIdentifier },
+                { mobile: cleanLower },
+              ],
+            }).select('+password');
+          });
+
+          if (tenantUser) {
+            // Replicate user to Master DB with identical password hash
+            try {
+              const plain = typeof tenantUser.toObject === 'function' ? tenantUser.toObject() : tenantUser;
+              delete plain.__v;
+              await User.updateOne(
+                { _id: tenantUser._id },
+                {
+                  $set: {
+                    ...plain,
+                    company: comp._id,
+                    password: tenantUser.password,
+                    approvalStatus: tenantUser.approvalStatus || 'Approved',
+                    isActive: tenantUser.isActive !== false,
+                  },
+                },
+                { upsert: true }
+              );
+
+              user = await User.findById(tenantUser._id)
+                .select('+password')
+                .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode userSubscriptionStartDate userSubscriptionEndDate userLimit adminUser')
+                .populate('reportingManager', 'name email role')
+                .populate('department', 'departmentName departmentCode')
+                .populate('designation', 'designationName designationCode level')
+                .populate('roleRef', 'roleName roleCode permissions module');
+            } catch (errSync) {
+              console.warn('[login] Tenant sync to master warning:', errSync.message);
+              user = tenantUser;
+              user.company = comp;
+            }
+            break;
+          }
+        } catch (e) {
+          console.warn('[login] Tenant search error:', e.message);
+        }
+      }
+    }
+
+    // Company Root Login fallback: If logging in with Company credentials directly
+    if (!user) {
+      const Company = require('../models/Company');
+      const companyRecord = await Company.findOne({
+        $or: [
+          ...emailVariants.map(e => ({ email: e })),
+          { mobile: rawIdentifier },
+          { mobile: cleanLower },
+        ],
+      }).select('+password');
+
+      if (companyRecord && companyRecord.password) {
+        const bcrypt = require('bcryptjs');
+        const isCompMatch = await bcrypt.compare(password, companyRecord.password);
+        if (isCompMatch) {
+          // Find or provision root company owner account
+          let adminU = null;
+          if (companyRecord.adminUser) {
+            adminU = await User.findById(companyRecord.adminUser).select('+password');
+          }
+          if (!adminU) {
+            adminU = await User.findOne({
+              $or: emailVariants.map(e => ({ email: e })),
+            }).select('+password');
+          }
+          if (!adminU) {
+            adminU = await User.create({
+              name: `${companyRecord.name} (Owner)`,
+              email: companyRecord.email,
+              mobile: companyRecord.mobile,
+              password,
+              role: 'owner',
+              companyRole: 'owner',
+              company: companyRecord._id,
+              isCompanyAccount: true,
+              isCompanyOwner: true,
+              isActive: true,
+              approvalStatus: 'Approved',
+              permissions: [
+                'view_task', 'create_task', 'assign_task', 'edit_task',
+                'change_status', 'complete_task', 'cancel_task',
+                'view_doer_score', 'view_task_reports', 'manage_task_settings',
+                'manage_frequency', 'manage_holidays', 'manage_weekly_off',
+                'manage_users',
+              ],
+            });
+            companyRecord.adminUser = adminU._id;
+            await companyRecord.save();
+          } else {
+            adminU.company = companyRecord._id;
+            adminU.isCompanyAccount = true;
+            adminU.isCompanyOwner = true;
+            adminU.companyRole = 'owner';
+            adminU.role = 'owner';
+            adminU.isActive = true;
+            adminU.approvalStatus = 'Approved';
+            adminU.password = password;
+            await adminU.save();
+            if (!companyRecord.adminUser || companyRecord.adminUser.toString() !== adminU._id.toString()) {
+              companyRecord.adminUser = adminU._id;
+              await companyRecord.save();
+            }
+          }
+
+          user = await User.findById(adminU._id)
+            .select('+password')
+            .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode userSubscriptionStartDate userSubscriptionEndDate userLimit adminUser')
+            .populate('reportingManager', 'name email role')
+            .populate('department', 'departmentName departmentCode')
+            .populate('designation', 'designationName designationCode level')
+            .populate('roleRef', 'roleName roleCode permissions module');
+        }
+      }
+    }
 
     if (!user) {
       return res.status(401).json({
@@ -132,7 +271,22 @@ const login = async (req, res, next) => {
       });
     }
 
-    const isMatch = await user.matchPassword(password);
+    let isMatch = await user.matchPassword(password);
+    if (!isMatch && (user.isCompanyAccount || user.isCompanyOwner || (user.company && user.company.email === user.email))) {
+      // Also check against company.password in case company password was used or updated
+      const Company = require('../models/Company');
+      const comp = await Company.findById(user.company?._id || user.company);
+      if (comp && comp.password) {
+        const bcrypt = require('bcryptjs');
+        const compMatch = await bcrypt.compare(password, comp.password);
+        if (compMatch) {
+          isMatch = true;
+          user.password = password;
+          await user.save();
+        }
+      }
+    }
+
     if (!isMatch) {
       return res.status(401).json({
         success: false,
@@ -216,6 +370,32 @@ const login = async (req, res, next) => {
       }
     }
 
+    // Determine if user is the root company owner
+    const isOwner = Boolean(
+      user.isCompanyAccount === true ||
+      user.isCompanyOwner === true ||
+      user.role === 'owner' ||
+      user.companyRole === 'owner' ||
+      (user.company && (
+        (user.company.adminUser && (
+          String(user.company.adminUser) === String(user._id) ||
+          String(user.company.adminUser?._id) === String(user._id)
+        )) ||
+        (user.company.email && user.email && user.company.email.toLowerCase() === user.email.toLowerCase())
+      ))
+    );
+
+    if (isOwner) {
+      user.isCompanyOwner = true;
+      user.isCompanyAccount = true;
+      user.companyRole = 'owner';
+      user.role = 'owner';
+      User.updateOne(
+        { _id: user._id },
+        { $set: { isCompanyOwner: true, isCompanyAccount: true, companyRole: 'owner', role: 'owner' } }
+      ).catch(() => { });
+    }
+
     const token = generateToken(user._id);
 
     res.json({
@@ -226,10 +406,15 @@ const login = async (req, res, next) => {
         name: user.name,
         email: user.email,
         mobile: user.mobile,
-        role: user.role,
+        role: isOwner ? 'owner' : user.role,
+        companyRole: isOwner ? 'owner' : (user.companyRole || undefined),
+        isHod: Boolean(user.isHod),
+        isCompanyAccount: Boolean(user.isCompanyAccount || isOwner),
+        isCompanyOwner: isOwner,
         company: user.company,
         roleRef: user.roleRef,
         department: user.department,
+        departmentIds: user.departmentIds || [],
         designation: user.designation,
         permissions: user.permissions || [],
         reportingManager: user.reportingManager,
@@ -250,11 +435,37 @@ const login = async (req, res, next) => {
 const getMe = async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id)
-      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier addressLine1 addressLine2 city state country postalCode')
+      .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri addressLine1 addressLine2 city state country postalCode adminUser')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode permissions module');
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const isOwner = Boolean(
+      user.isCompanyAccount === true ||
+      user.isCompanyOwner === true ||
+      user.role === 'owner' ||
+      user.companyRole === 'owner' ||
+      (user.company && (
+        (user.company.adminUser && (
+          String(user.company.adminUser) === String(user._id) ||
+          String(user.company.adminUser?._id) === String(user._id)
+        )) ||
+        (user.company.email && user.email && user.company.email.toLowerCase() === user.email.toLowerCase())
+      ))
+    );
+
+    if (isOwner) {
+      user.isCompanyOwner = true;
+      user.isCompanyAccount = true;
+      user.companyRole = 'owner';
+      user.role = 'owner';
+    }
+
     res.json({
       success: true,
       data: user,
@@ -692,4 +903,3 @@ module.exports = {
   verifyResetToken,
   resetPassword,
 };
-

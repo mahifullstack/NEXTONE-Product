@@ -24,7 +24,7 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['super_admin', 'admin', 'manager', 'employee', 'sales_manager', 'sales_executive'],
+      enum: ['super_admin', 'admin', 'manager', 'employee', 'sales_manager', 'sales_executive', 'owner'],
       default: 'employee',
       required: [true, 'Role is required'],
       index: true,

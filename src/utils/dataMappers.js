@@ -420,6 +420,8 @@ export function backendUserToFrontend(bUser) {
   const rawRole = (bUser.role || '').toLowerCase();
   if (rawRole === 'super_admin' || rawRole === 'super admin' || rawRole === 'superadmin') {
     roleMapped = 'super_admin';
+  } else if (rawRole === 'owner') {
+    roleMapped = 'owner';
   } else if (rawRole === 'admin') {
     roleMapped = 'admin';
   } else if (rawRole === 'manager' || rawRole === 'sales_manager') {
@@ -428,9 +430,27 @@ export function backendUserToFrontend(bUser) {
     roleMapped = 'employee';
   }
 
+  const companyObj = bUser.company && typeof bUser.company === 'object' ? bUser.company : null;
+  const companyId = companyObj?._id || (typeof bUser.company === 'string' ? bUser.company : bUser.companyId || null);
+
+  const isCompanyAccount = Boolean(bUser.isCompanyAccount || bUser._raw?.isCompanyAccount);
+  const isCompanyOwner = Boolean(
+    bUser.isCompanyOwner === true ||
+    bUser._raw?.isCompanyOwner === true ||
+    bUser.companyRole === 'owner' ||
+    roleMapped === 'owner' ||
+    isCompanyAccount ||
+    (companyObj?.adminUser && (
+      String(companyObj.adminUser) === String(bUser._id || bUser.id) ||
+      String(companyObj.adminUser?._id) === String(bUser._id || bUser.id)
+    )) ||
+    (companyObj?.email && bUser.email && companyObj.email.toLowerCase() === bUser.email.toLowerCase())
+  );
+
   let roleLabel = 'Employee';
   if (roleMapped === 'super_admin') roleLabel = 'Super Admin';
-  else if (roleMapped === 'admin') roleLabel = 'Company Owner';
+  else if (isCompanyOwner || roleMapped === 'owner') roleLabel = 'Owner';
+  else if (roleMapped === 'admin') roleLabel = 'Company Admin';
   else if (roleMapped === 'manager') roleLabel = 'Sales Manager';
   else roleLabel = 'Employee';
 
@@ -454,8 +474,6 @@ export function backendUserToFrontend(bUser) {
     bUser.designationId ||
     (typeof bUser.designation === 'string' && /^[0-9a-fA-F]{24}$/.test(bUser.designation) ? bUser.designation : '');
 
-  const companyObj = bUser.company && typeof bUser.company === 'object' ? bUser.company : null;
-  const companyId = companyObj?._id || (typeof bUser.company === 'string' ? bUser.company : bUser.companyId || null);
   const allowCompanyUserCreation = Boolean(
     companyObj?.allowCompanyUserCreation ?? 
     bUser.allowCompanyUserCreation ?? 
@@ -472,9 +490,12 @@ export function backendUserToFrontend(bUser) {
     _id: bUser._id || bUser.id,
     name: bUser.name,
     email: bUser.email,
-    role: roleMapped,
+    role: isCompanyOwner ? 'owner' : roleMapped,
     backendRole: bUser.role,
     roleLabel,
+    isCompanyAccount,
+    isCompanyOwner,
+    companyRole: isCompanyOwner ? 'owner' : (bUser.companyRole || undefined),
     designation: desigName,
     designationId: desigId,
     department: deptName,

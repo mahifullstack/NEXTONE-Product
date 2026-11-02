@@ -390,6 +390,12 @@ const getUserPerformanceReport = async (req, res, next) => {
     }
 
     const match = buildReportMatch(req);
+    const roleType = await rbacService.getUserRoleTypeAsync(req.user);
+
+    // If employee, strictly only tasks assigned to self
+    if (roleType === 'employee') {
+      match.assignedTo = req.user._id;
+    }
 
     const pipeline = [
       { $match: match },
@@ -452,6 +458,63 @@ const getUserPerformanceReport = async (req, res, next) => {
         },
       },
       { $unwind: '$user' },
+    ];
+
+    // Filter which users the requester is authorized to see in the performance register:
+    // 1. Super Admin: sees all users
+    // 2. Company Owner: sees all users in their company (Admins, HODs, Managers, Employees, self)
+    // 3. Company Admin: sees HODs, Managers, Employees - but NOT Company Owner
+    // 4. HOD: sees department employees + self - but NOT Company Owner and NOT Company Admin
+    // 5. Employee: sees ONLY self
+    if (roleType === 'employee') {
+      pipeline.push({
+        $match: {
+          'user._id': req.user._id,
+        },
+      });
+    } else if (roleType === 'hod') {
+      const managedDeptIds = await rbacService.getManagedDepartmentIds(req.user);
+      pipeline.push({
+        $match: {
+          'user.role': { $nin: ['super_admin', 'admin'] },
+          'user.isCompanyAccount': { $ne: true },
+          'user.isCompanyOwner': { $ne: true },
+          $or: [
+            { 'user._id': req.user._id },
+            ...(managedDeptIds.length > 0
+              ? [
+                  { 'user.department': { $in: managedDeptIds } },
+                  { 'user.departmentIds': { $in: managedDeptIds } },
+                ]
+              : []),
+          ],
+        },
+      });
+    } else if (roleType === 'company_admin') {
+      const Company = require('../models/Company');
+      const compId = req.user.company?._id || req.user.company;
+      const compDoc = compId ? await Company.findById(compId).select('adminUser email') : null;
+
+      const adminFilters = [
+        { 'user.isCompanyAccount': { $ne: true } },
+        { 'user.isCompanyOwner': { $ne: true } },
+        { 'user.role': { $ne: 'super_admin' } },
+      ];
+      if (compDoc?.adminUser) {
+        adminFilters.push({ 'user._id': { $ne: compDoc.adminUser } });
+      }
+      if (compDoc?.email) {
+        adminFilters.push({ 'user.email': { $ne: compDoc.email.toLowerCase() } });
+      }
+
+      pipeline.push({
+        $match: {
+          $and: adminFilters,
+        },
+      });
+    }
+
+    pipeline.push(
       {
         $project: {
           _id: 1,
@@ -491,8 +554,8 @@ const getUserPerformanceReport = async (req, res, next) => {
           },
         },
       },
-      { $sort: { totalDone: -1, onTime: -1 } },
-    ];
+      { $sort: { totalDone: -1, onTime: -1 } }
+    );
 
     const performanceData = await Task.aggregate(pipeline);
 
