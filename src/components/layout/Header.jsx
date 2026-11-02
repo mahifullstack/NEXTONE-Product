@@ -256,14 +256,30 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
 
   // ── Role / Avatar ──────────────────────────────────────────
   const role = currentUser?.role || 'user';
-  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
-  const isAdmin = isSuperAdmin || role === 'admin' || currentUser?.backendRole === 'admin';
+  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
+  const isCompanyLogin = Boolean(
+    currentUser?.isCompanyAccount ||
+    currentUser?.company ||
+    currentUser?.companyId ||
+    currentUser?.companyRole === 'owner' ||
+    (role === 'admin' && !isSuperAdmin) ||
+    (currentUser?.backendRole === 'admin' && !isSuperAdmin)
+  );
+  const isAdmin = isSuperAdmin || isCompanyLogin || role === 'admin' || currentUser?.backendRole === 'admin';
   const isManager = role === 'manager' || role === 'sales_manager' || isAdmin;
-  const avatarBg = isSuperAdmin ? '#4f46e5' : isAdmin ? '#2563eb' : isManager ? '#7c3aed' : '#059669';
+  const avatarBg = isSuperAdmin ? '#4f46e5' : isCompanyLogin ? '#0284c7' : isAdmin ? '#2563eb' : isManager ? '#7c3aed' : '#059669';
   const initials = currentUser?.name
     ? currentUser.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
     : 'U';
-  const roleTag = isSuperAdmin ? 'Super Admin' : isAdmin ? 'Administrator' : isManager ? 'Sales Manager' : 'Sales Executive';
+  const roleTag = isSuperAdmin
+    ? 'Super Admin'
+    : (isCompanyLogin && (isAdmin || currentUser?.isCompanyAccount || role === 'admin'))
+      ? 'Company Owner'
+      : isAdmin
+        ? 'Company Owner'
+        : isManager
+          ? 'Sales Manager'
+          : 'Sales Executive';
   const displayName = currentUser?.name?.replace(/\s*\([^)]*\)/, '') || 'User';
 
   return (

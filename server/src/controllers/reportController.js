@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const DoerScore = require('../models/DoerScore');
+const rbacService = require('../services/rbacService');
 
 /**
  * Helper to build match filter combining role scope and query parameters
@@ -515,16 +516,9 @@ const getDoerScoreReport = async (req, res, next) => {
     const { period = 'all_time' } = req.query;
     const user = req.user;
 
-    let userFilter = { isActive: true };
-
-    if (user.role === 'sales_executive') {
-      userFilter = { _id: user._id };
-    } else if (user.role === 'sales_manager') {
-      const team = await User.find({ reportingManager: user._id, isActive: true }).select('_id');
-      const teamIds = team.map((t) => t._id);
-      teamIds.push(user._id);
-      userFilter = { _id: { $in: teamIds } };
-    }
+    const targetComp = user?.role === 'super_admin' ? (req.companyId || req.query.companyId) : null;
+    const rbacFilter = await rbacService.getAuthorizedUserFilter(user, targetComp);
+    const userFilter = { ...rbacFilter, isActive: true };
 
     const targetUsers = await User.find(userFilter).select('_id name email role reportingManager');
     const userIds = targetUsers.map((u) => u._id);

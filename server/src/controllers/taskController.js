@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const Task = require('../models/Task');
 const User = require('../models/User');
+const rbacService = require('../services/rbacService');
 const { computeUserScore } = require('./doerScoreController');
 const {
   uploadToCloudinary,
@@ -383,32 +384,10 @@ const handleAllUploadedFiles = async (req, folder = 'nexton/task-proof') => {
 };
 
 /**
- * Helper to check if a user has access to a specific task
+ * Helper to check if a user has access to a specific task using central RBAC rules
  */
 const hasTaskAccess = async (user, task) => {
-  if (user.role === 'super_admin') return true;
-
-  // Enforce company isolation
-  const userCompanyId = user.company?._id || user.company;
-  const taskCompanyId = task.company?._id || task.company;
-  if (userCompanyId && taskCompanyId && userCompanyId.toString() !== taskCompanyId.toString()) {
-    return false;
-  }
-
-  if (user.role === 'admin') return true;
-
-  if (user.role === 'sales_manager' || user.role === 'manager') {
-    // If manager created it or is assigned to it
-    if (task.assignedBy?.toString() === user._id.toString() || task.assignedTo?.toString() === user._id.toString()) {
-      return true;
-    }
-    // If assignee reports to this manager
-    const assignee = await User.findById(task.assignedTo);
-    return assignee && assignee.reportingManager && assignee.reportingManager.toString() === user._id.toString();
-  }
-
-  // Sales executive / employee: only if assigned to them
-  return task.assignedTo?.toString() === user._id.toString();
+  return rbacService.canAccessTask(user, task);
 };
 
 /**
@@ -697,15 +676,8 @@ const updateTask = async (req, res, next) => {
       });
     }
 
-    if (req.user.role === 'sales_manager') {
-      // Sales Manager can only edit tasks they created
-      if (task.assignedBy.toString() !== req.user._id.toString()) {
-        return res.status(403).json({
-          success: false,
-          message: 'Forbidden: Sales Managers can only edit tasks they created',
-        });
-      }
-    } else if (req.user.role !== 'admin') {
+    const canModify = await rbacService.canModifyTask(req.user, task);
+    if (!canModify) {
       const isAssignee = task.assignedTo && task.assignedTo.toString() === req.user._id.toString();
       const isRevising = req.body.isRevised !== undefined || req.body.revisions !== undefined || req.body.dueDate !== undefined;
       if (!isAssignee && !isRevising) {
@@ -1120,15 +1092,8 @@ const deleteTask = async (req, res, next) => {
       });
     }
 
-    if (req.user.role === 'sales_manager') {
-      const hasAccess = await hasTaskAccess(req.user, task);
-      if (!hasAccess) {
-        return res.status(403).json({
-          success: false,
-          message: 'Forbidden: Sales Managers can only delete tasks of their own team or tasks they created',
-        });
-      }
-    } else if (req.user.role !== 'admin') {
+    const canDel = await rbacService.canModifyTask(req.user, task);
+    if (!canDel) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: You do not have permission to delete this task',

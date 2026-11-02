@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const DoerScore = require('../models/DoerScore');
 const Task = require('../models/Task');
 const User = require('../models/User');
+const rbacService = require('../services/rbacService');
 const { calculateDoerScore, getActiveScoreWeights } = require('../utils/scoreCalculator');
 
 /**
@@ -119,25 +120,13 @@ const getUserScore = async (req, res, next) => {
       });
     }
 
-    // Role check:
-    // Sales executive can only view their own score
-    if (req.user.role === 'sales_executive' && req.user._id.toString() !== userId.toString()) {
+    // Role & Data Visibility access check
+    const canView = await rbacService.canAccessUser(req.user, userId);
+    if (!canView) {
       return res.status(403).json({
         success: false,
-        message: 'Forbidden: Sales Executives can only view their own doer score',
+        message: 'Forbidden: You do not have permission to view this doer score',
       });
-    }
-
-    // Sales manager can view own score or team members who report to them
-    if (req.user.role === 'sales_manager') {
-      const isSelf = req.user._id.toString() === userId.toString();
-      const isTeamMember = user.reportingManager && user.reportingManager.toString() === req.user._id.toString();
-      if (!isSelf && !isTeamMember) {
-        return res.status(403).json({
-          success: false,
-          message: 'Forbidden: Sales Managers can only view doer scores for their own team members',
-        });
-      }
     }
 
     const { period: formattedPeriod } = getPeriodDateRange(period);
@@ -212,24 +201,9 @@ const getAllScores = async (req, res, next) => {
     const { period, recalculate } = req.query;
     const { period: formattedPeriod } = getPeriodDateRange(period);
 
-    let userQuery = { isActive: true };
-
-    if (req.user.role === 'sales_executive' || req.user.role === 'user') {
-      // Sales Executive can only view their own score
-      userQuery._id = req.user._id;
-    } else if (req.user.role === 'sales_manager' || req.user.role === 'manager') {
-      // Sales Manager can view own score and subordinates reporting to them
-      userQuery.$or = [
-        { _id: req.user._id },
-        { reportingManager: req.user._id }
-      ];
-    }
-    // Filter by company if present (tenant isolation / Super Admin scoped context)
-    const targetComp = req.companyId || req.user?.company || req.query.companyId;
-    if (targetComp) {
-      userQuery.company = targetComp;
-    }
-    // Admin views all active users within scope
+    const targetComp = req.user?.role === 'super_admin' ? (req.companyId || req.query.companyId) : null;
+    const rbacFilter = await rbacService.getAuthorizedUserFilter(req.user, targetComp);
+    const userQuery = { ...rbacFilter, isActive: true };
 
     const users = await User.find(userQuery).select('_id name email role reportingManager');
 

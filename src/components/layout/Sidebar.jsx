@@ -504,7 +504,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   )}
                 </ul>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin || currentUser?.isHod) ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
                 <div style={{
                   padding: '6px 8px 2px',
@@ -514,13 +514,13 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   letterSpacing: '0.06em',
                   textTransform: 'uppercase'
                 }}>
-                  Administration
+                  {currentUser?.isHod && !isAdmin ? 'Department' : 'Administration'}
                 </div>
                 <ul className="nav-item-list" style={{ padding: 0, margin: 0, listStyle: 'none' }}>
                   {renderNavItem({
                     id: 'company-users',
                     to: '/tasks/users',
-                    label: 'User Management',
+                    label: currentUser?.isHod && !isAdmin ? 'Department Users' : 'User Management',
                     icon: Users,
                     color: BRAND
                   }, BRAND)}
@@ -615,11 +615,11 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   <Building size={18} />
                 </NavLink>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin || currentUser?.isHod) ? (
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
                 <NavLink
                   to="/tasks/users"
-                  title="User Management"
+                  title={currentUser?.isHod && !isAdmin ? 'Department Users' : 'User Management'}
                   onClick={() => setIsMobileOpen?.(false)}
                   className={() => `nav-link ${isItemActive({ to: '/tasks/users' }) ? 'active' : ''}`}
                   style={{

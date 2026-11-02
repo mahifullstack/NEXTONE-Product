@@ -1419,23 +1419,72 @@ const approveCompanyUser = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Super Admin privilege required to approve users' });
     }
 
-    const user = await User.findOne({ _id: userId, company: id });
+    const company = await Company.findById(id);
+    if (!company) {
+      return res.status(404).json({ success: false, message: 'Company not found' });
+    }
+
+    let user = await User.findOne({ _id: userId, company: id });
+    let inTenant = false;
+
+    // If user is not in master DB, search inside company tenant DB
+    if (!user && company.mongoDbUri) {
+      user = await withTenantContext(company, async () => {
+        return await User.findOne({ _id: userId });
+      });
+      if (user) {
+        inTenant = true;
+      }
+    }
+
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found in this company' });
     }
 
-    user.approvalStatus = 'Approved';
-    user.isActive = true;
-    await user.save();
+    if (inTenant) {
+      await withTenantContext(company, async () => {
+        const tUser = await User.findById(userId);
+        if (tUser) {
+          tUser.approvalStatus = 'Approved';
+          tUser.isActive = true;
+          await tUser.save();
+        }
+      });
 
-    // Replicate approval status to company's Tenant Database
-    try {
-      const comp = await Company.findById(id).select('mongoDbUri');
-      if (comp?.mongoDbUri) {
-        await syncUserToTenantDb(user, null, comp.mongoDbUri);
+      // Also ensure user exists in Master DB with Approved status
+      try {
+        const plainUser = typeof user.toObject === 'function' ? user.toObject() : user;
+        delete plainUser.__v;
+        let masterUser = await User.findById(userId);
+        if (!masterUser) {
+          masterUser = new User({
+            ...plainUser,
+            _id: userId,
+            company: id,
+            approvalStatus: 'Approved',
+            isActive: true,
+          });
+        } else {
+          masterUser.approvalStatus = 'Approved';
+          masterUser.isActive = true;
+        }
+        await masterUser.save();
+      } catch (errSync) {
+        console.warn('[ApproveUser] Master DB sync note:', errSync.message);
       }
-    } catch (e) {
-      console.warn('[ApproveUser] Tenant DB sync note:', e.message);
+    } else {
+      user.approvalStatus = 'Approved';
+      user.isActive = true;
+      await user.save();
+
+      // Replicate approval status to company's Tenant Database
+      try {
+        if (company.mongoDbUri) {
+          await syncUserToTenantDb(user, null, company.mongoDbUri);
+        }
+      } catch (e) {
+        console.warn('[ApproveUser] Tenant DB sync note:', e.message);
+      }
     }
 
     // Also mark any corresponding registration request as Approved
@@ -1457,8 +1506,8 @@ const approveCompanyUser = async (req, res, next) => {
         name: user.name,
         email: user.email,
         role: user.role,
-        isActive: user.isActive,
-        approvalStatus: user.approvalStatus,
+        isActive: true,
+        approvalStatus: 'Approved',
       },
     });
   } catch (error) {
@@ -1474,34 +1523,71 @@ const approveCompanyUser = async (req, res, next) => {
 const rejectCompanyUser = async (req, res, next) => {
   try {
     const { id, userId } = req.params;
+    const { reason = '' } = req.body;
     if (req.user.role !== 'super_admin') {
       return res.status(403).json({ success: false, message: 'Super Admin privilege required to reject users' });
     }
 
-    const user = await User.findOne({ _id: userId, company: id });
+    const company = await Company.findById(id);
+    if (!company) {
+      return res.status(404).json({ success: false, message: 'Company not found' });
+    }
+
+    let user = await User.findOne({ _id: userId, company: id });
+    let inTenant = false;
+
+    if (!user && company.mongoDbUri) {
+      user = await withTenantContext(company, async () => {
+        return await User.findOne({ _id: userId });
+      });
+      if (user) {
+        inTenant = true;
+      }
+    }
+
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found in this company' });
     }
 
-    user.approvalStatus = 'Rejected';
-    user.isActive = false;
-    await user.save();
-
-    // Replicate rejection status to company's Tenant Database
-    try {
-      const comp = await Company.findById(id).select('mongoDbUri');
-      if (comp?.mongoDbUri) {
-        await syncUserToTenantDb(user, null, comp.mongoDbUri);
+    if (inTenant) {
+      await withTenantContext(company, async () => {
+        const tUser = await User.findById(userId);
+        if (tUser) {
+          tUser.approvalStatus = 'Rejected';
+          tUser.isActive = false;
+          await tUser.save();
+        }
+      });
+      try {
+        const masterUser = await User.findById(userId);
+        if (masterUser) {
+          masterUser.approvalStatus = 'Rejected';
+          masterUser.isActive = false;
+          await masterUser.save();
+        }
+      } catch (errSync) {
+        console.warn('[RejectUser] Master DB sync note:', errSync.message);
       }
-    } catch (e) {
-      console.warn('[RejectUser] Tenant DB sync note:', e.message);
+    } else {
+      user.approvalStatus = 'Rejected';
+      user.isActive = false;
+      await user.save();
+
+      // Replicate rejection status to company's Tenant Database
+      try {
+        if (company.mongoDbUri) {
+          await syncUserToTenantDb(user, null, company.mongoDbUri);
+        }
+      } catch (e) {
+        console.warn('[RejectUser] Tenant DB sync note:', e.message);
+      }
     }
 
     try {
       const RegistrationRequest = require('../models/RegistrationRequest');
       await RegistrationRequest.updateMany(
         { email: user.email.toLowerCase() },
-        { status: 'Rejected', rejectionReason: req.body.reason || 'Declined by Super Administrator' }
+        { status: 'Rejected', rejectionReason: reason || 'Declined by Super Administrator' }
       );
     } catch (e) {
       console.warn('[RejectUser] RegistrationRequest sync note:', e.message);
@@ -1515,8 +1601,8 @@ const rejectCompanyUser = async (req, res, next) => {
         name: user.name,
         email: user.email,
         role: user.role,
-        isActive: user.isActive,
-        approvalStatus: user.approvalStatus,
+        isActive: false,
+        approvalStatus: 'Rejected',
       },
     });
   } catch (error) {

@@ -12,6 +12,7 @@
     "start": "node server/server.js",
     "server": "node --watch server/server.js",
     "test": "cd server && npm test",
+    "test:rbac": "cd server && npm run test:rbac",
     "seed": "cd server && npm run seed"
   },
   "dependencies": {

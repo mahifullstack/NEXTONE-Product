@@ -46,6 +46,14 @@ export const UserManagement = () => {
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
   const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
+  const isCompanyOwner = Boolean(
+    currentUser?.isCompanyAccount ||
+    (currentUser?.company?.adminUser && (String(currentUser.company.adminUser) === String(currentUser._id) || String(currentUser.company.adminUser._id) === String(currentUser._id))) ||
+    (roleName === 'admin' && currentUser?.isCompany)
+  );
+  const isCompanyAdmin = isAdmin && !isCompanyOwner && !isSuperAdmin;
+  const isHod = Boolean(currentUser?.isHod);
+  const isEmployee = !isAdmin && !isHod;
 
   // Live state of company's user creation permission directly from backend
   const [liveCompanyPermission, setLiveCompanyPermission] = useState(null);
@@ -259,11 +267,18 @@ export const UserManagement = () => {
     setQuickDeptError('');
     try {
       const code = (quickDeptCode.trim() || quickDeptName.trim().slice(0, 4)).toUpperCase();
-      const res = await departmentApi.createDepartment({
+      const targetComp = activeCompId || formData.company || currentUser?.company?._id || currentUser?.company;
+      const payload = {
         departmentName: quickDeptName.trim(),
         name: quickDeptName.trim(),
         departmentCode: code,
-      });
+      };
+      if (targetComp) {
+        const cId = targetComp._id || targetComp.id || targetComp;
+        payload.company = cId;
+        payload.companyId = cId;
+      }
+      const res = await departmentApi.createDepartment(payload);
       if (res?.success && res.data) {
         const newDept = res.data;
         const newId = (newDept._id || newDept.id).toString();
@@ -276,6 +291,7 @@ export const UserManagement = () => {
             department: prev.department || newId,
           };
         });
+        await loadDepartments?.();
         fetchRolesData?.();
         refreshData?.();
         addToast?.(`Department "${quickDeptName.trim()}" created & selected!`, 'success');
@@ -510,6 +526,25 @@ export const UserManagement = () => {
     setFormData(prev => ({ ...prev, password: pass }));
   };
 
+  const getDefaultPermissionsForRole = (roleKey) => {
+    const r = (roleKey || '').toLowerCase();
+    if (r === 'admin' || r === 'super_admin') {
+      return AVAILABLE_PERMISSIONS.map(p => p.key);
+    }
+    if (r === 'manager' || r === 'sales_manager') {
+      return [
+        'view_task', 'create_task', 'assign_task', 'edit_task',
+        'change_status', 'complete_task', 'cancel_task',
+        'view_doer_score', 'view_task_reports',
+        'manage_frequency', 'manage_holidays', 'manage_weekly_off'
+      ];
+    }
+    return [
+      'view_task', 'create_task', 'edit_task',
+      'change_status', 'complete_task', 'view_doer_score'
+    ];
+  };
+
   // Open Create Modal
   const handleOpenCreateModal = () => {
     if (!canCompanyCreateUser) {
@@ -535,6 +570,7 @@ export const UserManagement = () => {
       departmentIds: [],
       isHod: false,
       validUntil: '',
+      permissions: getDefaultPermissionsForRole('employee'),
     });
     setIsCreateModalOpen(true);
   };
@@ -643,8 +679,7 @@ export const UserManagement = () => {
         isHod: Boolean(formData.isHod),
         mobile: formData.mobile ? formData.mobile.trim() : null,
         isActive: formData.isActive !== false,
-        validUntil: formData.validUntil ? formData.validUntil : null,
-        permissions: formData.permissions || ['view_task', 'change_status', 'complete_task', 'view_doer_score']
+        permissions: (formData.permissions && formData.permissions.length > 0) ? formData.permissions : getDefaultPermissionsForRole(targetRole)
       };
 
       let res;
@@ -953,10 +988,20 @@ export const UserManagement = () => {
             </div>
             <div>
               <h1 style={{ fontSize: 22, fontWeight: 800, color: '#0f172a', margin: 0, letterSpacing: '-0.02em' }}>
-                {activeViewTab === 'departments' ? 'Department Management' : 'User Directory & Access Control'}
+                {isEmployee
+                  ? 'My User Profile'
+                  : isHod
+                  ? 'Department User Directory'
+                  : activeViewTab === 'departments'
+                  ? 'Department Management'
+                  : 'User Directory & Access Control'}
               </h1>
               <p style={{ fontSize: 13, color: '#64748b', margin: '3px 0 0', fontWeight: 500 }}>
-                {activeViewTab === 'departments'
+                {isEmployee
+                  ? 'View your personal profile details, credentials, and assigned permissions'
+                  : isHod
+                  ? 'Employees in your assigned department(s) and company HODs'
+                  : activeViewTab === 'departments'
                   ? 'Organize company departments, assigned HODs, and team members'
                   : 'Management of employees, credentials, roles, and modular permissions'}
               </p>
@@ -1021,7 +1066,7 @@ export const UserManagement = () => {
                 <UserPlus size={16} />
                 <span>Create New User</span>
               </button>
-            ) : canCompanyCreateUser ? (
+            ) : (!isEmployee && canCompanyCreateUser) ? (
               <button
                 type="button"
                 onClick={handleOpenCreateModal}
@@ -1046,7 +1091,7 @@ export const UserManagement = () => {
                 <UserPlus size={16} />
                 <span>Create New User</span>
               </button>
-            ) : (
+            ) : isEmployee ? null : (
               <div
                 style={{
                   padding: '8px 14px',
@@ -2682,7 +2727,14 @@ export const UserManagement = () => {
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
                   <select
                     value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                    onChange={(e) => {
+                      const newRole = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        role: newRole,
+                        permissions: getDefaultPermissionsForRole(newRole)
+                      }));
+                    }}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
                   >
                     <option value="employee">Employee / Doer</option>
@@ -2771,7 +2823,9 @@ export const UserManagement = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            setIsCreateModalOpen(false);
+                            setQuickDeptError('');
+                            setQuickDeptName('');
+                            setQuickDeptCode('');
                             setIsQuickDeptModalOpen(true);
                           }}
                           style={{
@@ -2853,6 +2907,56 @@ export const UserManagement = () => {
                   <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
                     If set, this user's login access will be blocked after this date, even if company subscription is active.
                   </span>
+                </div>
+
+                {/* Delegated Modular Permissions */}
+                <div style={{
+                  background: '#f8fafc',
+                  borderRadius: 12,
+                  padding: '14px 16px',
+                  border: '1px solid #e2e8f0',
+                  marginTop: 6
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e293b' }}>
+                        Delegated Modular Permissions
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        Configure granular permissions for this user (auto-filled by role)
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <button
+                        type="button"
+                        onClick={handleSelectAllPermissions}
+                        style={{ border: 'none', background: 'none', color: BRAND, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Select All
+                      </button>
+                      <span style={{ color: '#cbd5e1', fontSize: 12 }}>|</span>
+                      <button
+                        type="button"
+                        onClick={handleClearPermissions}
+                        style={{ border: 'none', background: 'none', color: '#64748b', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    {AVAILABLE_PERMISSIONS.map(perm => (
+                      <label key={perm.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#334155', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={(formData.permissions || []).includes(perm.key)}
+                          onChange={() => handlePermissionToggle(perm.key)}
+                          style={{ accentColor: BRAND }}
+                        />
+                        <span>{perm.label}</span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -3080,7 +3184,12 @@ export const UserManagement = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <button
                         type="button"
-                        onClick={() => { setQuickDeptError(''); setIsQuickDeptModalOpen(true); }}
+                        onClick={() => {
+                          setQuickDeptError('');
+                          setQuickDeptName('');
+                          setQuickDeptCode('');
+                          setIsQuickDeptModalOpen(true);
+                        }}
                         style={{
                           background: '#eff6ff',
                           border: '1px solid #bfdbfe',
@@ -3118,7 +3227,12 @@ export const UserManagement = () => {
                         {canCompanyCreateDepartment && (
                           <button
                             type="button"
-                            onClick={() => { setQuickDeptError(''); setIsQuickDeptModalOpen(true); }}
+                            onClick={() => {
+                              setQuickDeptError('');
+                              setQuickDeptName('');
+                              setQuickDeptCode('');
+                              setIsQuickDeptModalOpen(true);
+                            }}
                             style={{
                               padding: '3px 8px',
                               backgroundColor: BRAND,
@@ -3539,21 +3653,23 @@ export const UserManagement = () => {
         <div style={{
           position: 'fixed',
           inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(3px)',
+          backgroundColor: 'rgba(15, 23, 42, 0.7)',
+          backdropFilter: 'blur(4px)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          zIndex: 9999,
+          zIndex: 100050,
           padding: 16
         }}>
           <div style={{
             backgroundColor: '#ffffff',
-            borderRadius: 12,
+            borderRadius: 14,
             width: '100%',
-            maxWidth: 420,
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
-            overflow: 'hidden'
+            maxWidth: 440,
+            boxShadow: '0 25px 60px -10px rgba(0, 0, 0, 0.45)',
+            border: '1px solid #cbd5e1',
+            overflow: 'hidden',
+            animation: 'fadeIn 0.15s ease-out'
           }}>
             <div style={{
               padding: '16px 20px',

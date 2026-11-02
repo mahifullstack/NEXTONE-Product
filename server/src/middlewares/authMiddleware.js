@@ -49,6 +49,7 @@ const authenticate = async (req, res, next) => {
       .populate('company', 'name email mobile isActive startDate endDate allowCompanyUserCreation allowCompanyDepartmentCreation mongoDbIdentifier mongoDbUri userSubscriptionStartDate userSubscriptionEndDate userLimit')
       .populate('reportingManager', 'name email role')
       .populate('department', 'departmentName departmentCode')
+      .populate('departmentIds', 'departmentName departmentCode')
       .populate('designation', 'designationName designationCode level')
       .populate('roleRef', 'roleName roleCode permissions module');
 

@@ -172,9 +172,22 @@ export const CreateTask = () => {
   const currentId = currentUser?.id || currentUser?._id;
 
   const assignableUsers = useMemo(() => {
-    let all = (users && users.length > 0) ? users : [];
-    if (all.length === 0 && currentUser) {
-      all = [currentUser];
+    let all = (users && users.length > 0) ? [...users] : [];
+    if (currentUser) {
+      const currentUid = currentUser.id || currentUser._id;
+      const alreadyPresent = all.some(u => {
+        const uid = u.id || u._id;
+        return (currentUid && uid === currentUid) || (currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
+      });
+      if (!alreadyPresent) {
+        all.unshift({
+          ...currentUser,
+          id: currentUid,
+          _id: currentUid,
+          name: currentUser.name || currentUser.fullName || currentUser.username || (currentUser.email ? currentUser.email.split('@')[0] : 'Current User'),
+          role: currentUser.role || currentUser.backendRole || 'user'
+        });
+      }
     }
     if (isAdmin) return all.length > 0 ? all : (currentUser ? [currentUser] : []);
     if (isManager) {
@@ -186,11 +199,20 @@ export const CreateTask = () => {
           (currentUser?.subordinates && currentUser.subordinates.includes(uId));
       });
     }
-    const self = all.find(u => (u.id || u._id) === currentId || u.email === currentUser?.email);
+    const self = all.find(u => (u.id || u._id) === currentId || (currentUser?.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase()));
     return self ? [self] : [currentUser].filter(Boolean);
   }, [users, currentUser, isAdmin, isManager, currentId]);
 
-  const defaultDoerId = assignableUsers[0]?.id || assignableUsers[0]?._id || currentId;
+  // Default logged-in user ID
+  const defaultLoggedInUserId = useMemo(() => {
+    if (!currentUser) return '';
+    const currentUid = currentUser.id || currentUser._id;
+    const matched = assignableUsers.find(u => {
+      const uid = u.id || u._id;
+      return (currentUid && uid === currentUid) || (currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
+    });
+    return matched ? (matched.id || matched._id) : (currentUid || '');
+  }, [currentUser, assignableUsers]);
 
   // ── State ──────────────────────────────────────────────────────────────────
   const [step, setStep] = useState(1);
@@ -203,9 +225,9 @@ export const CreateTask = () => {
   const [description, setDesc] = useState('');
   const [remarks, setRemarks] = useState('');
 
-  // Step 2: Schedule & Time (No pre-fill)
-  const [doerId, setDoerId] = useState('');
-  const [priority, setPriority] = useState('');
+  // Step 2: Schedule & Time (Pre-fill assigned employee with logged-in user, priority with Medium)
+  const [doerId, setDoerId] = useState(defaultLoggedInUserId);
+  const [priority, setPriority] = useState('Medium');
   const [dueDate, setDueDate] = useState('');
   const [timeHour, setTimeHour] = useState('11');
   const [timeMin, setTimeMin] = useState('59');
@@ -222,15 +244,39 @@ export const CreateTask = () => {
     }
   }, [dueDate, timeHour, timeMin, timeAmPm]);
 
+  // Auto-select logged-in user as assigned employee whenever users/assignableUsers load
+  useEffect(() => {
+    if (currentUser && assignableUsers.length > 0) {
+      const currentUid = currentUser.id || currentUser._id;
+      const matched = assignableUsers.find(u => {
+        const uid = u.id || u._id;
+        return (currentUid && uid === currentUid) || (currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
+      });
+      const resolvedId = matched ? (matched.id || matched._id) : currentUid;
+
+      // If doerId is empty or matches initial placeholder, set to logged-in user
+      if (!doerId || doerId === currentUid || doerId === currentUser.id || doerId === currentUser._id) {
+        if (resolvedId) {
+          setDoerId(resolvedId);
+        }
+      }
+    }
+  }, [assignableUsers, currentUser]);
+
   // Sync doerId only if selected user was removed from list
   useEffect(() => {
     if (doerId && assignableUsers.length > 0) {
       const exists = assignableUsers.some(u => (u.id || u._id) === doerId);
       if (!exists) {
-        setDoerId('');
+        const currentUid = currentUser?.id || currentUser?._id;
+        const matched = assignableUsers.find(u => {
+          const uid = u.id || u._id;
+          return (currentUid && uid === currentUid) || (currentUser?.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
+        });
+        setDoerId(matched ? (matched.id || matched._id) : (assignableUsers[0]?.id || assignableUsers[0]?._id || ''));
       }
     }
-  }, [assignableUsers, doerId]);
+  }, [assignableUsers, doerId, currentUser]);
 
   // Step 3: Proof Rule (No pre-fill)
   const [attachmentRule, setAttRule] = useState('');
@@ -272,7 +318,8 @@ export const CreateTask = () => {
   const getUserRole = useCallback((u) => {
     if (!u) return '';
     const r = (u.backendRole || u.role || '').toLowerCase();
-    if (r === 'admin' || r === 'superadmin' || r === 'super admin') return 'Administrator';
+    if (r === 'super_admin' || r === 'superadmin' || r === 'super admin') return 'Super Admin';
+    if (r === 'admin') return 'Company Owner';
     if (r === 'sales_manager' || r === 'manager') return 'Sales Manager';
     if (r === 'sales_executive' || r === 'executive') return 'Sales Executive';
     return u.roleLabel || 'Employee';
@@ -613,7 +660,7 @@ export const CreateTask = () => {
         doerName: targetUser?.name || 'Assigned User',
         assignedTo: doerId,
         assignedBy: currentUser?.id || currentUser?._id,
-        priority,
+        priority: priority || 'Medium',
         frequency: freqVal,
         frequencyConfig: freqConfig,
         dueDate: finalDate,
@@ -646,7 +693,7 @@ export const CreateTask = () => {
             taskTemplate: {
               title: title.trim(),
               description: description.trim(),
-              priority: priority.toLowerCase(),
+              priority: (priority || 'Medium').toLowerCase(),
               attachmentRule,
               assignedTo: doerId,
               assignedBy: currentUser?.id || currentUser?._id,
@@ -680,9 +727,7 @@ export const CreateTask = () => {
     if (!doerId) {
       newErrors.doerId = 'Please select an assigned employee.';
     }
-    if (!priority) {
-      newErrors.priority = 'Please select a priority level.';
-    }
+    // Priority is optional (defaults to 'Medium')
     if (!dueDate) {
       newErrors.dueDate = 'Please select a valid due date.';
     } else if (isPastTime(dueDate, timeHour, timeMin, timeAmPm)) {
@@ -711,10 +756,6 @@ export const CreateTask = () => {
       } else if (newErrors.doerId) {
         addToast?.('Please select an assigned employee.', 'warning');
         const el = document.getElementById('task-assignee-select');
-        if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-      } else if (newErrors.priority) {
-        addToast?.('Please select a priority level.', 'warning');
-        const el = document.getElementById('task-priority-select');
         if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
       } else if (newErrors.dueDate) {
         addToast?.(newErrors.dueDate, 'warning');
@@ -1301,10 +1342,10 @@ export const CreateTask = () => {
             )}
           </div>
 
-          {/* ─ ROW 4 LEFT: Priority Level ─ */}
+          {/* ─ ROW 4 LEFT: Priority Level (Optional) ─ */}
           <div>
             <label htmlFor="task-priority-select" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
-              Priority Level <span style={{ color: '#ef4444' }}>*</span>
+              Priority Level <span style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>(Optional)</span>
             </label>
             <CustomSelect
               id="task-priority-select"
@@ -1313,7 +1354,7 @@ export const CreateTask = () => {
                 setPriority(val);
                 if (val) setErrors(p => ({ ...p, priority: undefined }));
               }}
-              placeholder="-- Select Priority Level --"
+              placeholder="-- Select Priority Level (Default: Medium) --"
               options={PRIORITIES.map(p => ({
                 value: p.id,
                 label: p.label,

@@ -603,11 +603,37 @@ export function checkUserPermission(
     }
   }
 
-  // 2. Embedded user permissions object
+  // 2. Embedded user permissions object or array
   if (user.permissions) {
-    for (const ck of candidateKeys) {
-      if (user.permissions[ck] !== undefined) {
-        return Boolean(user.permissions[ck]);
+    if (Array.isArray(user.permissions)) {
+      const arrayPerms = new Set(user.permissions);
+      const matchesBackend = (key) => {
+        if (arrayPerms.has(key)) return true;
+        if (key === 'task.tasks.view' || key === 'canViewAllTasks' || key === 'canViewMyTasks') return arrayPerms.has('view_task');
+        if (key === 'task.tasks.create' || key === 'canCreateTask') return arrayPerms.has('create_task');
+        if (key === 'task.tasks.edit' || key === 'canEditTask') return arrayPerms.has('edit_task');
+        if (key === 'task.tasks.delete' || key === 'canDeleteTask' || key === 'canCancelTask') return arrayPerms.has('cancel_task') || arrayPerms.has('delete_task');
+        if (key === 'task.tasks.assign' || key === 'canAssignTask' || key === 'canReassignTask') return arrayPerms.has('assign_task');
+        if (key === 'task.mytasks.update' || key === 'canChangeStatus') return arrayPerms.has('change_status');
+        if (key === 'task.mytasks.complete' || key === 'canCompleteTask') return arrayPerms.has('complete_task') || arrayPerms.has('change_status');
+        if (key === 'task.doerscore.view' || key === 'canViewDoerScore') return arrayPerms.has('view_doer_score');
+        if (key === 'task.reports.view' || key === 'canViewReports') return arrayPerms.has('view_task_reports');
+        if (key === 'task.holidays.view' || key === 'task.holidays.create' || key === 'task.holidays.edit' || key === 'canManageHolidays') return arrayPerms.has('manage_holidays');
+        if (key === 'task.holidays.delete' || key === 'canManageWeeklyOff') return arrayPerms.has('manage_weekly_off');
+        if (key === 'admin.users.view' || key === 'admin.users.create' || key === 'admin.users.edit' || key === 'canManageUsers') return arrayPerms.has('manage_users');
+        if (key === 'task.settings.manage' || key === 'canManageTaskSettings') return arrayPerms.has('manage_task_settings');
+        if (key === 'task.settings.frequencies' || key === 'canManageFrequency') return arrayPerms.has('manage_frequency');
+        return false;
+      };
+
+      for (const ck of candidateKeys) {
+        if (matchesBackend(ck)) return true;
+      }
+    } else {
+      for (const ck of candidateKeys) {
+        if (user.permissions[ck] !== undefined) {
+          return Boolean(user.permissions[ck]);
+        }
       }
     }
   }

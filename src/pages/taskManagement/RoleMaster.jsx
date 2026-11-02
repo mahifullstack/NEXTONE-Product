@@ -11,6 +11,7 @@ import {
 import AreaMasterTab from './AreaMasterTab.jsx';
 import CityMasterTab from './CityMasterTab.jsx';
 import { useTaskContext } from '../../context/TaskContext.jsx';
+import { userApi } from '../../utils/api.js';
 import {
   PERMISSION_CATEGORIES,
   PERMISSION_DEFINITIONS,
@@ -123,6 +124,7 @@ export const RoleMaster = ({ embedded = false }) => {
     deleteUser,
     fetchUsersList,
     currentUser,
+    rolePermissions = {},
     designationPermissions = {},
     userPermissions = {},
     setAllRolePermissions,
@@ -145,11 +147,11 @@ export const RoleMaster = ({ embedded = false }) => {
   const [searchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
   const validTabs = isSuperAdmin
-    ? ['credentials', 'approvals', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system']
-    : ['credentials', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system'];
-  const initialTab = (rawTab && validTabs.includes(rawTab)) ? (rawTab === 'roles' || rawTab === 'system' ? 'credentials' : rawTab) : 'credentials';
+    ? ['roles', 'credentials', 'approvals', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system']
+    : ['roles', 'credentials', 'departments', 'designations', 'plants', 'cities', 'areas', 'settings', 'system'];
+  const initialTab = (rawTab && validTabs.includes(rawTab)) ? (rawTab === 'system' ? 'settings' : rawTab) : 'roles';
 
-  // Active Main Tab: Departments, Designations, Credentials, Approvals, Cities, Areas, Settings
+  // Active Main Tab: Roles Matrix, Departments, Designations, Credentials, Approvals, Cities, Areas, Settings
   const [activeTab, setActiveTab] = useState(initialTab);
 
   useEffect(() => {
@@ -229,7 +231,7 @@ export const RoleMaster = ({ embedded = false }) => {
     let scope = 'all';
 
     if (matrixTargetType === 'role') {
-      sourcePerms = DEFAULT_ROLE_PERMISSIONS[matrixTargetId] || {};
+      sourcePerms = rolePermissions?.[matrixTargetId] || DEFAULT_ROLE_PERMISSIONS[matrixTargetId] || {};
       scope = sourcePerms.scope || (matrixTargetId === 'admin' ? 'all' : matrixTargetId === 'sales_manager' ? 'team' : 'own');
     } else if (matrixTargetType === 'desig') {
       sourcePerms = designationPermissions[matrixTargetId] || {};
@@ -239,15 +241,40 @@ export const RoleMaster = ({ embedded = false }) => {
       const userOverrides = userPermissions[matrixTargetId] || {};
       const desigId = userObj?.designationId || userObj?.designation?._id;
       const desigPerms = desigId ? (designationPermissions[desigId] || {}) : {};
-      const roleDefaults = DEFAULT_ROLE_PERMISSIONS[userObj?.backendRole || userObj?.role || 'user'] || {};
+      const roleKey = userObj?.backendRole || userObj?.role || 'user';
+      const roleDefaults = rolePermissions?.[roleKey] || DEFAULT_ROLE_PERMISSIONS[roleKey] || {};
 
-      sourcePerms = { ...roleDefaults, ...desigPerms, ...userOverrides };
+      // Map user's array permissions (like 'view_task', 'create_task') to matrix keys
+      const userDirect = {};
+      if (Array.isArray(userObj?.permissions)) {
+        userObj.permissions.forEach(p => {
+          userDirect[p] = true;
+          if (p === 'view_task') userDirect['task.tasks.view'] = true;
+          if (p === 'create_task') userDirect['task.tasks.create'] = true;
+          if (p === 'assign_task') userDirect['task.tasks.assign'] = true;
+          if (p === 'edit_task') userDirect['task.tasks.edit'] = true;
+          if (p === 'change_status' || p === 'complete_task') userDirect['task.mytasks.update'] = true;
+          if (p === 'manage_holidays' || p === 'manage_weekly_off') {
+            userDirect['task.holidays.create'] = true;
+            userDirect['task.holidays.edit'] = true;
+          }
+          if (p === 'view_doer_score') userDirect['task.doerscore.view'] = true;
+          if (p === 'view_task_reports') userDirect['task.reports.view'] = true;
+          if (p === 'manage_users') {
+            userDirect['admin.users.view'] = true;
+            userDirect['admin.users.create'] = true;
+            userDirect['admin.users.edit'] = true;
+          }
+        });
+      }
+
+      sourcePerms = { ...roleDefaults, ...desigPerms, ...userDirect, ...userOverrides };
       scope = sourcePerms.scope || 'own';
     }
 
     setMatrixPerms(sourcePerms || {});
     setMatrixScope(scope || 'all');
-  }, [matrixTargetType, matrixTargetId, designationPermissions, userPermissions, users]);
+  }, [matrixTargetType, matrixTargetId, rolePermissions, designationPermissions, userPermissions, users]);
 
   // Modals state: Department
   const [showDeptModal, setShowDeptModal] = useState(false);
@@ -1458,6 +1485,30 @@ export const RoleMaster = ({ embedded = false }) => {
         gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
         gap: 10
       }}>
+        {/* Permissions Matrix */}
+        <div
+          onClick={() => setActiveTab('roles')}
+          style={{
+            background: activeTab === 'roles' ? '#edf5fb' : '#ffffff',
+            borderRadius: 8,
+            border: `1px solid ${activeTab === 'roles' ? '#c0d8ec' : '#e2e8f0'}`,
+            padding: '10px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <div style={{ width: 34, height: 34, borderRadius: 7, background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <ShieldCheck size={16} />
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Access Control</div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a' }}>Permissions Matrix</div>
+          </div>
+        </div>
+
         {/* Departments */}
         <div
           onClick={() => setActiveTab('departments')}
@@ -1713,6 +1764,7 @@ export const RoleMaster = ({ embedded = false }) => {
             }}
           >
             {[
+              { id: 'roles', label: 'Permissions Matrix', icon: ShieldCheck },
               { id: 'credentials', label: 'User Directory', icon: Users, count: users.length },
               { id: 'departments', label: 'Departments', icon: Building, count: isLoadingRoles ? '...' : departments.length },
               { id: 'designations', label: 'Designations', icon: Briefcase, count: isLoadingRoles ? '...' : designations.length },
@@ -2404,6 +2456,31 @@ export const RoleMaster = ({ embedded = false }) => {
                               addToast('Designation permissions saved successfully!', 'success');
                             } else if (matrixTargetType === 'user') {
                               if (setAllUserPermissions) setAllUserPermissions(matrixTargetId, payload);
+
+                              // Sync mapped permissions array to the user record in database
+                              try {
+                                const userPermsArray = [];
+                                if (matrixPerms['task.tasks.view'] || matrixPerms['view_task']) userPermsArray.push('view_task');
+                                if (matrixPerms['task.tasks.create'] || matrixPerms['create_task']) userPermsArray.push('create_task');
+                                if (matrixPerms['task.tasks.assign'] || matrixPerms['assign_task']) userPermsArray.push('assign_task');
+                                if (matrixPerms['task.tasks.edit'] || matrixPerms['edit_task']) userPermsArray.push('edit_task');
+                                if (matrixPerms['task.mytasks.update'] || matrixPerms['change_status']) userPermsArray.push('change_status');
+                                if (matrixPerms['task.mytasks.complete'] || matrixPerms['task.mytasks.update'] || matrixPerms['complete_task']) userPermsArray.push('complete_task');
+                                if (matrixPerms['task.tasks.delete'] || matrixPerms['cancel_task']) userPermsArray.push('cancel_task');
+                                if (matrixPerms['task.doerscore.view'] || matrixPerms['view_doer_score']) userPermsArray.push('view_doer_score');
+                                if (matrixPerms['task.reports.view'] || matrixPerms['view_task_reports']) userPermsArray.push('view_task_reports');
+                                if (matrixPerms['task.settings.manage'] || matrixPerms['manage_task_settings']) userPermsArray.push('manage_task_settings');
+                                if (matrixPerms['task.settings.frequencies'] || matrixPerms['manage_frequency']) userPermsArray.push('manage_frequency');
+                                if (matrixPerms['task.holidays.create'] || matrixPerms['task.holidays.edit'] || matrixPerms['manage_holidays']) userPermsArray.push('manage_holidays');
+                                if (matrixPerms['task.holidays.create'] || matrixPerms['manage_weekly_off']) userPermsArray.push('manage_weekly_off');
+                                if (matrixPerms['admin.users.view'] || matrixPerms['admin.users.create'] || matrixPerms['admin.users.edit'] || matrixPerms['manage_users']) userPermsArray.push('manage_users');
+
+                                await userApi.updateUser(matrixTargetId, { permissions: Array.from(new Set(userPermsArray)) });
+                                if (fetchUsersList) fetchUsersList();
+                              } catch (syncErr) {
+                                console.warn('Could not sync user permissions to database:', syncErr);
+                              }
+
                               addToast('User permissions saved successfully!', 'success');
                             }
                           } catch (err) {

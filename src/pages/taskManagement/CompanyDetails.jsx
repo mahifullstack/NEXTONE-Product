@@ -69,6 +69,9 @@ export const CompanyDetails = () => {
   // Modals state
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [isEditUserModalOpen, setIsEditUserModalOpen] = useState(false);
+  const [isDeleteUserModalOpen, setIsDeleteUserModalOpen] = useState(false);
+  const [userToDelete, setUserToDelete] = useState(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -471,6 +474,45 @@ export const CompanyDetails = () => {
       setFormError(err.message || 'Error updating user');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // ── Delete Company User Handlers ──
+  const handleOpenDeleteUser = (u) => {
+    const uid = u._id || u.id;
+    const currentId = currentUser?._id || currentUser?.id;
+    if (uid && currentId && uid.toString() === currentId.toString()) {
+      addToast?.('You cannot delete your own logged-in account', 'error');
+      return;
+    }
+    if (u.role === 'super_admin') {
+      addToast?.('Super Administrator accounts cannot be deleted', 'error');
+      return;
+    }
+    setUserToDelete(u);
+    setIsDeleteUserModalOpen(true);
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    const uid = userToDelete._id || userToDelete.id;
+    setIsDeletingUser(true);
+    try {
+      const res = await userApi.deleteUser(uid);
+      if (res?.success) {
+        addToast?.(res?.message || `User "${userToDelete.name}" deleted successfully`, 'success');
+        setIsDeleteUserModalOpen(false);
+        setUserToDelete(null);
+        loadCompanyUsers();
+        loadCompanyDepartments();
+        loadCompanyDetails();
+      } else {
+        addToast?.(res?.message || 'Failed to delete user', 'error');
+      }
+    } catch (err) {
+      addToast?.(err.message || 'Error deleting user', 'error');
+    } finally {
+      setIsDeletingUser(false);
     }
   };
 
@@ -2584,39 +2626,77 @@ export const CompanyDetails = () => {
                         </td>
 
                         <td style={{ padding: '14px 16px', textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditUser(u)}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '5px 11px',
-                              borderRadius: 6,
-                              border: '1px solid #cbd5e1',
-                              backgroundColor: '#ffffff',
-                              color: '#1e293b',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease',
-                              boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.borderColor = BRAND;
-                              e.currentTarget.style.color = BRAND;
-                              e.currentTarget.style.backgroundColor = '#f0f7ff';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.borderColor = '#cbd5e1';
-                              e.currentTarget.style.color = '#1e293b';
-                              e.currentTarget.style.backgroundColor = '#ffffff';
-                            }}
-                            title={`Edit ${u.name}`}
-                          >
-                            <Edit3 size={13} />
-                            <span>Edit</span>
-                          </button>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditUser(u)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '5px 11px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                backgroundColor: '#ffffff',
+                                color: '#1e293b',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                transition: 'all 0.15s ease',
+                                boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.borderColor = BRAND;
+                                e.currentTarget.style.color = BRAND;
+                                e.currentTarget.style.backgroundColor = '#f0f7ff';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.borderColor = '#cbd5e1';
+                                e.currentTarget.style.color = '#1e293b';
+                                e.currentTarget.style.backgroundColor = '#ffffff';
+                              }}
+                              title={`Edit ${u.name}`}
+                            >
+                              <Edit3 size={13} />
+                              <span>Edit</span>
+                            </button>
+
+                            {(isSuperAdmin || (currentUser?.role === 'admin' && u.role !== 'admin' && u.role !== 'super_admin')) && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteUser(u)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '5px 11px',
+                                  borderRadius: 6,
+                                  border: '1px solid #fecdd3',
+                                  backgroundColor: '#fff1f2',
+                                  color: '#e11d48',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  transition: 'all 0.15s ease',
+                                  boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.borderColor = '#e11d48';
+                                  e.currentTarget.style.backgroundColor = '#ffe4e6';
+                                  e.currentTarget.style.color = '#be123c';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.borderColor = '#fecdd3';
+                                  e.currentTarget.style.backgroundColor = '#fff1f2';
+                                  e.currentTarget.style.color = '#e11d48';
+                                }}
+                                title={`Delete ${u.name}`}
+                              >
+                                <Trash2 size={13} />
+                                <span>Delete</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -3705,6 +3785,99 @@ export const CompanyDetails = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: DELETE USER CONFIRMATION ── */}
+      {isDeleteUserModalOpen && userToDelete && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 99999,
+          padding: '20px'
+        }}>
+          <div style={{
+            backgroundColor: '#ffffff',
+            borderRadius: 16,
+            width: '100%',
+            maxWidth: 430,
+            padding: 24,
+            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
+            border: '1px solid #f1f5f9'
+          }}>
+            <div style={{
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              backgroundColor: '#fee2e2',
+              color: '#dc2626',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px'
+            }}>
+              <Trash2 size={24} />
+            </div>
+
+            <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', textAlign: 'center', margin: 0 }}>
+              Delete Company User?
+            </h3>
+            <p style={{ fontSize: 13, color: '#64748b', textAlign: 'center', margin: '10px 0 20px', lineHeight: 1.5 }}>
+              Are you sure you want to permanently delete <strong>{userToDelete.name}</strong> ({userToDelete.email})?
+              <br />
+              <span style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, display: 'inline-block' }}>
+                This user's account will be removed and 1 capacity slot will be freed up for this company.
+              </span>
+            </p>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDeleteUserModalOpen(false);
+                  setUserToDelete(null);
+                }}
+                disabled={isDeletingUser}
+                style={{
+                  flex: 1,
+                  padding: '9px 16px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  color: '#475569',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteUser}
+                disabled={isDeletingUser}
+                style={{
+                  flex: 1,
+                  padding: '9px 16px',
+                  borderRadius: 8,
+                  border: 'none',
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: isDeletingUser ? 'not-allowed' : 'pointer',
+                  boxShadow: '0 2px 6px rgba(220, 38, 38, 0.3)'
+                }}
+              >
+                {isDeletingUser ? 'Deleting...' : 'Delete User'}
+              </button>
+            </div>
           </div>
         </div>
       )}

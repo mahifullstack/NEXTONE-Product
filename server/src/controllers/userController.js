@@ -4,6 +4,7 @@ const Designation = require('../models/Designation');
 const Role = require('../models/Role');
 const Company = require('../models/Company');
 const RegistrationRequest = require('../models/RegistrationRequest');
+const rbacService = require('../services/rbacService');
 
 /**
  * @desc    Get all users (Admin only)
@@ -13,39 +14,22 @@ const RegistrationRequest = require('../models/RegistrationRequest');
 const getUsers = async (req, res, next) => {
   try {
     const { role, department, designation, isActive, search, companyId } = req.query;
-    const query = {};
 
-    // Tenant isolation: Super Admin can see all or filter by company; others can only see their own company's users
-    const activeCompany = req.companyId || companyId;
-    if (req.user?.role === 'super_admin') {
-      if (activeCompany) {
-        query.company = activeCompany;
-        if (req.query.excludeCompanyAccount === 'true') {
-          query.isCompanyAccount = { $ne: true };
-          const Company = require('../models/Company');
-          const companyRec = await Company.findById(activeCompany).select('adminUser email');
-          if (companyRec?.adminUser) {
-            query._id = { $ne: companyRec.adminUser };
-          }
-          if (companyRec?.email) {
-            query.email = { $ne: companyRec.email.toLowerCase() };
-          }
+    // Tenant & Role-Based Access Control Filtering
+    const activeCompany = req.user?.role === 'super_admin' ? (req.companyId || companyId) : null;
+    const rbacFilter = await rbacService.getAuthorizedUserFilter(req.user, activeCompany);
+    const query = { ...rbacFilter };
+
+    if (req.query.excludeCompanyAccount === 'true') {
+      query.isCompanyAccount = { $ne: true };
+      const companyIdForExclusion = req.user?.role === 'super_admin' ? activeCompany : (req.companyId || req.user?.company);
+      if (companyIdForExclusion) {
+        const companyRec = await Company.findById(companyIdForExclusion).select('adminUser email');
+        if (companyRec?.adminUser) {
+          query._id = { ...(query._id ? query._id : {}), $ne: companyRec.adminUser };
         }
-      }
-    } else {
-      const userCompany = req.companyId || req.user?.company;
-      if (userCompany) {
-        query.company = userCompany;
-        if (req.query.excludeCompanyAccount === 'true') {
-          query.isCompanyAccount = { $ne: true };
-          const Company = require('../models/Company');
-          const companyRec = await Company.findById(userCompany).select('adminUser email');
-          if (companyRec?.adminUser) {
-            query._id = { $ne: companyRec.adminUser };
-          }
-          if (companyRec?.email) {
-            query.email = { $ne: companyRec.email.toLowerCase() };
-          }
+        if (companyRec?.email) {
+          query.email = { ...(query.email ? query.email : {}), $ne: companyRec.email.toLowerCase() };
         }
       }
     }
@@ -55,10 +39,16 @@ const getUsers = async (req, res, next) => {
     if (designation) query.designation = designation;
     if (isActive !== undefined) query.isActive = isActive === 'true';
     if (search) {
-      query.$or = [
+      const searchCond = [
         { name: { $regex: search, $options: 'i' } },
         { email: { $regex: search, $options: 'i' } },
       ];
+      if (query.$or) {
+        query.$and = [{ $or: query.$or }, { $or: searchCond }];
+        delete query.$or;
+      } else {
+        query.$or = searchCond;
+      }
     }
 
     const users = await User.find(query)
@@ -102,15 +92,13 @@ const getUserById = async (req, res, next) => {
       });
     }
 
-    // Tenant check
-    if (req.user?.role !== 'super_admin') {
-      const userCompany = req.companyId || req.user?.company;
-      if (userCompany && user.company && user.company.toString() !== userCompany.toString()) {
-        return res.status(403).json({
-          success: false,
-          message: 'Access denied: User belongs to another company',
-        });
-      }
+    // Role-Based Access Control and Data Visibility check
+    const canView = await rbacService.canAccessUser(req.user, user);
+    if (!canView) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to view this user profile',
+      });
     }
 
     return res.status(200).json({
@@ -142,6 +130,20 @@ const createUser = async (req, res, next) => {
       mobile,
       permissions,
     } = req.body;
+
+    const requesterRoleType = await rbacService.getUserRoleTypeAsync(req.user);
+    if (requesterRoleType === 'employee') {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Employees are not authorized to create users',
+      });
+    }
+    if (requesterRoleType === 'hod' && !req.user.permissions?.includes('manage_users')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: HOD does not have permission to create users',
+      });
+    }
 
     const existingUser = await User.findOne({ email: email.toLowerCase() });
     if (existingUser) {
@@ -444,6 +446,25 @@ const updateUser = async (req, res, next) => {
       });
     }
 
+    // RBAC & Modification Permission Check
+    const canEdit = await rbacService.canModifyUser(req.user, user);
+    if (!canEdit) {
+      const isSelf = req.user && req.user._id.toString() === user._id.toString();
+      if (!isSelf) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You do not have permission to modify this user account',
+        });
+      }
+      // Self-update: cannot change role, permissions, company, approvalStatus, isActive, validUntil
+      if (role || permissions || req.body.approvalStatus || req.body.isActive !== undefined || req.body.validUntil !== undefined || req.body.validFrom !== undefined) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: You cannot modify your own administrative privileges or status',
+        });
+      }
+    }
+
     // Tenant check
     if (req.user?.role !== 'super_admin') {
       const userCompany = req.companyId || req.user?.company;
@@ -582,17 +603,22 @@ const updateUser = async (req, res, next) => {
     }
     if (reportingManager !== undefined) user.reportingManager = reportingManager;
     if (isActive !== undefined) {
-      // Strictly enforce: Only Super Admin can approve / activate users or change active status
-      if (req.user?.role !== 'super_admin') {
+      // Only Super Admin can approve or activate an account that is currently PENDING or REJECTED
+      if (
+        req.user?.role !== 'super_admin' &&
+        user.approvalStatus &&
+        user.approvalStatus !== 'Approved' &&
+        Boolean(isActive) === true
+      ) {
         return res.status(403).json({
           success: false,
-          message: 'Forbidden: Only Super Administrator can approve or activate user accounts.',
+          message: 'Forbidden: Only Super Administrator can approve or activate pending user accounts.',
         });
       }
       user.isActive = Boolean(isActive);
     }
-    if (req.body.approvalStatus !== undefined) {
-      // Strictly enforce: Only Super Admin can change approval status
+    if (req.body.approvalStatus !== undefined && req.body.approvalStatus !== user.approvalStatus) {
+      // Strictly enforce: Only Super Admin can change approval status (e.g. Pending to Approved)
       if (req.user?.role !== 'super_admin') {
         return res.status(403).json({
           success: false,
@@ -682,6 +708,15 @@ const deleteUser = async (req, res, next) => {
       });
     }
 
+    // RBAC & Deletion Permission Check
+    const canDel = await rbacService.canModifyUser(req.user, user);
+    if (!canDel) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: You do not have permission to delete this user',
+      });
+    }
+
     // Tenant check
     if (req.user?.role !== 'super_admin') {
       const userCompany = req.companyId || req.user?.company;
@@ -715,6 +750,22 @@ const deleteUser = async (req, res, next) => {
         success: false,
         message: 'Only Super Administrators can delete Admin accounts',
       });
+    }
+
+    // 4. If user was set as company adminUser, unlink them
+    await Company.updateMany({ adminUser: user._id }, { $set: { adminUser: null } });
+
+    // 5. Delete from tenant DB if company has dedicated mongoDbUri
+    if (user.company) {
+      try {
+        const { deleteUserFromTenantDb } = require('../config/tenantManager');
+        const companyRec = await Company.findById(user.company);
+        if (companyRec && companyRec.mongoDbUri) {
+          await deleteUserFromTenantDb(user._id, companyRec);
+        }
+      } catch (tErr) {
+        console.error('Error deleting user from tenant DB:', tErr.message);
+      }
     }
 
     await user.deleteOne();

@@ -81,6 +81,11 @@ const userSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    isCompanyOwner: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     reportingManager: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

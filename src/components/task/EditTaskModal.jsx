@@ -344,7 +344,7 @@ export const EditTaskModal = ({ isOpen, onClose, task, onSave }) => {
                   {users.map((u) => {
                     const uId = u.id || u._id;
                     const r = (u.backendRole || u.role || '').toLowerCase();
-                    const roleLabel = r === 'admin' || r === 'superadmin' ? 'Administrator' : r === 'sales_manager' || r === 'manager' ? 'Sales Manager' : u.roleLabel || 'Sales Executive';
+                    const roleLabel = (r === 'super_admin' || r === 'superadmin') ? 'Super Admin' : r === 'admin' ? 'Company Owner' : r === 'sales_manager' || r === 'manager' ? 'Sales Manager' : u.roleLabel || 'Sales Executive';
                     const desig = (typeof u.designation === 'object' ? u.designation?.designationName : u.designation) || u.designationName || roleLabel;
                     return (
                       <option key={uId} value={uId}>

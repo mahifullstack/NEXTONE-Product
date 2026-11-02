@@ -1911,25 +1911,31 @@ export const CompanyManagement = () => {
                                   <button
                                     type="button"
                                     onClick={async () => {
+                                      const confirmDelete = window.confirm(`Are you sure you want to permanently delete user "${u.name}" (${u.email})? This action cannot be undone.`);
+                                      if (!confirmDelete) return;
                                       try {
-                                        await userApi.updateUser(u._id, { isActive: !u.isActive });
-                                        addToast?.({ type: 'success', message: `User marked ${!u.isActive ? 'Active' : 'Inactive'}` });
-                                        fetchCompanyDetails(selectedCompanyId);
+                                        const res = await userApi.deleteUser(u._id);
+                                        if (res?.success) {
+                                          addToast?.({ type: 'success', message: `User "${u.name}" deleted successfully` });
+                                          fetchCompanyDetails(selectedCompanyId);
+                                        } else {
+                                          addToast?.({ type: 'error', message: res?.message || 'Failed to delete user' });
+                                        }
                                       } catch (err) {
-                                        addToast?.({ type: 'error', message: 'Failed to toggle user status' });
+                                        addToast?.({ type: 'error', message: err.message || 'Error deleting user' });
                                       }
                                     }}
                                     style={{
                                       padding: '5px 8px',
                                       borderRadius: 6,
-                                      border: '1px solid #e2e8f0',
-                                      background: u.isActive ? '#fff1f2' : '#ecfdf5',
-                                      color: u.isActive ? '#e11d48' : '#059669',
+                                      border: '1px solid #fecdd3',
+                                      background: '#fff1f2',
+                                      color: '#e11d48',
                                       cursor: 'pointer'
                                     }}
-                                    title={u.isActive ? 'Deactivate User' : 'Activate User'}
+                                    title={`Delete User ${u.name}`}
                                   >
-                                    {u.isActive ? <UserX size={13} /> : <UserCheck size={13} />}
+                                    <Trash2 size={13} />
                                   </button>
                                 </div>
                               </td>
