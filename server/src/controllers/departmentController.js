@@ -3,7 +3,6 @@ const Department = require('../models/Department');
 const Designation = require('../models/Designation');
 const Role = require('../models/Role');
 const User = require('../models/User');
-const Company = require('../models/Company');
 
 /**
  * @desc    Get all departments
