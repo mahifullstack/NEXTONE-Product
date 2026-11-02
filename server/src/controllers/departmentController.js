@@ -192,17 +192,6 @@ const createDepartment = async (req, res, next) => {
       ? (companyId || req.body.company || req.companyId || null)
       : (req.companyId || req.user?.company || null);
 
-    // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can create departments. HODs cannot create departments.
-    const userRole = (req.user?.role || '').toLowerCase();
-    const isOwner = Boolean(req.user?.isCompanyAccount || req.user?.isCompanyOwner);
-    const canManageDept = userRole === 'admin' || userRole === 'super_admin' || isOwner;
-    if (!canManageDept) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: Only Company Admin, Company Owner, or Super Admin can create departments. HODs cannot create departments.',
-      });
-    }
-
     if (!company && req.user?.role !== 'super_admin') {
       return res.status(403).json({
         success: false,
@@ -377,17 +366,6 @@ const updateDepartment = async (req, res, next) => {
     }
 
     const deptCompany = department.company || department.companyId;
-
-    // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can edit departments. HODs cannot edit departments.
-    const userRole = (req.user?.role || '').toLowerCase();
-    const isOwner = Boolean(req.user?.isCompanyAccount || req.user?.isCompanyOwner);
-    const canManageDept = userRole === 'admin' || userRole === 'super_admin' || isOwner;
-    if (!canManageDept) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: Only Company Admin, Company Owner, or Super Admin can edit departments.',
-      });
-    }
 
     // Company isolation check
     if (req.user?.role !== 'super_admin') {
@@ -603,17 +581,6 @@ const deleteDepartment = async (req, res, next) => {
 
     const deptCompany = department.company || department.companyId;
 
-    // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can delete departments. HODs cannot delete departments.
-    const userRole = (req.user?.role || '').toLowerCase();
-    const isOwner = Boolean(req.user?.isCompanyAccount || req.user?.isCompanyOwner);
-    const canManageDept = userRole === 'admin' || userRole === 'super_admin' || isOwner;
-    if (!canManageDept) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: Only Company Admin, Company Owner, or Super Admin can delete departments.',
-      });
-    }
-
     // Company isolation check
     if (req.user?.role !== 'super_admin') {
       const userCompany = req.companyId || req.user?.company;
@@ -781,9 +748,7 @@ const createDepartmentDesignation = async (req, res, next) => {
         success: false,
         message: 'Designation name is required',
       });
-    }
-
-    const cleanName = designationName.trim();
+    } const cleanName = designationName.trim();
     const existing = await Designation.findOne({
       department: departmentId,
       designationName: { $regex: new RegExp(`^${cleanName}$`, 'i') },
