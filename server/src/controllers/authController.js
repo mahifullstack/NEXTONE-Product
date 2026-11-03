@@ -136,12 +136,14 @@ const login = async (req, res, next) => {
             try {
               const plain = typeof tenantUser.toObject === 'function' ? tenantUser.toObject() : tenantUser;
               delete plain.__v;
+              const finalTenantCompId = tenantUser.company?._id || tenantUser.company || comp._id;
               await User.updateOne(
                 { _id: tenantUser._id },
                 {
                   $set: {
                     ...plain,
-                    company: comp._id,
+                    company: finalTenantCompId,
+                    companyId: finalTenantCompId,
                     password: tenantUser.password,
                     approvalStatus: tenantUser.approvalStatus || 'Approved',
                     isActive: tenantUser.isActive !== false,
@@ -197,7 +199,7 @@ const login = async (req, res, next) => {
           }
           if (!adminU) {
             adminU = await User.create({
-              name: `${companyRecord.name} (Owner)`,
+              name: `${companyRecord.name} (Company Owner)`,
               email: companyRecord.email,
               mobile: companyRecord.mobile,
               password,
@@ -275,7 +277,7 @@ const login = async (req, res, next) => {
     if (!isMatch && (user.isCompanyAccount || user.isCompanyOwner || (user.company && user.company.email === user.email))) {
       // Also check against company.password in case company password was used or updated
       const Company = require('../models/Company');
-      const comp = await Company.findById(user.company?._id || user.company);
+      const comp = await Company.findById(user.company?._id || user.company).select('+password');
       if (comp && comp.password) {
         const bcrypt = require('bcryptjs');
         const compMatch = await bcrypt.compare(password, comp.password);

@@ -36,9 +36,9 @@ const getUserRoleType = (user) => {
     return 'company_owner';
   }
 
-  if (role === 'admin') return 'company_admin';
-
   if (user.isHod === true) return 'hod';
+
+  if (role === 'admin') return 'company_admin';
 
   return 'employee';
 };
@@ -48,11 +48,11 @@ const getUserRoleType = (user) => {
  */
 const getUserRoleTypeAsync = async (user) => {
   if (!user) return 'employee';
-  const syncRole = getUserRoleType(user);
-  if (syncRole !== 'employee') return syncRole;
+  if (user.role === 'super_admin') return 'super_admin';
+  if (user.isHod === true) return 'hod';
 
-  // Check if user is assigned as HOD in any Department
   try {
+    const Department = require('../models/Department');
     const deptCount = await Department.countDocuments({
       $or: [{ hodId: user._id }, { hod: user._id }],
     });
@@ -61,7 +61,8 @@ const getUserRoleTypeAsync = async (user) => {
     console.warn('[rbacService] isUserHod lookup error:', e.message);
   }
 
-  return 'employee';
+  const syncRole = getUserRoleType(user);
+  return syncRole;
 };
 
 /**
@@ -150,15 +151,41 @@ const getDepartmentMemberUserIds = async (user, companyId) => {
   const userIdSet = new Set([user._id.toString()]);
 
   try {
-    const compFilter = companyId ? { company: companyId } : {};
+    const compFilter = companyId
+      ? { $or: [{ company: companyId }, { companyId: companyId }] }
+      : {};
+
     if (managedDeptIds.length > 0) {
-      const deptMembers = await User.find({
-        ...compFilter,
-        $or: [
-          { department: { $in: managedDeptIds } },
-          { departmentIds: { $in: managedDeptIds } },
-        ],
-      }).select('_id');
+      // 1. Fetch members explicitly assigned in Department.users array
+      const Department = require('../models/Department');
+      const depts = await Department.find({ _id: { $in: managedDeptIds } }).select('users');
+      depts.forEach((d) => {
+        if (Array.isArray(d.users)) {
+          d.users.forEach((uid) => {
+            const strUid = (uid?._id || uid)?.toString();
+            if (strUid && mongoose.Types.ObjectId.isValid(strUid)) {
+              userIdSet.add(strUid);
+            }
+          });
+        }
+      });
+
+      // 2. Fetch users matching department, departmentIds, or explicitly in userIdSet
+      // Use $and so compFilter is never overwritten
+      const queryConds = [
+        {
+          $or: [
+            { department: { $in: managedDeptIds } },
+            { departmentIds: { $in: managedDeptIds } },
+            { _id: { $in: Array.from(userIdSet).map((id) => new mongoose.Types.ObjectId(id)) } },
+          ],
+        },
+      ];
+      if (companyId) {
+        queryConds.unshift(compFilter);
+      }
+
+      const deptMembers = await User.find({ $and: queryConds }).select('_id');
       deptMembers.forEach((u) => userIdSet.add(u._id.toString()));
     }
   } catch (e) {
@@ -209,18 +236,11 @@ const getAuthorizedUserFilter = async (user, requestedCompanyId = null) => {
 
   // 3. HOD
   if (roleType === 'hod') {
-    const managedDeptIds = await getManagedDepartmentIds(user);
+    const deptMemberUserIds = await getDepartmentMemberUserIds(user, companyObjectId);
     return {
-      company: companyObjectId,
-      $or: [
-        { _id: user._id },
-        { isHod: true },
-        ...(managedDeptIds.length > 0
-          ? [
-              { department: { $in: managedDeptIds } },
-              { departmentIds: { $in: managedDeptIds } },
-            ]
-          : []),
+      $and: [
+        { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] },
+        { _id: { $in: deptMemberUserIds } },
       ],
     };
   }
@@ -268,10 +288,15 @@ const getAuthorizedTaskFilter = async (user, requestedCompanyId = null) => {
   if (roleType === 'hod') {
     const deptMemberIds = await getDepartmentMemberUserIds(user, companyObjectId);
     return {
-      company: companyObjectId,
-      $or: [
-        { assignedTo: { $in: deptMemberIds } },
-        { assignedBy: user._id },
+      $and: [
+        { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] },
+        {
+          $or: [
+            { assignedTo: user._id },
+            { assignedTo: { $in: deptMemberIds } },
+            { assignedBy: user._id },
+          ],
+        },
       ],
     };
   }
@@ -320,7 +345,15 @@ const canAccessUser = async (requester, targetUserOrId) => {
     if (Array.isArray(targetUser.departmentIds)) {
       targetUser.departmentIds.forEach((d) => targetDeptIds.push((d._id || d).toString()));
     }
-    return targetDeptIds.some((id) => managedDeptIds.includes(id));
+    if (targetDeptIds.some((id) => managedDeptIds.includes(id))) return true;
+
+    // Check if targetUser is in Department.users
+    const Department = require('../models/Department');
+    const inDept = await Department.countDocuments({
+      _id: { $in: managedDeptIds.map(id => new mongoose.Types.ObjectId(id)) },
+      users: targetUser._id,
+    });
+    return inDept > 0;
   }
 
   // Employee: Can view ONLY their own profile

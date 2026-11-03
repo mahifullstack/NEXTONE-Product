@@ -449,7 +449,7 @@ export function backendUserToFrontend(bUser) {
 
   let roleLabel = 'Employee';
   if (roleMapped === 'super_admin') roleLabel = 'Super Admin';
-  else if (isCompanyOwner || roleMapped === 'owner') roleLabel = 'Owner';
+  else if (isCompanyOwner || roleMapped === 'owner') roleLabel = 'Company Owner';
   else if (roleMapped === 'admin') roleLabel = 'Company Admin';
   else if (roleMapped === 'manager') roleLabel = 'Sales Manager';
   else roleLabel = 'Employee';

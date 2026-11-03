@@ -212,28 +212,24 @@ export const DoerScoreView = () => {
   const availableDepartments = useMemo(() => {
     const deptSet = new Set();
 
-    // 1. Live Backend Departments from Task Settings (Role Master)
-    if (departments && Array.isArray(departments)) {
+    // 1. Live Official Departments for this company
+    if (departments && Array.isArray(departments) && departments.length > 0) {
       departments.forEach(dept => {
         const name = (dept.departmentName || dept.name || '').trim();
         if (name) deptSet.add(name);
       });
+      return Array.from(deptSet).sort();
     }
 
-    // 2. Users' departments
+    // 2. Fallback to users/tasks only if company has no official departments defined
     const allUsers = Array.isArray(users) ? users : [];
     allUsers.forEach(u => {
-      let dName = (u.department || '').trim();
-      if (dName && /^[0-9a-fA-F]{24}$/.test(dName) && departments.length > 0) {
-        const matched = departments.find(d => String(d._id || d.id) === dName);
-        if (matched) dName = (matched.departmentName || matched.name || '').trim();
-      }
+      let dName = (u.department?.departmentName || u.department?.name || u.department || '').trim();
       if (dName && !/^[0-9a-fA-F]{24}$/.test(dName)) {
         deptSet.add(dName);
       }
     });
 
-    // 3. Tasks' departments
     tasks.forEach(t => {
       const tDept = (t.department || '').trim();
       if (tDept) deptSet.add(tDept);
@@ -354,15 +350,38 @@ export const DoerScoreView = () => {
       const scoreString = scoreMetrics.scoreString;
       const performanceString = scoreMetrics.performanceString;
 
-      // Resolve department name from departments master if user has an ObjectId or missing name
-      let resolvedDept = u.department || 'Sales Operations';
-      if (/^[0-9a-fA-F]{24}$/.test(String(resolvedDept)) || !resolvedDept) {
+      // Resolve department name from company departments master
+      let resolvedDept = '';
+      if (u.department && typeof u.department === 'object') {
+        resolvedDept = u.department.departmentName || u.department.name || '';
+      } else if (u.department) {
+        resolvedDept = String(u.department).trim();
+      }
+      if (/^[0-9a-fA-F]{24}$/.test(resolvedDept) || !resolvedDept) {
         const found = departments.find(d => 
-          String(d._id || d.id) === String(u.department || u.departmentId)
+          String(d._id || d.id) === String(u.department?._id || u.department || u.departmentId)
         );
         if (found) {
           resolvedDept = found.departmentName || found.name || resolvedDept;
+        } else if (Array.isArray(u.departmentIds) && u.departmentIds.length > 0) {
+          for (const did of u.departmentIds) {
+            const didStr = String(did?._id || did?.id || did || '');
+            const foundDid = departments.find(d => String(d._id || d.id) === didStr);
+            if (foundDid) {
+              resolvedDept = foundDid.departmentName || foundDid.name;
+              break;
+            }
+          }
         }
+      }
+      if (!resolvedDept && departments.length > 0) {
+        const foundDept = departments.find(d => Array.isArray(d.users) && d.users.some(du => String(du?._id || du) === String(uid)));
+        if (foundDept) {
+          resolvedDept = foundDept.departmentName || foundDept.name;
+        }
+      }
+      if (!resolvedDept) {
+        resolvedDept = 'General';
       }
 
       // Resolve designation name from designations master if user has an ObjectId
@@ -479,8 +498,10 @@ export const DoerScoreView = () => {
   const departmentData = useMemo(() => {
     const deptMap = {};
 
-    // 1. Initialize ALL official departments from Task Settings (live backend)
-    if (departments && Array.isArray(departments) && departments.length > 0) {
+    // 1. Initialize ALL official company departments from Task Settings / Context
+    const hasOfficialDepts = departments && Array.isArray(departments) && departments.length > 0;
+
+    if (hasOfficialDepts) {
       departments.forEach(dept => {
         const deptName = (dept.departmentName || dept.name || '').trim();
         if (!deptName) return;
@@ -502,18 +523,31 @@ export const DoerScoreView = () => {
       });
     }
 
-    // Helper to find matching department key in deptMap (case-insensitive)
-    const getDeptKey = (name) => {
-      if (!name) return null;
-      const clean = name.trim().toLowerCase();
-      const existing = Object.keys(deptMap).find(k => k.trim().toLowerCase() === clean);
-      if (existing) return existing;
-
-      // Handle common alias: 'Sales Operations' -> map to 'Sales & Marketing' if present
-      if ((clean === 'sales operations' || clean === 'sales') && deptMap['Sales & Marketing']) {
-        return 'Sales & Marketing';
+    // Helper to find matching department key in deptMap
+    const getDeptKey = (val) => {
+      if (!val) return null;
+      if (typeof val === 'object') {
+        const fromObj = (val.departmentName || val.name || '').trim();
+        if (fromObj) {
+          const m = Object.keys(deptMap).find(k => k.trim().toLowerCase() === fromObj.toLowerCase());
+          if (m) return m;
+        }
+        const objId = String(val._id || val.id || '');
+        if (objId) {
+          const idMatch = Object.keys(deptMap).find(k => String(deptMap[k].id) === objId);
+          if (idMatch) return idMatch;
+        }
       }
-      return name.trim();
+      const strVal = String(val).trim();
+      const idMatch = Object.keys(deptMap).find(k => String(deptMap[k].id) === strVal);
+      if (idMatch) return idMatch;
+
+      const clean = strVal.toLowerCase();
+      const nameMatch = Object.keys(deptMap).find(k => k.trim().toLowerCase() === clean);
+      if (nameMatch) return nameMatch;
+
+      // If official departments are loaded, strictly do not create new ad-hoc departments
+      return hasOfficialDepts ? null : strVal;
     };
 
     // Build user department lookup from ALL company users
@@ -522,45 +556,58 @@ export const DoerScoreView = () => {
 
     allUsers.forEach(u => {
       const uid = String(u.id || u._id || '');
-      let rawDept = u.department || 'General Operations';
-      if (/^[0-9a-fA-F]{24}$/.test(String(rawDept)) && departments && departments.length > 0) {
-        const found = departments.find(dept => String(dept._id || dept.id) === String(rawDept));
-        if (found) rawDept = found.departmentName || found.name || rawDept;
-      }
-      const targetKey = getDeptKey(rawDept) || rawDept;
-      if (uid) {
-        userDeptMap[uid] = targetKey;
-      }
-      if (u.email) {
-        userDeptMap[u.email.toLowerCase()] = targetKey;
+      let deptKey = getDeptKey(u.department);
+
+      // Check departmentIds array
+      if (!deptKey && Array.isArray(u.departmentIds) && u.departmentIds.length > 0) {
+        for (const did of u.departmentIds) {
+          deptKey = getDeptKey(did);
+          if (deptKey) break;
+        }
       }
 
-      if (!deptMap[targetKey]) {
-        deptMap[targetKey] = {
-          name: targetKey,
-          members: [],
-          totalTask: 0,
-          totalDone: 0,
-          onTime: 0,
-          delayed: 0,
-          revised: 0,
-          pending: 0,
-          earnedPoints: 0,
-          memberCount: 0
-        };
+      // Check if user is listed in department's users list
+      if (!deptKey && hasOfficialDepts) {
+        const foundDept = departments.find(d =>
+          Array.isArray(d.users) && d.users.some(du => String(du?._id || du?.id || du) === uid)
+        );
+        if (foundDept) {
+          deptKey = (foundDept.departmentName || foundDept.name || '').trim();
+        }
       }
 
-      deptMap[targetKey].members.push({
-        id: uid,
-        name: u.name || 'User',
-        email: u.email || '',
-        department: targetKey,
-        role: u.role || 'user'
-      });
-      deptMap[targetKey].memberCount = deptMap[targetKey].members.length;
+      if (deptKey) {
+        if (uid) userDeptMap[uid] = deptKey;
+        if (u.email) userDeptMap[u.email.toLowerCase()] = deptKey;
+
+        if (!deptMap[deptKey]) {
+          if (hasOfficialDepts) return;
+          deptMap[deptKey] = {
+            name: deptKey,
+            members: [],
+            totalTask: 0,
+            totalDone: 0,
+            onTime: 0,
+            delayed: 0,
+            revised: 0,
+            pending: 0,
+            earnedPoints: 0,
+            memberCount: 0
+          };
+        }
+
+        deptMap[deptKey].members.push({
+          id: uid,
+          name: u.name || 'User',
+          email: u.email || '',
+          department: deptKey,
+          role: u.role || 'user'
+        });
+        deptMap[deptKey].memberCount = deptMap[deptKey].members.length;
+      }
     });
 
-    // 2. Aggregate tasks company-wide from filteredTasksByDate across all departments
+    // Aggregate tasks company-wide from filteredTasksByDate across company departments
     if (filteredTasksByDate && filteredTasksByDate.length > 0) {
       filteredTasksByDate.forEach(t => {
         if (t.status === 'Cancelled' || t.status === 'cancelled') return;
@@ -569,20 +616,17 @@ export const DoerScoreView = () => {
         const doerId = String(t.doerId || t.assignedTo?._id || t.assignedTo || '');
         const doerEmail = t.assignedTo?.email?.toLowerCase();
 
-        if (!deptName && doerId && userDeptMap[doerId]) {
-          deptName = userDeptMap[doerId];
-        } else if (!deptName && doerEmail && userDeptMap[doerEmail]) {
-          deptName = userDeptMap[doerEmail];
-        }
-        if (!deptName) deptName = 'General Operations';
-
-        if (/^[0-9a-fA-F]{24}$/.test(deptName) && departments && departments.length > 0) {
-          const found = departments.find(dept => String(dept._id || dept.id) === deptName);
-          if (found) deptName = found.departmentName || found.name || deptName;
+        let targetKey = getDeptKey(deptName);
+        if (!targetKey && doerId && userDeptMap[doerId]) {
+          targetKey = userDeptMap[doerId];
+        } else if (!targetKey && doerEmail && userDeptMap[doerEmail]) {
+          targetKey = userDeptMap[doerEmail];
         }
 
-        const targetKey = getDeptKey(deptName) || deptName;
+        if (!targetKey) return; // Skip tasks not belonging to company departments
+
         if (!deptMap[targetKey]) {
+          if (hasOfficialDepts) return;
           deptMap[targetKey] = {
             name: targetKey,
             members: [],
@@ -636,28 +680,15 @@ export const DoerScoreView = () => {
       });
     }
 
-    // 3. Fallback / Merge with liveDeptScores from backend (visible company-wide)
+    // Merge liveDeptScores from backend strictly for company departments
     if (liveDeptScores && Array.isArray(liveDeptScores) && liveDeptScores.length > 0) {
       liveDeptScores.forEach(live => {
         const liveName = (live.name || '').trim();
         if (!liveName) return;
-        const targetKey = getDeptKey(liveName) || liveName;
-        if (!deptMap[targetKey]) {
-          deptMap[targetKey] = {
-            id: live.id,
-            name: targetKey,
-            code: live.code || '',
-            members: [],
-            totalTask: live.totalTask || 0,
-            totalDone: live.totalDone || 0,
-            onTime: live.onTime || 0,
-            delayed: live.delayed || 0,
-            revised: live.revised || 0,
-            pending: live.pending || 0,
-            earnedPoints: live.earnedPoints || 0,
-            memberCount: live.memberCount || 0
-          };
-        } else if (deptMap[targetKey].totalTask === 0 && live.totalTask > 0) {
+        const targetKey = getDeptKey(liveName);
+        if (!targetKey || !deptMap[targetKey]) return;
+
+        if (deptMap[targetKey].totalTask === 0 && live.totalTask > 0) {
           deptMap[targetKey].totalTask = live.totalTask;
           deptMap[targetKey].totalDone = live.totalDone;
           deptMap[targetKey].onTime = live.onTime;
@@ -673,25 +704,25 @@ export const DoerScoreView = () => {
     }
 
     return Object.values(deptMap)
-      .filter(dept => (dept.members && dept.members.length > 0) || (dept.totalTask && dept.totalTask > 0))
       .map(dept => {
-      const performanceRate = dept.totalTask > 0 ? (dept.earnedPoints / dept.totalTask) * 100 : 100;
-      const deficitScore = dept.totalTask > 0 ? Math.min(0, performanceRate - 100) : 0;
-      const onTimeRate = dept.totalDone > 0 ? (dept.onTime / dept.totalDone) * 100 : (dept.totalTask === 0 ? 100 : 0);
-      const delayedRate = dept.totalDone > 0 ? (dept.delayed / dept.totalDone) * 100 : 0;
+        const performanceRate = dept.totalTask > 0 ? (dept.earnedPoints / dept.totalTask) * 100 : 100;
+        const deficitScore = dept.totalTask > 0 ? Math.min(0, performanceRate - 100) : 0;
+        const onTimeRate = dept.totalDone > 0 ? (dept.onTime / dept.totalDone) * 100 : (dept.totalTask === 0 ? 100 : 0);
+        const delayedRate = dept.totalDone > 0 ? (dept.delayed / dept.totalDone) * 100 : 0;
 
-      return {
-        ...dept,
-        performanceRate,
-        score: deficitScore,
-        scoreString: deficitScore === 0 ? '0.00%' : `${deficitScore.toFixed(2)}%`,
-        performanceString: `${performanceRate.toFixed(1)}%`,
-        onTimeRate,
-        delayedRate,
-        revised: dept.revised || 0,
-        memberCount: dept.members.length || dept.memberCount || 0
-      };
-    }).sort((a, b) => b.score - a.score); // Highest score (lowest deficit) first
+        return {
+          ...dept,
+          performanceRate,
+          score: deficitScore,
+          scoreString: deficitScore === 0 ? '0.00%' : `${deficitScore.toFixed(2)}%`,
+          performanceString: `${performanceRate.toFixed(1)}%`,
+          onTimeRate,
+          delayedRate,
+          revised: dept.revised || 0,
+          memberCount: dept.members.length || dept.memberCount || 0
+        };
+      })
+      .sort((a, b) => b.score - a.score);
   }, [departments, users, filteredTasksByDate, liveDeptScores]);
 
   // Selected doer's overall department data for Image 1 drawer
@@ -1868,7 +1899,24 @@ export const DoerScoreView = () => {
                 gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
                 gap: 16
               }}>
-                {departmentData.map(dept => {
+                {departmentData.length === 0 ? (
+                  <div style={{
+                    gridColumn: '1 / -1',
+                    background: '#ffffff',
+                    borderRadius: 12,
+                    border: '1.5px dashed #cbd5e1',
+                    padding: '48px 24px',
+                    textAlign: 'center',
+                    color: '#64748b'
+                  }}>
+                    <Building2 size={40} color="#94a3b8" style={{ marginBottom: 12, display: 'inline-block' }} />
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Company Departments Found</h3>
+                    <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto' }}>
+                      Add departments for this company in Company Management to track department-wise performance scorecards here.
+                    </p>
+                  </div>
+                ) : (
+                  departmentData.map(dept => {
                   const isMet = dept.score === 0;
 
                   return (
@@ -1989,7 +2037,7 @@ export const DoerScoreView = () => {
                       </div>
                     </div>
                   );
-                })}
+                }))}
               </div>
             </div>
           )}

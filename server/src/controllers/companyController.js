@@ -341,7 +341,7 @@ const createCompany = async (req, res, next) => {
 
     // 2. Provision initial Company Owner User (Root Tenant Account)
     const adminUser = await User.create({
-      name: `${finalName} (Owner)`,
+      name: `${finalName} (Company Owner)`,
       email: cleanEmail,
       mobile: cleanMobile,
       password,
@@ -495,6 +495,13 @@ const updateCompany = async (req, res, next) => {
     if (mongoDbUri) company.mongoDbUri = mongoDbUri.trim();
     if (mongoDbPort) company.mongoDbPort = Number(mongoDbPort);
 
+    // Password update (Reset Password from Company Edit modal)
+    let updatedPasswordPlain = null;
+    if (req.body.password && typeof req.body.password === 'string' && req.body.password.trim().length >= 6) {
+      updatedPasswordPlain = req.body.password.trim();
+      company.password = updatedPasswordPlain;
+    }
+
     // Super Admin privileged updates
     if (isSuperAdmin) {
       if (startDate) company.startDate = new Date(startDate);
@@ -552,6 +559,31 @@ const updateCompany = async (req, res, next) => {
     }
 
     await company.save();
+
+    if (updatedPasswordPlain) {
+      let adminU = null;
+      if (company.adminUser) {
+        adminU = await User.findById(company.adminUser);
+      }
+      if (!adminU && company.email) {
+        adminU = await User.findOne({ email: company.email.toLowerCase() });
+      }
+      if (adminU) {
+        adminU.password = updatedPasswordPlain;
+        await adminU.save();
+      }
+
+      if (company.mongoDbUri && company.mongoDbUri.trim()) {
+        try {
+          await syncCompanyToTenantDb(company, updatedPasswordPlain, company.mongoDbUri);
+          if (adminU) {
+            await syncUserToTenantDb(adminU, updatedPasswordPlain, company.mongoDbUri);
+          }
+        } catch (tErr) {
+          console.warn('[updateCompany] Tenant db password sync note:', tErr.message);
+        }
+      }
+    }
 
     const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
 
@@ -1148,7 +1180,12 @@ const createCompanyDepartment = async (req, res, next) => {
       if (!hodUser) {
         return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
       }
-      if (hodUser.company && hodUser.company.toString() !== id.toString()) {
+      const hodCompId = (hodUser.company?._id || hodUser.company?.id || hodUser.company || hodUser.companyId || '').toString();
+      if (req.user.role === 'super_admin' && (!hodCompId || hodCompId !== id.toString())) {
+        hodUser.company = company._id;
+        hodUser.companyId = company._id;
+        await hodUser.save();
+      } else if (req.user.role !== 'super_admin' && hodCompId && hodCompId !== id.toString()) {
         return res.status(400).json({
           success: false,
           message: 'Cross-company assignment forbidden: HOD must belong to the same company',
@@ -1172,14 +1209,18 @@ const createCompanyDepartment = async (req, res, next) => {
 
     if (cleanUserIds.length > 0) {
       const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
-      const invalidUser = userDocs.find(
-        (u) => u.company && u.company.toString() !== id.toString()
-      );
-      if (invalidUser) {
-        return res.status(400).json({
-          success: false,
-          message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
-        });
+      for (const u of userDocs) {
+        const uCompId = (u.company?._id || u.company?.id || u.company || u.companyId || '').toString();
+        if (req.user.role === 'super_admin' && (!uCompId || uCompId !== id.toString())) {
+          u.company = company._id;
+          u.companyId = company._id;
+          await u.save();
+        } else if (req.user.role !== 'super_admin' && uCompId && uCompId !== id.toString()) {
+          return res.status(400).json({
+            success: false,
+            message: `Cross-company assignment forbidden: User "${u.name}" belongs to another company`,
+          });
+        }
       }
     }
 

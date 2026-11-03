@@ -111,6 +111,7 @@ const getHolidays = async (req, res, next) => {
     const { year, month, scope, holidayType } = req.query;
     const effectiveScope = scope || null;
     const filterType = holidayType ? String(holidayType).trim().toUpperCase() : null;
+    const targetComp = req.companyId || req.user?.company || req.query.companyId || null;
 
     // Case 1: Querying for a specific year (e.g. ?year=2027)
     if (year) {
@@ -129,7 +130,6 @@ const getHolidays = async (req, res, next) => {
           holidayType: { $ne: 'FIXED_YEARLY' },
         };
         if (effectiveScope) oneTimeQuery.scope = effectiveScope;
-        const targetComp = req.companyId || req.user?.company || req.query.companyId;
         if (targetComp) {
           oneTimeQuery.$or = [{ company: targetComp }, { company: null }];
         }
@@ -186,6 +186,9 @@ const getHolidays = async (req, res, next) => {
     const query = {};
     if (effectiveScope) query.scope = effectiveScope;
     if (filterType) query.holidayType = filterType;
+    if (targetComp) {
+      query.$or = [{ company: targetComp }, { company: null }];
+    }
 
     const holidays = await HolidayCalendar.find(query)
       .populate('applicableUsers', 'name email role')

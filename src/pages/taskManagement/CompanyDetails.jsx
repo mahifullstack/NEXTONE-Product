@@ -408,11 +408,21 @@ export const CompanyDetails = () => {
       ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
       : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
 
+    const isUserOwner = Boolean(
+      u.role === 'owner' ||
+      u.role === 'company_owner' ||
+      u.isCompanyOwner === true ||
+      u.isCompanyAccount === true ||
+      u.companyRole === 'owner' ||
+      (company?.adminUser && (String(company.adminUser) === String(u._id) || String(company.adminUser?._id) === String(u._id))) ||
+      (company?.email && u.email && company.email.toLowerCase() === u.email.toLowerCase())
+    );
+
     setEditUserFormData({
       name: u.name || '',
       email: u.email || '',
       mobile: u.mobile || '',
-      role: u.role || 'employee',
+      role: isUserOwner ? 'owner' : (u.role || 'employee'),
       isActive: u.isActive !== false,
       password: '',
       department: assignedDeptIds[0] || '',
@@ -439,11 +449,13 @@ export const CompanyDetails = () => {
     setIsSubmitting(true);
     try {
       const userId = editingUser._id || editingUser.id;
+      const isOwnerRole = editUserFormData.role === 'owner' || editUserFormData.role === 'company_owner' || editingUser?.isCompanyOwner;
       const payload = {
         name: editUserFormData.name.trim(),
         email: editUserFormData.email.trim().toLowerCase(),
         mobile: editUserFormData.mobile ? editUserFormData.mobile.trim() : null,
-        role: editUserFormData.role,
+        role: isOwnerRole ? 'owner' : editUserFormData.role,
+        ...(isOwnerRole ? { isCompanyOwner: true, isCompanyAccount: true, companyRole: 'owner' } : {}),
         isActive: Boolean(editUserFormData.isActive),
         departmentIds: editUserFormData.departmentIds || [],
         department: (editUserFormData.departmentIds && editUserFormData.departmentIds.length > 0) ? editUserFormData.departmentIds[0] : null,
@@ -2337,7 +2349,7 @@ export const CompanyDetails = () => {
                 style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#fff', color: '#334155' }}
               >
                 <option value="all">All Roles</option>
-                <option value="owner">Owner</option>
+                <option value="owner">Company Owner</option>
                 <option value="admin">Company Admin</option>
                 <option value="manager">Manager</option>
                 <option value="employee">Employee</option>
@@ -2453,7 +2465,7 @@ export const CompanyDetails = () => {
                     );
 
                     const roleLabel = isOwner
-                      ? 'Owner'
+                      ? 'Company Owner'
                       : u.role === 'admin'
                         ? 'Company Admin'
                         : u.role === 'manager' || u.role === 'sales_manager'
@@ -2477,7 +2489,7 @@ export const CompanyDetails = () => {
                             </div>
                             <div>
                               <div style={{ fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <span>{u.name}</span>
+                                <span>{u.name ? u.name.replace(/\(\s*owner\s*\)/i, '(Company Owner)') : 'User'}</span>
                                 {u.isHod && (
                                   <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4, fontSize: '10px', fontWeight: 700 }}>
                                     HOD
@@ -3311,6 +3323,9 @@ export const CompanyDetails = () => {
                     onChange={(e) => setUserFormData({ ...userFormData, role: e.target.value })}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
                   >
+                    {isSuperAdmin && (
+                      <option value="owner">Company Owner</option>
+                    )}
                     <option value="employee">Employee / Doer</option>
                     <option value="manager">Manager / Team Leader</option>
                     <option value="admin">Company Administrator</option>
@@ -3565,6 +3580,9 @@ export const CompanyDetails = () => {
                     onChange={(e) => setEditUserFormData({ ...editUserFormData, role: e.target.value })}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
                   >
+                    {(editingUser?.role === 'owner' || editingUser?.isCompanyOwner || isSuperAdmin) && (
+                      <option value="owner">Company Owner</option>
+                    )}
                     <option value="employee">Employee / Doer</option>
                     <option value="manager">Manager / Team Leader</option>
                     <option value="admin">Company Administrator</option>

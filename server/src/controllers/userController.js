@@ -69,17 +69,33 @@ const getUsers = async (req, res, next) => {
     const query = { ...rbacFilter };
 
     // By default, exclude the root Company Owner account from the regular user directory
+    // BUT NEVER exclude the requesting user themselves (especially HOD or logged-in personnel)
     if (req.query.includeCompanyAccount !== 'true') {
-      query.isCompanyAccount = { $ne: true };
-      query.isCompanyOwner = { $ne: true };
       const companyIdForExclusion = req.user?.role === 'super_admin' ? activeCompany : (req.companyId || req.user?.company);
+      let compOwnerId = null;
+      let compOwnerEmail = null;
       if (companyIdForExclusion) {
         const companyRec = await Company.findById(companyIdForExclusion).select('adminUser email');
-        if (companyRec?.adminUser) {
-          query._id = { ...(query._id ? query._id : {}), $ne: companyRec.adminUser };
+        if (companyRec?.adminUser) compOwnerId = companyRec.adminUser.toString();
+        if (companyRec?.email) compOwnerEmail = companyRec.email.toLowerCase();
+      }
+
+      const reqUserIdStr = req.user?._id ? req.user._id.toString() : '';
+      const isSelfOwner = reqUserIdStr && (
+        req.user.isCompanyAccount === true ||
+        req.user.isCompanyOwner === true ||
+        (compOwnerId && reqUserIdStr === compOwnerId)
+      );
+
+      // Only apply exclusion to other users, never hide the requester from their own directory
+      if (!isSelfOwner) {
+        query.isCompanyAccount = { $ne: true };
+        query.isCompanyOwner = { $ne: true };
+        if (compOwnerId) {
+          query._id = { ...(query._id ? query._id : {}), $ne: compOwnerId };
         }
-        if (companyRec?.email) {
-          query.email = { ...(query.email ? query.email : {}), $ne: companyRec.email.toLowerCase() };
+        if (compOwnerEmail) {
+          query.email = { ...(query.email ? query.email : {}), $ne: compOwnerEmail };
         }
       }
     }

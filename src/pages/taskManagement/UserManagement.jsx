@@ -932,6 +932,25 @@ export const UserManagement = () => {
         </span>
       );
     }
+    if (r === 'owner' || r === 'company_owner') {
+      return (
+        <span style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: '3px 9px',
+          borderRadius: 99,
+          fontSize: 11,
+          fontWeight: 800,
+          backgroundColor: '#eff6ff',
+          color: '#2563eb',
+          border: '1px solid #bfdbfe'
+        }}>
+          <ShieldCheck size={12} />
+          Company Owner
+        </span>
+      );
+    }
     if (r === 'admin') {
       return (
         <span style={{

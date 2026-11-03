@@ -474,19 +474,39 @@ const getUserPerformanceReport = async (req, res, next) => {
       });
     } else if (roleType === 'hod') {
       const managedDeptIds = await rbacService.getManagedDepartmentIds(req.user);
+      const Department = require('../models/Department');
+      const managedDepts = await Department.find({
+        $or: [
+          { _id: { $in: managedDeptIds } },
+          { hodId: req.user._id },
+          { hod: req.user._id },
+        ],
+      }).select('users');
+      const deptMemberIds = [];
+      managedDepts.forEach((d) => {
+        if (Array.isArray(d.users)) {
+          d.users.forEach((uid) => deptMemberIds.push(uid));
+        }
+      });
+
       pipeline.push({
         $match: {
-          'user.role': { $nin: ['super_admin', 'admin'] },
-          'user.isCompanyAccount': { $ne: true },
-          'user.isCompanyOwner': { $ne: true },
           $or: [
             { 'user._id': req.user._id },
-            ...(managedDeptIds.length > 0
-              ? [
-                  { 'user.department': { $in: managedDeptIds } },
-                  { 'user.departmentIds': { $in: managedDeptIds } },
-                ]
-              : []),
+            {
+              'user.role': { $nin: ['super_admin', 'admin'] },
+              'user.isCompanyAccount': { $ne: true },
+              'user.isCompanyOwner': { $ne: true },
+              $or: [
+                ...(managedDeptIds.length > 0
+                  ? [
+                      { 'user.department': { $in: managedDeptIds } },
+                      { 'user.departmentIds': { $in: managedDeptIds } },
+                    ]
+                  : []),
+                ...(deptMemberIds.length > 0 ? [{ 'user._id': { $in: deptMemberIds } }] : []),
+              ],
+            },
           ],
         },
       });
@@ -522,6 +542,10 @@ const getUserPerformanceReport = async (req, res, next) => {
           name: '$user.name',
           email: '$user.email',
           role: '$user.role',
+          department: '$user.department',
+          departmentIds: '$user.departmentIds',
+          isCompanyAccount: '$user.isCompanyAccount',
+          isCompanyOwner: '$user.isCompanyOwner',
           totalAssigned: 1,
           totalDone: 1,
           onTime: 1,
@@ -558,6 +582,65 @@ const getUserPerformanceReport = async (req, res, next) => {
     );
 
     const performanceData = await Task.aggregate(pipeline);
+
+    // Ensure the requester (especially HOD or Employee) is ALWAYS in performanceData even if they have 0 assigned tasks
+    if (!performanceData.some((p) => p.userId?.toString() === req.user._id.toString())) {
+      performanceData.unshift({
+        _id: req.user._id,
+        userId: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+        role: req.user.role,
+        isHod: Boolean(req.user.isHod),
+        totalAssigned: 0,
+        totalDone: 0,
+        onTime: 0,
+        delayed: 0,
+        pending: 0,
+        cancelled: 0,
+        completionRate: 0,
+        onTimeRate: 0,
+      });
+    }
+
+    // For HOD: Also ensure all department members (including those with 0 tasks) are included in the report
+    if (roleType === 'hod') {
+      try {
+        const companyObjectId = req.user.company?._id || req.user.company;
+        const allDeptMemberIds = await rbacService.getDepartmentMemberUserIds(req.user, companyObjectId);
+        const existingIds = new Set(performanceData.map((p) => (p.userId || p._id)?.toString()));
+
+        const missingMembers = await User.find({
+          _id: { $in: allDeptMemberIds, $nin: Array.from(existingIds) },
+          isActive: true,
+        }).select('_id name email role isHod department departmentIds isCompanyAccount isCompanyOwner');
+
+        missingMembers.forEach((u) => {
+          performanceData.push({
+            _id: u._id,
+            userId: u._id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            isHod: Boolean(u.isHod),
+            department: u.department,
+            departmentIds: u.departmentIds,
+            isCompanyAccount: Boolean(u.isCompanyAccount),
+            isCompanyOwner: Boolean(u.isCompanyOwner),
+            totalAssigned: 0,
+            totalDone: 0,
+            onTime: 0,
+            delayed: 0,
+            pending: 0,
+            cancelled: 0,
+            completionRate: 0,
+            onTimeRate: 0,
+          });
+        });
+      } catch (e) {
+        console.warn('Error appending missing department members to performance report:', e.message);
+      }
+    }
 
     res.json({
       success: true,

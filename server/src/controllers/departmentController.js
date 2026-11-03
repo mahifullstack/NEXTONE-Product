@@ -254,7 +254,13 @@ const createDepartment = async (req, res, next) => {
       if (!hodUser) {
         return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
       }
-      if (company && hodUser.company && hodUser.company.toString() !== company.toString()) {
+      const hodCompId = (hodUser.company?._id || hodUser.company?.id || hodUser.company || hodUser.companyId || '').toString();
+      const compStr = company ? company.toString() : '';
+      if (req.user.role === 'super_admin' && compStr && (!hodCompId || hodCompId !== compStr)) {
+        hodUser.company = company;
+        hodUser.companyId = company;
+        await hodUser.save();
+      } else if (req.user.role !== 'super_admin' && compStr && hodCompId && hodCompId !== compStr) {
         return res.status(400).json({
           success: false,
           message: 'Cross-company assignment forbidden: HOD must belong to the same company',
@@ -279,15 +285,20 @@ const createDepartment = async (req, res, next) => {
 
     if (cleanUserIds.length > 0) {
       const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
-      if (company) {
-        const invalidUser = userDocs.find(
-          (u) => u.company && u.company.toString() !== company.toString()
-        );
-        if (invalidUser) {
-          return res.status(400).json({
-            success: false,
-            message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
-          });
+      const compStr = company ? company.toString() : '';
+      if (compStr) {
+        for (const u of userDocs) {
+          const uCompId = (u.company?._id || u.company?.id || u.company || u.companyId || '').toString();
+          if (req.user.role === 'super_admin' && (!uCompId || uCompId !== compStr)) {
+            u.company = company;
+            u.companyId = company;
+            await u.save();
+          } else if (req.user.role !== 'super_admin' && uCompId && uCompId !== compStr) {
+            return res.status(400).json({
+              success: false,
+              message: `Cross-company assignment forbidden: User "${u.name}" belongs to another company`,
+            });
+          }
         }
       }
     }
@@ -449,7 +460,13 @@ const updateDepartment = async (req, res, next) => {
         if (!hodUser) {
           return res.status(404).json({ success: false, message: 'Selected HOD user not found' });
         }
-        if (deptCompany && hodUser.company && hodUser.company.toString() !== deptCompany.toString()) {
+        const hodCompId = (hodUser.company?._id || hodUser.company?.id || hodUser.company || hodUser.companyId || '').toString();
+        const deptCompStr = deptCompany ? deptCompany.toString() : '';
+        if (req.user.role === 'super_admin' && deptCompStr && (!hodCompId || hodCompId !== deptCompStr)) {
+          hodUser.company = deptCompany;
+          hodUser.companyId = deptCompany;
+          await hodUser.save();
+        } else if (req.user.role !== 'super_admin' && deptCompStr && hodCompId && hodCompId !== deptCompStr) {
           return res.status(400).json({
             success: false,
             message: 'Cross-company assignment forbidden: HOD must belong to the same company',
@@ -481,14 +498,19 @@ const updateDepartment = async (req, res, next) => {
       // Validate all users belong to the same company
       if (cleanUserIds.length > 0 && deptCompany) {
         const userDocs = await User.find({ _id: { $in: cleanUserIds } }).select('company name email');
-        const invalidUser = userDocs.find(
-          (u) => u.company && u.company.toString() !== deptCompany.toString()
-        );
-        if (invalidUser) {
-          return res.status(400).json({
-            success: false,
-            message: `Cross-company assignment forbidden: User "${invalidUser.name}" belongs to another company`,
-          });
+        const deptCompStr = deptCompany ? deptCompany.toString() : '';
+        for (const u of userDocs) {
+          const uCompId = (u.company?._id || u.company?.id || u.company || u.companyId || '').toString();
+          if (req.user.role === 'super_admin' && (!uCompId || uCompId !== deptCompStr)) {
+            u.company = deptCompany;
+            u.companyId = deptCompany;
+            await u.save();
+          } else if (req.user.role !== 'super_admin' && uCompId && uCompId !== deptCompStr) {
+            return res.status(400).json({
+              success: false,
+              message: `Cross-company assignment forbidden: User "${u.name}" belongs to another company`,
+            });
+          }
         }
       }
 

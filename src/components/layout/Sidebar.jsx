@@ -40,7 +40,14 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
   // User & Role
   const roleName = (currentUser?.roleName || currentUser?.role || currentUser?.backendRole || 'user').toLowerCase();
   const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || currentUser?.backendRole === 'super_admin';
-  const isAdmin = isSuperAdmin || roleName === 'admin' || currentUser?.backendRole === 'admin';
+  const isCompanyOwner = Boolean(
+    currentUser?.isCompanyOwner === true ||
+    currentUser?.isCompanyAccount === true ||
+    roleName === 'owner' ||
+    currentUser?.backendRole === 'owner' ||
+    currentUser?.companyRole === 'owner'
+  );
+  const isAdmin = isSuperAdmin || isCompanyOwner || roleName === 'admin' || currentUser?.backendRole === 'admin';
   const canCompanyCreateDept = isSuperAdmin || Boolean(
     currentUser?.allowCompanyDepartmentCreation ??
     currentUser?.company?.allowCompanyDepartmentCreation

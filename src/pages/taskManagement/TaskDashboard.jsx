@@ -257,7 +257,8 @@ export const TaskDashboard = () => {
     addToast,
     updateTask,
     completeTask: contextCompleteTask,
-    pendingRegistrations = []
+    pendingRegistrations = [],
+    departments = []
   } = useTaskContext();
 
   // Role resolution
@@ -362,15 +363,21 @@ export const TaskDashboard = () => {
             currentUser?.department?._id || currentUser?.department,
             ...(Array.isArray(currentUser?.departmentIds) ? currentUser.departmentIds.map((d) => (d?._id || d)) : []),
             ...(Array.isArray(currentUser?.managedDepartments) ? currentUser.managedDepartments.map((d) => (d?._id || d)) : []),
+            ...(Array.isArray(departments) ? departments.filter(d => String(d.hodId || d.hod?._id || d.hod || '') === currentUidStr).map(d => String(d._id || d.id)) : [])
           ].filter(Boolean).map(String);
 
+          // All member IDs in any department where current user is HOD
+          const myDeptMemberIds = new Set();
+          if (Array.isArray(departments)) {
+            departments.forEach(d => {
+              const dId = String(d._id || d.id);
+              if (myDeptIds.includes(dId) && Array.isArray(d.users)) {
+                d.users.forEach(uid => myDeptMemberIds.add(String(uid?._id || uid)));
+              }
+            });
+          }
+
           // 5-tier role hierarchy filtering helper:
-          // 1. Super Admin: sees all
-          // 2. Company Owner: sees all in company
-          // 3. Company Admin: sees HOD, Manager, Employees - but NOT Company Owner
-          // 4. HOD: sees department members + self - but NOT Company Owner and NOT Company Admin
-          // 5. Manager: sees self + reporting subordinates
-          // 6. Employee: ONLY self
           const isUserAuthorized = (uId, uEmail, uRole, uDeptIds = [], uRepMgrId = '', uObj = null) => {
             const isSelf = (uId && uId === currentUidStr) || (currentEmail && uEmail && uEmail === currentEmail);
 
@@ -400,7 +407,10 @@ export const TaskDashboard = () => {
                 (compEmail && uEmail === compEmail);
               if (isOwnerOrAdmin) return false;
 
-              return uDeptIds.some((dId) => myDeptIds.includes(String(dId)));
+              // Member in HOD's department
+              if (myDeptMemberIds.has(String(uId))) return true;
+              if (uDeptIds.some((dId) => myDeptIds.includes(String(dId)))) return true;
+              return false;
             }
 
             if (isManager) {
@@ -423,6 +433,19 @@ export const TaskDashboard = () => {
               item.department?._id || item.department,
               ...(Array.isArray(item.departmentIds) ? item.departmentIds.map((d) => d?._id || d) : [])
             ].filter(Boolean).map(String);
+            
+            // For HOD, if backend report API already returned this record for HOD, it is authorized
+            if (isHod) {
+              const isOwnerOrAdmin =
+                item.isCompanyAccount === true ||
+                item.isCompanyOwner === true ||
+                itemRole === 'owner' ||
+                itemRole === 'admin' ||
+                itemRole === 'super_admin';
+              if (isOwnerOrAdmin) return false;
+              return true;
+            }
+
             return isUserAuthorized(itemUid, itemEmail, itemRole, itemDepts, repMgr, item);
           });
 
@@ -672,11 +695,7 @@ export const TaskDashboard = () => {
             }}>
               {activeCompanyContext
                 ? `${activeCompanyContext.name} • Task Management`
-                : isAdmin
-                  ? 'Admin Task Management & Operations'
-                  : isManager
-                    ? 'Sales Manager Operations Hub'
-                    : 'Sales Executive Task Console'}
+                : `${currentUser?.name || (isAdmin ? 'Admin' : 'User')} Task Console`}
             </h1>
             <p style={{
               fontSize: 12,

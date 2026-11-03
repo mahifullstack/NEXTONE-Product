@@ -306,7 +306,7 @@ export const Header = ({ onToggleMobileMenu } = {}) => {
   if (isSuperAdmin) {
     roleTag = 'Super Admin';
   } else if (isCompanyOwner) {
-    roleTag = 'Owner';
+    roleTag = 'Company Owner';
   } else if (isCompanyAdmin) {
     roleTag = 'Company Admin';
   } else if (isHod) {

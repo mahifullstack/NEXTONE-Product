@@ -461,6 +461,62 @@ const createTask = async (req, res, next) => {
 
     targetAssigneeId = assignee._id;
 
+    // 1. Strict Cross-company assignment prevention
+    const userCompanyId = (req.companyId || req.user.company?._id || req.user.company)?.toString();
+    const assigneeCompanyId = (assignee.company?._id || assignee.company || assignee.companyId)?.toString();
+
+    if (req.user.role !== 'super_admin' && userCompanyId && assigneeCompanyId && assigneeCompanyId !== userCompanyId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cross-company assignment forbidden: Assignee must belong to the same company',
+      });
+    }
+
+    // 2. Department-based assignment validation:
+    // If the person is in the same department, they can assign tasks to other doers in the same department!
+    if (req.user.role !== 'super_admin' && !req.user.isCompanyOwner && req.user.role !== 'admin' && req.user.role !== 'owner') {
+      const isAssigningToSelf = assignee._id.toString() === req.user._id.toString();
+      if (!isAssigningToSelf) {
+        const userDeptIds = new Set();
+        if (req.user.department) userDeptIds.add((req.user.department?._id || req.user.department).toString());
+        if (Array.isArray(req.user.departmentIds)) {
+          req.user.departmentIds.forEach(d => userDeptIds.add((d?._id || d).toString()));
+        }
+
+        const Department = require('../models/Department');
+        const userDepts = await Department.find({
+          $or: [
+            { hodId: req.user._id },
+            { hod: req.user._id },
+            { users: req.user._id },
+            { _id: { $in: Array.from(userDeptIds).filter(id => mongoose.Types.ObjectId.isValid(id)).map(id => new mongoose.Types.ObjectId(id)) } }
+          ]
+        }).select('_id users');
+        userDepts.forEach(d => userDeptIds.add(d._id.toString()));
+
+        let isInSameDept = false;
+        const assigneeDept = (assignee.department?._id || assignee.department)?.toString();
+        if (assigneeDept && userDeptIds.has(assigneeDept)) isInSameDept = true;
+
+        if (!isInSameDept && Array.isArray(assignee.departmentIds)) {
+          isInSameDept = assignee.departmentIds.some(d => userDeptIds.has((d?._id || d).toString()));
+        }
+
+        if (!isInSameDept) {
+          isInSameDept = userDepts.some(d => Array.isArray(d.users) && d.users.some(u => (u?._id || u).toString() === assignee._id.toString()));
+        }
+
+        const isReporting = assignee.reportingManager && assignee.reportingManager.toString() === req.user._id.toString();
+
+        if (!isInSameDept && !isReporting) {
+          return res.status(403).json({
+            success: false,
+            message: 'Forbidden: You can only assign tasks to yourself or team members in your department',
+          });
+        }
+      }
+    }
+
     const initialRemarks = [];
     if (remarks) {
       initialRemarks.push({

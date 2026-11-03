@@ -162,22 +162,35 @@ export const CreateTask = () => {
   const {
     currentUser, addTask, addTasksBatch, saveFrequencyConfig,
     triggerRecurringTasks, holidays = [], weeklyOffs = {}, users = USERS, addToast,
-    designations = []
+    designations = [], departments = []
   } = useTaskContext();
 
   const role = currentUser?.role || currentUser?.backendRole || 'user';
-  const isAdmin = role === 'admin' || role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
-  const isManager = role === 'manager' || role === 'sales_manager' || isAdmin;
+  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+  const isCompanyOwner = Boolean(currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || role === 'owner');
+  const isAdmin = isSuperAdmin || isCompanyOwner || role === 'admin' || currentUser?.backendRole === 'admin';
+  const isHod = currentUser?.isHod === true || role === 'hod';
+  const isManager = role === 'manager' || role === 'sales_manager' || isAdmin || isHod;
   const isExec = !isManager;
   const currentId = currentUser?.id || currentUser?._id;
 
   const assignableUsers = useMemo(() => {
     let all = (users && users.length > 0) ? [...users] : [];
+    const currentUid = currentUser?.id || currentUser?._id;
+    const userCompId = (currentUser?.company?._id || currentUser?.company || currentUser?.companyId)?.toString();
+
+    // Strictly enforce company isolation: Non-super-admins can NEVER see users from other companies
+    if (!isSuperAdmin && userCompId) {
+      all = all.filter(u => {
+        const uCompId = (u.company?._id || u.company || u.companyId)?.toString();
+        return !uCompId || uCompId === userCompId;
+      });
+    }
+
     if (currentUser) {
-      const currentUid = currentUser.id || currentUser._id;
       const alreadyPresent = all.some(u => {
         const uid = u.id || u._id;
-        return (currentUid && uid === currentUid) || (currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
+        return (currentUid && String(uid) === String(currentUid)) || (currentUser.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase());
       });
       if (!alreadyPresent) {
         all.unshift({
@@ -189,19 +202,66 @@ export const CreateTask = () => {
         });
       }
     }
+
     if (isAdmin) return all.length > 0 ? all : (currentUser ? [currentUser] : []);
-    if (isManager) {
-      return all.filter(u => {
-        const uId = u.id || u._id;
-        return uId === currentId ||
-          u.role === 'user' || u.backendRole === 'sales_executive' ||
-          u.reportingManager === currentId || u.reportingManager?._id === currentId ||
-          (currentUser?.subordinates && currentUser.subordinates.includes(uId));
+
+    // Department Member / HOD: Any person in the same department can assign tasks to other doers in the same department!
+    const myDeptIdStrs = new Set();
+    if (currentUser?.department) {
+      myDeptIdStrs.add(String(currentUser.department?._id || currentUser.department));
+    }
+    if (Array.isArray(currentUser?.departmentIds)) {
+      currentUser.departmentIds.forEach(d => myDeptIdStrs.add(String(d?._id || d)));
+    }
+    if (Array.isArray(departments)) {
+      departments.forEach(d => {
+        const dId = String(d._id || d.id);
+        const isMember = Array.isArray(d.users) && d.users.some(uid => String(uid?._id || uid) === String(currentUid));
+        const isDeptHod = String(d.hodId || d.hod?._id || d.hod || '') === String(currentUid);
+        if (isMember || isDeptHod) {
+          myDeptIdStrs.add(dId);
+        }
       });
     }
-    const self = all.find(u => (u.id || u._id) === currentId || (currentUser?.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase()));
+
+    if (myDeptIdStrs.size > 0) {
+      return all.filter(u => {
+        const uId = String(u.id || u._id || '');
+        if (uId === String(currentUid)) return true;
+
+        const uDept = String(u.department?._id || u.department || '');
+        if (uDept && myDeptIdStrs.has(uDept)) return true;
+
+        if (Array.isArray(u.departmentIds) && u.departmentIds.some(d => myDeptIdStrs.has(String(d?._id || d)))) {
+          return true;
+        }
+
+        // Check if user is in any shared department's users list
+        if (Array.isArray(departments)) {
+          const inSharedDept = departments.some(d => {
+            if (!myDeptIdStrs.has(String(d._id || d.id))) return false;
+            return Array.isArray(d.users) && d.users.some(uid => String(uid?._id || uid) === uId);
+          });
+          if (inSharedDept) return true;
+        }
+
+        return false;
+      });
+    }
+
+    if (isManager) {
+      return all.filter(u => {
+        const uId = String(u.id || u._id || '');
+        return uId === String(currentId) ||
+          u.role === 'user' || u.backendRole === 'sales_executive' ||
+          String(u.reportingManager || u.reportingManager?._id || '') === String(currentId) ||
+          (currentUser?.subordinates && currentUser.subordinates.map(String).includes(uId));
+      });
+    }
+
+    const self = all.find(u => String(u.id || u._id || '') === String(currentId) || (currentUser?.email && u.email && u.email.toLowerCase() === currentUser.email.toLowerCase()));
     return self ? [self] : [currentUser].filter(Boolean);
-  }, [users, currentUser, isAdmin, isManager, currentId]);
+  }, [users, currentUser, isSuperAdmin, isAdmin, isHod, isManager, currentId, departments]);
 
   // Default logged-in user ID
   const defaultLoggedInUserId = useMemo(() => {

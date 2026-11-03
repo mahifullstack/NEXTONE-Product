@@ -243,26 +243,105 @@ const getDepartmentScores = async (req, res, next) => {
     const { startDate, endDate, period: formattedPeriod } = getPeriodDateRange(period);
 
     const Department = require('../models/Department');
-    const departments = await Department.find({ isActive: true });
 
-    const users = await User.find({ isActive: true })
-      .select('_id name email role department reportingManager')
-      .populate('department', 'departmentName departmentCode');
+    // Strict Company Scoping: Use company from super_admin header/query, or user company
+    const rawTargetComp = req.user?.role === 'super_admin'
+      ? (req.companyId || req.query.companyId)
+      : (req.companyId || req.user?.company);
 
-    const userDeptMap = {};
-    const deptMemberCountMap = {};
+    const deptFilter = { isActive: true };
+    const userFilter = { isActive: true };
+    const taskQuery = { status: { $ne: 'cancelled' } };
 
-    users.forEach((u) => {
-      let deptName = 'General Operations';
-      if (u.department) {
-        deptName = typeof u.department === 'object' ? u.department.departmentName || u.department.name : u.department;
-      }
-      deptName = (deptName || 'General Operations').trim();
-      userDeptMap[u._id.toString()] = deptName;
-      deptMemberCountMap[deptName] = (deptMemberCountMap[deptName] || 0) + 1;
+    if (rawTargetComp && mongoose.Types.ObjectId.isValid(rawTargetComp)) {
+      const compObjId = new mongoose.Types.ObjectId(rawTargetComp);
+      deptFilter.$or = [{ company: compObjId }, { companyId: compObjId }];
+      userFilter.$or = [{ company: compObjId }, { companyId: compObjId }];
+      taskQuery.$or = [{ company: compObjId }, { companyId: compObjId }];
+    }
+
+    // 1. Fetch only official active departments belonging to the scoped company
+    const departments = await Department.find(deptFilter).select('_id departmentName name departmentCode users isActive');
+
+    // 2. Fetch active users belonging to the company
+    const users = await User.find(userFilter)
+      .select('_id name email role isHod department departmentIds reportingManager')
+      .populate('department', 'departmentName departmentCode')
+      .populate('departmentIds', 'departmentName departmentCode');
+
+    // Build department lookup maps
+    const deptMetricsMap = {};
+    const deptLookupMap = {}; // key (id or lowercased name) -> official department name
+
+    departments.forEach((d) => {
+      const dName = (d.departmentName || d.name || '').trim();
+      if (!dName) return;
+
+      deptMetricsMap[dName] = {
+        id: d._id,
+        name: dName,
+        code: d.departmentCode || '',
+        memberCount: 0,
+        totalTask: 0,
+        totalDone: 0,
+        onTime: 0,
+        delayed: 0,
+        pending: 0,
+        revised: 0,
+        earnedPoints: 0,
+      };
+
+      deptLookupMap[d._id.toString()] = dName;
+      deptLookupMap[dName.toLowerCase()] = dName;
     });
 
-    const taskQuery = { status: { $ne: 'cancelled' } };
+    const userDeptMap = {};
+
+    // Map company users strictly to company departments
+    users.forEach((u) => {
+      let matchedDeptName = null;
+
+      // Check populated department
+      if (u.department && typeof u.department === 'object') {
+        const did = u.department._id ? u.department._id.toString() : '';
+        const dName = (u.department.departmentName || u.department.name || '').trim().toLowerCase();
+        matchedDeptName = deptLookupMap[did] || deptLookupMap[dName] || null;
+      } else if (u.department) {
+        const dStr = u.department.toString().trim();
+        matchedDeptName = deptLookupMap[dStr] || deptLookupMap[dStr.toLowerCase()] || null;
+      }
+
+      // Check departmentIds array
+      if (!matchedDeptName && Array.isArray(u.departmentIds) && u.departmentIds.length > 0) {
+        for (const did of u.departmentIds) {
+          const idStr = (did?._id || did)?.toString();
+          const nameStr = (did?.departmentName || did?.name || '').trim().toLowerCase();
+          const match = deptLookupMap[idStr] || deptLookupMap[nameStr];
+          if (match) {
+            matchedDeptName = match;
+            break;
+          }
+        }
+      }
+
+      // Check if user is present in any department's users list
+      if (!matchedDeptName) {
+        const uStrId = u._id.toString();
+        const foundInDept = departments.find((d) =>
+          Array.isArray(d.users) && d.users.some((uid) => uid.toString() === uStrId)
+        );
+        if (foundInDept) {
+          matchedDeptName = (foundInDept.departmentName || foundInDept.name || '').trim();
+        }
+      }
+
+      if (matchedDeptName && deptMetricsMap[matchedDeptName]) {
+        userDeptMap[u._id.toString()] = matchedDeptName;
+        deptMetricsMap[matchedDeptName].memberCount++;
+      }
+    });
+
+    // Date range filter for tasks
     if (fromDate || toDate) {
       taskQuery.dueDate = {};
       if (fromDate) taskQuery.dueDate.$gte = new Date(fromDate);
@@ -273,61 +352,23 @@ const getDepartmentScores = async (req, res, next) => {
 
     const tasks = await Task.find(taskQuery).select('assignedTo status isOnTime department isRevised revisions');
 
-    const deptMetricsMap = {};
-
-    departments.forEach((d) => {
-      const dName = (d.departmentName || d.name || '').trim();
-      if (!dName) return;
-      deptMetricsMap[dName] = {
-        id: d._id,
-        name: dName,
-        code: d.departmentCode || '',
-        memberCount: deptMemberCountMap[dName] || 0,
-        totalTask: 0,
-        totalDone: 0,
-        onTime: 0,
-        delayed: 0,
-        pending: 0,
-        revised: 0,
-        earnedPoints: 0,
-      };
-    });
-
-    const matchDeptName = (name) => {
-      if (!name) return null;
-      const clean = name.trim().toLowerCase();
-      const existing = Object.keys(deptMetricsMap).find((k) => k.trim().toLowerCase() === clean);
-      if (existing) return existing;
-      if ((clean === 'sales operations' || clean === 'sales') && deptMetricsMap['Sales & Marketing']) {
-        return 'Sales & Marketing';
-      }
-      return name.trim();
-    };
-
+    // Aggregate tasks strictly into company departments (never inject fake static departments)
     tasks.forEach((t) => {
-      let dName = (t.department || '').trim();
-      if (!dName && t.assignedTo) {
-        dName = userDeptMap[t.assignedTo.toString()] || '';
+      let matchedDept = null;
+      if (t.department) {
+        const tDept = t.department.toString().trim();
+        matchedDept = deptLookupMap[tDept] || deptLookupMap[tDept.toLowerCase()] || null;
       }
-      if (!dName) dName = 'General Operations';
-
-      const targetKey = matchDeptName(dName) || dName;
-      if (!deptMetricsMap[targetKey]) {
-        deptMetricsMap[targetKey] = {
-          name: targetKey,
-          code: '',
-          memberCount: deptMemberCountMap[targetKey] || 0,
-          totalTask: 0,
-          totalDone: 0,
-          onTime: 0,
-          delayed: 0,
-          pending: 0,
-          revised: 0,
-          earnedPoints: 0,
-        };
+      if (!matchedDept && t.assignedTo) {
+        matchedDept = userDeptMap[t.assignedTo.toString()] || null;
       }
 
-      const m = deptMetricsMap[targetKey];
+      // If the task does not belong to any official company department, skip it
+      if (!matchedDept || !deptMetricsMap[matchedDept]) {
+        return;
+      }
+
+      const m = deptMetricsMap[matchedDept];
       m.totalTask++;
       if (t.status === 'completed') {
         m.totalDone++;
