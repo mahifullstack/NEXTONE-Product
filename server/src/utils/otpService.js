@@ -25,18 +25,21 @@ const getTransporter = () => {
 
   if (host && user && pass) {
     const isGmail = (host && host.includes('gmail')) || (user && user.includes('@gmail.com'));
-    const transportConfig = isGmail
-      ? {
-          service: 'gmail',
-          auth: { user, pass },
-        }
-      : {
-          host,
-          port,
-          secure: port === 465, // true for 465, false for other ports
-          auth: { user, pass },
-          tls: { rejectUnauthorized: false },
-        };
+    const effectiveHost = isGmail ? (host || 'smtp.gmail.com') : host;
+    const isPort465 = port === 465;
+
+    const transportConfig = {
+      host: effectiveHost,
+      port: port || (isGmail ? 587 : 465),
+      secure: isPort465,
+      auth: { user, pass },
+      tls: {
+        rejectUnauthorized: false,
+      },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
+    };
 
     transporter = nodemailer.createTransport(transportConfig);
     lastOtpConfigKey = configKey;
