@@ -10,6 +10,7 @@ const { dispatchByChannel } = require('../services/notifications/channelAdapters
 
 /**
  * Base helper to create and save a legacy notification (backward compatibility)
+ * Dispatches both IN_APP and live EMAIL alert to recipient
  */
 const createNotification = async ({
   recipient,
@@ -39,6 +40,101 @@ const createNotification = async ({
       status: 'SENT',
       meta,
     });
+
+    // Asynchronously dispatch real email notification to recipient
+    (async () => {
+      try {
+        let recipientEmail = recipient.email;
+        let recipientName = recipient.name;
+
+        if (!recipientEmail && mongoose.Types.ObjectId.isValid(recipientId)) {
+          const u = await User.findById(recipientId).select('name email').lean();
+          if (u) {
+            recipientEmail = u.email;
+            recipientName = u.name;
+          }
+        }
+
+        if (recipientEmail) {
+          const { dispatchEmail } = require('./taskEmailService');
+          const clientUrl = process.env.CLIENT_URL || process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
+          const taskUrl = taskId ? `${clientUrl}/tasks` : clientUrl;
+
+          const emailHtml = `
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>${title}</title>
+            </head>
+            <body style="margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #f8fafc; color: #1e293b;">
+              <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <div style="font-size: 18px; font-weight: 700; color: #0f172a; margin-bottom: 4px;">
+                  NEXTONE
+                </div>
+                <div style="font-size: 12px; color: #64748b; margin-bottom: 20px; text-transform: uppercase; letter-spacing: 0.5px;">
+                  Task Notification
+                </div>
+                
+                <div style="font-size: 15px; color: #334155; line-height: 1.6; margin-bottom: 16px;">
+                  Hello ${recipientName || 'Team Member'},
+                </div>
+                
+                <div style="font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 10px;">
+                  ${title}
+                </div>
+                
+                <div style="font-size: 14px; line-height: 1.6; color: #475569; background: #f1f5f9; padding: 14px 16px; border-radius: 6px; margin-bottom: 20px;">
+                  ${message}
+                </div>
+                
+                ${meta && (meta.priority || meta.dueDate) ? `
+                  <div style="font-size: 13px; color: #64748b; margin-bottom: 20px; line-height: 1.8;">
+                    ${meta.priority ? `<div><strong>Priority:</strong> <span style="text-transform: capitalize;">${meta.priority}</span></div>` : ''}
+                    ${meta.dueDate ? `<div><strong>Due Date:</strong> ${new Date(meta.dueDate).toLocaleDateString()}</div>` : ''}
+                  </div>
+                ` : ''}
+                
+                <div style="margin: 24px 0 16px;">
+                  <a href="${taskUrl}" style="background-color: #0284c7; color: #ffffff !important; display: inline-block; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 14px;">
+                    Open Task in Portal
+                  </a>
+                </div>
+                
+                <div style="font-size: 12px; color: #94a3b8; border-top: 1px solid #f1f5f9; padding-top: 16px; margin-top: 24px;">
+                  This is an automated notification from NEXTONE for your registered account (${recipientEmail}).
+                </div>
+              </div>
+            </body>
+            </html>
+          `;
+
+          const textContent = `
+Hello ${recipientName || 'Team Member'},
+
+${title}
+
+${message}
+${meta && meta.priority ? `Priority: ${meta.priority}\n` : ''}${meta && meta.dueDate ? `Due Date: ${new Date(meta.dueDate).toLocaleDateString()}\n` : ''}
+Open task in NEXTONE portal:
+${taskUrl}
+
+NEXTONE Task Management.
+          `.trim();
+
+          await dispatchEmail({
+            to: recipientEmail,
+            subject: `Nexton: ${title}`,
+            html: emailHtml,
+            text: textContent,
+            taskTitle: title,
+          });
+        }
+      } catch (mailErr) {
+        console.warn('[NotificationService] Email delivery warning:', mailErr.message);
+      }
+    })();
 
     return notification;
   } catch (error) {
@@ -161,7 +257,7 @@ const send = async ({
 
   const titleTemplate = typeDef?.titleTemplate || `Notification: ${typeKey}`;
   const messageTemplate = typeDef?.messageTemplate || JSON.stringify(dynamicData);
-  const targetChannels = channels || typeDef?.defaultChannels || ['IN_APP'];
+  const targetChannels = channels || (typeDef?.defaultChannels && typeDef.defaultChannels.length > 0 ? typeDef.defaultChannels : ['IN_APP', 'EMAIL']);
   const moduleName = sourceModule || typeDef?.sourceModule || 'System';
 
   // 3. Render Title & Message

@@ -1154,7 +1154,7 @@ export const MyTasks = () => {
         onClose={() => setTaskToDelete(null)}
         task={taskToDelete}
         onConfirm={async (target) => {
-          await deleteTask(target.id || target._id);
+          await deleteTask(target._id || target.backendId || target.id || target);
           setTaskToDelete(null);
         }}
       />

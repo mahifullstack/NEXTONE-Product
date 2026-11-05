@@ -30,7 +30,7 @@ export const CreateTaskModal = ({ isOpen, onClose, onCreateTask }) => {
   });
   const [priority, setPriority] = useState('Medium');
   const [frequency, setFrequency] = useState('Once');
-  const [attachmentRule, setAttachmentRule] = useState('Compulsory');
+  const [attachmentRule, setAttachmentRule] = useState('Optional');
   const [remarks, setRemarks] = useState('');
 
   if (!isOpen) return null;
@@ -185,7 +185,7 @@ export const CreateTaskModal = ({ isOpen, onClose, onCreateTask }) => {
             <div className="form-group">
               <label className="form-label">Proof Requirement</label>
               <select
-                value={attachmentRule || 'Compulsory'}
+                value={attachmentRule || 'Optional'}
                 onChange={(e) => setAttachmentRule(e.target.value)}
                 className="form-control"
               >

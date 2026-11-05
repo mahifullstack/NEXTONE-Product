@@ -11,10 +11,26 @@ const buildReportMatch = (req, dateField = 'dueDate', additionalMatch = {}) => {
   const { dateFrom, dateTo } = req.query;
   const match = { ...(req.taskScope || {}), ...additionalMatch };
 
-  if (req.user?.role !== 'super_admin' && req.user?.company) {
-    match.company = req.user.company;
-  } else if ((req.companyId || req.query.companyId) && mongoose.Types.ObjectId.isValid(req.companyId || req.query.companyId)) {
-    match.company = new mongoose.Types.ObjectId(req.companyId || req.query.companyId);
+  const compId = req.user?.company?._id || req.user?.company || req.companyId || req.query?.companyId;
+  if (req.user?.role !== 'super_admin' && compId) {
+    const compStr = compId.toString();
+    if (mongoose.Types.ObjectId.isValid(compStr)) {
+      const compObj = new mongoose.Types.ObjectId(compStr);
+      const compConditions = [
+        { company: compObj },
+        { company: compStr },
+        { companyId: compObj },
+        { companyId: compStr }
+      ];
+      if (match.company) delete match.company;
+      if (match.companyId) delete match.companyId;
+      if (match.$or) {
+        match.$and = [{ $or: match.$or }, { $or: compConditions }];
+        delete match.$or;
+      } else {
+        match.$or = compConditions;
+      }
+    }
   }
 
   if (dateFrom || dateTo) {
@@ -452,8 +468,19 @@ const getUserPerformanceReport = async (req, res, next) => {
       {
         $lookup: {
           from: 'users',
-          localField: '_id',
-          foreignField: '_id',
+          let: { assigneeId: '$_id' },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $or: [
+                    { $eq: ['$_id', '$assigneeId'] },
+                    { $eq: [{ $toString: '$_id' }, { $toString: '$assigneeId' }] },
+                  ],
+                },
+              },
+            },
+          ],
           as: 'user',
         },
       },

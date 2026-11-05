@@ -436,7 +436,7 @@ const canAccessTask = async (requester, taskOrId) => {
 const canModifyTask = async (requester, taskOrId) => {
   if (!requester || !taskOrId) return false;
   const roleType = await getUserRoleTypeAsync(requester);
-  if (roleType === 'super_admin' || roleType === 'company_owner' || roleType === 'company_admin') {
+  if (roleType === 'super_admin') {
     return true;
   }
 
@@ -447,18 +447,35 @@ const canModifyTask = async (requester, taskOrId) => {
     if (!task) return false;
   }
 
+  // Cross-company check: Must belong to same company
+  const requesterCompany = (requester.company?._id || requester.company || '').toString();
+  const taskCompany = (task.company?._id || task.company || '').toString();
+  if (requesterCompany && taskCompany && requesterCompany !== taskCompany) {
+    return false;
+  }
+
+  if (roleType === 'company_owner' || roleType === 'company_admin' || roleType === 'manager' || requester.role === 'sales_manager') {
+    return true;
+  }
+
+  const requesterId = (requester._id || requester.id || '').toString();
+  const assignedById = (task.assignedBy?._id || task.assignedBy || '').toString();
+  const assignedToId = (task.assignedTo?._id || task.assignedTo || '').toString();
+
   if (roleType === 'hod') {
     const deptMemberIds = (
       await getDepartmentMemberUserIds(requester, requester.company)
     ).map((id) => id.toString());
-    const assignedToId = (task.assignedTo?._id || task.assignedTo || '').toString();
-    const assignedById = (task.assignedBy?._id || task.assignedBy || '').toString();
-    return deptMemberIds.includes(assignedToId) || assignedById === requester._id.toString();
+    return (
+      deptMemberIds.includes(assignedToId) ||
+      deptMemberIds.includes(assignedById) ||
+      assignedById === requesterId ||
+      assignedToId === requesterId
+    );
   }
 
-  // Employee: can only modify if created by them
-  const assignedById = (task.assignedBy?._id || task.assignedBy || '').toString();
-  return assignedById === requester._id.toString();
+  // Employee: can modify/delete if created by them OR assigned to them
+  return assignedById === requesterId || assignedToId === requesterId;
 };
 
 module.exports = {

@@ -120,11 +120,16 @@ export const LoginPage = () => {
       return;
     }
 
+    const isEmail = cleanIdentifier.includes('@');
+    if (!isEmail && /^\d+$/.test(cleanIdentifier) && cleanIdentifier.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number');
+      return;
+    }
+
     setLoading(true);
 
     try {
       // Live backend authentication via authApi (supports Email OR Mobile)
-      const isEmail = cleanIdentifier.includes('@');
       const payload = {
         password: cleanPassword,
         identifier: cleanIdentifier,
@@ -619,7 +624,7 @@ export const LoginPage = () => {
                         value={email}
                         required
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="admin@nexton.com or 9876543210"
+                        placeholder="Enter your email or mobile no"
                         autoComplete="off"
                         className="auth-input"
                       />

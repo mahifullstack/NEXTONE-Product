@@ -798,7 +798,7 @@ export const AllTasks = () => {
                       const currentUid = currentUser?.id || currentUser?._id;
                       const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
                       const canComplete = !isDone && (isAdmin || isManager || isMyTask);
-                      const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid));
+                      const canDelete = isSuperOrAdmin || isManager || (task.assignedBy === currentUid || task.assignedBy?._id === currentUid || task.assignedTo === currentUid || task.assignedTo?._id === currentUid);
                       const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid));
 
                       return (
@@ -1082,7 +1082,7 @@ export const AllTasks = () => {
                     const currentUid = currentUser?.id || currentUser?._id;
                     const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
                     const canComplete = !isDone && (isAdmin || isManager || isMyTask);
-                    const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid));
+                    const canDelete = isSuperOrAdmin || isManager || (task.assignedBy === currentUid || task.assignedBy?._id === currentUid || task.assignedTo === currentUid || task.assignedTo?._id === currentUid);
 
                     const statusBorderColor = isDone ? '#10b981' : isDelayed ? '#ef4444' : (task.status === 'In Progress' ? '#0284c7' : BRAND);
 
@@ -1567,7 +1567,7 @@ export const AllTasks = () => {
         onClose={() => setTaskToDelete(null)}
         task={taskToDelete}
         onConfirm={async (target) => {
-          await deleteTask(target.id || target._id);
+          await deleteTask(target._id || target.backendId || target.id || target);
           setTaskToDelete(null);
         }}
       />

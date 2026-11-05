@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { 
-  ArrowLeft, 
+  ArrowLeft,
+  ArrowRight, 
   CheckCircle2, 
   Clock, 
   Calendar, 
@@ -63,7 +64,10 @@ export const TaskDetails = () => {
     );
   }, [tasks, id]);
 
-  const task = matchedTask || liveTask;
+  // Prioritize liveTask if it has more recent revision updates than matchedTask
+  const task = (liveTask && (Number(liveTask.revisionCount || 0) >= Number(matchedTask?.revisionCount || 0) || (liveTask.latestRevisionAt && !matchedTask?.latestRevisionAt)))
+    ? liveTask
+    : (matchedTask || liveTask);
 
   useEffect(() => {
     if (!matchedTask && id) {
@@ -258,6 +262,79 @@ export const TaskDetails = () => {
     return '';
   }, [task, revisionItems]);
 
+  const formatRevisionDateTime = (dateVal) => {
+    if (!dateVal) return '';
+    try {
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return String(dateVal);
+      const day = String(d.getDate()).padStart(2, '0');
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const mon = monthNames[d.getMonth()];
+      const yr = d.getFullYear();
+      let hours = d.getHours();
+      const minutes = String(d.getMinutes()).padStart(2, '0');
+      const ampm = hours >= 12 ? 'PM' : 'AM';
+      hours = hours % 12;
+      hours = hours ? hours : 12;
+      const strHours = String(hours).padStart(2, '0');
+      return `${day} ${mon} ${yr} at ${strHours}:${minutes} ${ampm}`;
+    } catch {
+      return String(dateVal);
+    }
+  };
+
+  const latestRevision = useMemo(() => {
+    // 1. Check revisions array directly - newest is latest
+    if (Array.isArray(task?.revisions) && task.revisions.length > 0) {
+      const sorted = [...task.revisions].sort((a, b) => {
+        const timeB = new Date(b.revisedAt || b.createdAt || 0).getTime();
+        const timeA = new Date(a.revisedAt || a.createdAt || 0).getTime();
+        if (timeB && timeA && timeB !== timeA) return timeB - timeA;
+        return (Number(b.revisionNumber) || 0) - (Number(a.revisionNumber) || 0);
+      });
+      const latest = sorted[0];
+      if (latest) {
+        return {
+          revisionNumber: latest.revisionNumber || task.revisionCount || task.revisions.length,
+          reason: latest.reason || latest.remark || task.latestRevisionReason || task.revisionReason || '',
+          revisedAt: latest.revisedAt || task.latestRevisionAt || latest.createdAt || task.updatedAt || new Date().toISOString(),
+          revisedBy: latest.revisedBy || 'User',
+          newDate: latest.newDate || task.dueDate || '',
+          newTime: latest.newTime || task.dueTime || ''
+        };
+      }
+    }
+
+    // 2. Fallback to sorted revisionItems
+    if (revisionItems.length > 0) {
+      const sortedItems = [...revisionItems].sort((a, b) => {
+        const timeB = new Date(b.revisedAt || 0).getTime();
+        const timeA = new Date(a.revisedAt || 0).getTime();
+        if (timeB && timeA && timeB !== timeA) return timeB - timeA;
+        return (Number(b.revisionNumber) || 0) - (Number(a.revisionNumber) || 0);
+      });
+      return sortedItems[0];
+    }
+
+    // 3. Fallback if task is marked revised
+    if (task?.isRevised || task?.revisionReason || task?.latestRevisionReason) {
+      return {
+        revisionNumber: task.revisionCount || 1,
+        reason: task.latestRevisionReason || task.revisionReason || 'Schedule revised by user',
+        revisedAt: task.latestRevisionAt || task.updatedAt || new Date().toISOString(),
+        revisedBy: task.doerName || 'User',
+        newDate: task.dueDate || '',
+        newTime: task.dueTime || ''
+      };
+    }
+    return null;
+  }, [task, revisionItems]);
+
+  const latestRevisionDateFormatted = useMemo(() => {
+    const rawDate = latestRevision?.revisedAt || task?.latestRevisionAt || task?.updatedAt || new Date().toISOString();
+    return formatRevisionDateTime(rawDate);
+  }, [latestRevision, task]);
+
   const handleCompleteSubmit = async (completionData) => {
     try {
       await completeTask(completionData);
@@ -301,25 +378,24 @@ export const TaskDetails = () => {
         createdAt: nowIso
       };
 
-      if (setLiveTask) {
-        setLiveTask(prev => {
-          if (!prev) return prev;
-          const existingRevs = Array.isArray(prev.revisions) ? prev.revisions : [];
-          const existingRemarks = Array.isArray(prev.remarks) ? prev.remarks : [];
-          return {
-            ...prev,
-            dueDate: newDate || prev.dueDate,
-            dueTime: newTime || prev.dueTime,
-            isRevised: true,
-            revisedDate: newDate || prev.revisedDate,
-            revisionCount: currentRevCount,
-            revisionReason: reason || prev.revisionReason,
-            latestRevisionReason: reason || prev.latestRevisionReason,
-            revisions: [...existingRevs, newRevRecord],
-            remarks: [...existingRemarks, newRemarkObj]
-          };
-        });
-      }
+      const baseTask = liveTask || matchedTask || task || {};
+      const existingRevs = Array.isArray(baseTask.revisions) ? baseTask.revisions : [];
+      const existingRemarks = Array.isArray(baseTask.remarks) ? baseTask.remarks : [];
+      const updatedTaskObj = {
+        ...baseTask,
+        dueDate: newDate || baseTask.dueDate,
+        dueTime: newTime || baseTask.dueTime,
+        isRevised: true,
+        revisedDate: newDate || baseTask.revisedDate,
+        latestRevisionAt: nowIso,
+        revisionCount: currentRevCount,
+        revisionReason: reason || baseTask.revisionReason,
+        latestRevisionReason: reason || baseTask.latestRevisionReason,
+        revisions: [...existingRevs, newRevRecord],
+        remarks: [...existingRemarks, newRemarkObj]
+      };
+
+      setLiveTask(updatedTaskObj);
 
       setIsReviseModalOpen(false);
     } catch (err) {
@@ -772,13 +848,26 @@ export const TaskDetails = () => {
                 marginTop: 2,
                 marginBottom: 2
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: '#b45309', marginBottom: 3 }}>
-                  <RotateCcw size={12} />
-                  <span>Revision #{task.revisionCount || 1} Remark / Reason:</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5, marginBottom: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: '#b45309' }}>
+                    <RotateCcw size={12} />
+                    <span>Revision #{task.revisionCount || 1} Remark / Reason:</span>
+                  </div>
+                  {latestRevisionDateFormatted && (
+                    <span style={{ fontSize: 10.5, fontWeight: 700, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4 }}>
+                      {latestRevisionDateFormatted}
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: 12, color: '#92400e', fontWeight: 600, lineHeight: 1.45, wordBreak: 'break-word' }}>
                   "{latestRevisionRemark || 'Schedule revised by user'}"
                 </div>
+                {latestRevisionDateFormatted && (
+                  <div style={{ fontSize: 11, color: '#a16207', display: 'flex', alignItems: 'center', gap: 4, marginTop: 5, paddingTop: 4, borderTop: '1px dashed #fde68a' }}>
+                    <CalendarClock size={12} color="#b45309" />
+                    <span>Revision Date &amp; Time: <strong>{latestRevisionDateFormatted}</strong></span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -853,9 +942,16 @@ export const TaskDetails = () => {
             {/* Revision Remarks in Outcome Card */}
             {(task.isRevised || latestRevisionRemark) && (
               <div style={{ marginTop: 4 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#b45309', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <RotateCcw size={12} color="#b45309" />
-                  <span>Latest Revision Remark:</span>
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: '#b45309', marginBottom: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <RotateCcw size={12} color="#b45309" />
+                    <span>Latest Revision Remark:</span>
+                  </div>
+                  {latestRevisionDateFormatted && (
+                    <span style={{ fontSize: 10.5, fontWeight: 700, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4 }}>
+                      {latestRevisionDateFormatted}
+                    </span>
+                  )}
                 </div>
                 <div style={{
                   background: '#fffbeb',
@@ -865,12 +961,20 @@ export const TaskDetails = () => {
                   fontSize: 12.5,
                   color: '#92400e',
                   display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 8,
+                  flexDirection: 'column',
+                  gap: 6,
                   wordBreak: 'break-word'
                 }}>
-                  <MessageSquareQuote size={16} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
-                  <span style={{ fontWeight: 600 }}>"{latestRevisionRemark || 'Schedule revised by user'}"</span>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <MessageSquareQuote size={16} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <span style={{ fontWeight: 600 }}>"{latestRevisionRemark || 'Schedule revised by user'}"</span>
+                  </div>
+                  {latestRevisionDateFormatted && (
+                    <div style={{ fontSize: 11, color: '#a16207', display: 'flex', alignItems: 'center', gap: 5, borderTop: '1px dashed #fde68a', paddingTop: 6, marginTop: 2 }}>
+                      <CalendarClock size={13} color="#d97706" />
+                      <span>Revision Date &amp; Time: <strong>{latestRevisionDateFormatted}</strong></span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -878,6 +982,86 @@ export const TaskDetails = () => {
         </div>
 
       </div>
+
+      {/* ── Schedule Revision Log ── */}
+      {(task.isRevised || revisionItems.length > 0) && (
+        <div className="task-details-section-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <RotateCcw size={16} color="#b45309" />
+              <h3 style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#b45309' }}>
+                Schedule Revision Log ({revisionItems.length || task.revisionCount || 1})
+              </h3>
+            </div>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '3px 9px', borderRadius: 6 }}>
+              Total Revisions: {task.revisionCount || revisionItems.length || 1}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {revisionItems.map((rev, idx) => {
+              const revDateFormatted = formatRevisionDateTime(rev.revisedAt || task.updatedAt || task.revisedDate);
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: 8,
+                    padding: '12px 16px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <span style={{
+                        background: '#fef3c7',
+                        color: '#92400e',
+                        border: '1px solid #fde68a',
+                        fontWeight: 700,
+                        fontSize: 11.5,
+                        padding: '2px 8px',
+                        borderRadius: 5
+                      }}>
+                        Revision #{rev.revisionNumber || (revisionItems.length - idx)}
+                      </span>
+                      {rev.revisedBy && (
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                          by <strong style={{ color: '#334155' }}>{rev.revisedBy}</strong>
+                        </span>
+                      )}
+                    </div>
+                    {revDateFormatted && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11.5, fontWeight: 600, color: '#92400e', background: '#fef3c7', padding: '3px 8px', borderRadius: 5 }}>
+                        <CalendarClock size={13} color="#b45309" />
+                        <span>Revision Date &amp; Time: <strong>{revDateFormatted}</strong></span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: 12.5, color: '#78350f', fontWeight: 600, display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+                    <MessageSquareQuote size={15} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <span>Reason: "{rev.reason || 'Schedule revised by user'}"</span>
+                  </div>
+
+                  {(rev.previousDate || rev.newDate) && (
+                    <div style={{ fontSize: 11.5, color: '#92400e', display: 'flex', alignItems: 'center', gap: 6, paddingTop: 4, borderTop: '1px dashed #fde68a' }}>
+                      <ArrowRight size={13} color="#b45309" />
+                      <span>
+                        Rescheduled: {rev.previousDate ? <span style={{ textDecoration: 'line-through', opacity: 0.75 }}>{rev.previousDate}</span> : null}
+                        {rev.previousDate && rev.newDate ? ' ➔ ' : null}
+                        <strong>{rev.newDate || task.dueDate} {rev.newTime ? `at ${formatTime12(rev.newTime)}` : ''}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* ── Deliverables Checklist (if applicable) ── */}
       {task.deliverables && task.deliverables.length > 0 && (

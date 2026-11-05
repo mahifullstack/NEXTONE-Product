@@ -755,11 +755,16 @@ const updateTask = async (req, res, next) => {
       'attachmentRule',
       'isRevised',
       'revisedDate',
+      'latestRevisionAt',
       'revisionCount',
       'revisionReason',
       'revisions',
     ];
 
+    if (req.body.revisions || req.body.isRevised) {
+      task.markModified('revisions');
+      task.latestRevisionAt = req.body.latestRevisionAt ? new Date(req.body.latestRevisionAt) : new Date();
+    }
     allowedFields.forEach((field) => {
       if (req.body[field] !== undefined) {
         if (field === 'priority') {

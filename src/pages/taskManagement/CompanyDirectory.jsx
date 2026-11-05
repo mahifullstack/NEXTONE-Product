@@ -256,7 +256,9 @@ export const CompanyDirectory = () => {
 
     if (!formData.name.trim()) return setFormError('Company name is required');
     if (!formData.email.trim()) return setFormError('Company email is required');
-    if (!formData.mobile.trim()) return setFormError('Mobile number is required');
+    const cleanMobile = (formData.mobile || '').replace(/\D/g, '');
+    if (!cleanMobile) return setFormError('Mobile number is required');
+    if (cleanMobile.length !== 10) return setFormError('Mobile number must be exactly 10 digits');
     if (!formData.password || formData.password.length < 6) return setFormError('Password must be at least 6 characters');
     if (!formData.startDate) return setFormError('Start date is required');
     if (!formData.endDate) return setFormError('End date is required');
@@ -285,7 +287,9 @@ export const CompanyDirectory = () => {
 
     if (!formData.name.trim()) return setFormError('Company name is required');
     if (!formData.email.trim()) return setFormError('Company email is required');
-    if (!formData.mobile.trim()) return setFormError('Mobile number is required');
+    const cleanMobile = (formData.mobile || '').replace(/\D/g, '');
+    if (!cleanMobile) return setFormError('Mobile number is required');
+    if (cleanMobile.length !== 10) return setFormError('Mobile number must be exactly 10 digits');
     if (!formData.startDate) return setFormError('Start date is required');
     if (!formData.endDate) return setFormError('End date is required');
 
@@ -1002,18 +1006,35 @@ export const CompanyDirectory = () => {
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                      Mobile Number <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 0 }}>
+                        Mobile Number <span style={{ color: '#ef4444' }}>*</span>
+                      </label>
+                      <span style={{ fontSize: '11px', color: (formData.mobile && formData.mobile.length !== 10) ? '#ef4444' : '#64748b' }}>
+                        {formData.mobile ? `${formData.mobile.length}/10 digits` : '10 digits required'}
+                      </span>
+                    </div>
                     <input
                       type="tel"
                       name="comp_official_phone"
                       autoComplete="off"
                       required
+                      maxLength={10}
+                      pattern="[0-9]{10}"
                       value={formData.mobile}
-                      onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        setFormData({ ...formData, mobile: val });
+                      }}
                       placeholder="e.g., 9876543210"
-                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: 8,
+                        border: `1px solid ${formData.mobile && formData.mobile.length !== 10 ? '#fca5a5' : '#cbd5e1'}`,
+                        fontSize: '14px',
+                        boxSizing: 'border-box'
+                      }}
                     />
                   </div>
 

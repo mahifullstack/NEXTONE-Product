@@ -217,6 +217,7 @@ export function backendTaskToFrontend(bTask) {
     revisions: Array.isArray(bTask.revisions) ? bTask.revisions : [],
     revisionReason: bTask.revisionReason || (Array.isArray(bTask.revisions) && bTask.revisions.length > 0 ? bTask.revisions[bTask.revisions.length - 1].reason : '') || '',
     latestRevisionReason: bTask.revisionReason || (Array.isArray(bTask.revisions) && bTask.revisions.length > 0 ? bTask.revisions[bTask.revisions.length - 1].reason : '') || '',
+    latestRevisionAt: bTask.latestRevisionAt || (Array.isArray(bTask.revisions) && bTask.revisions.length > 0 ? bTask.revisions[bTask.revisions.length - 1].revisedAt : null) || bTask.updatedAt || null,
     remarks: remarksList,
     completionNotes: bTask.completionNotes || (bTask.status === 'completed' ? (latestRemark?.text || '') : (latestRemark && !latestRemark.text?.includes('[REVISED') ? latestRemark.text : '')),
     completedAt: bTask.completionDate ? new Date(bTask.completionDate).toISOString().slice(0, 10) : undefined,

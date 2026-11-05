@@ -461,7 +461,49 @@ export const TaskDashboard = () => {
             return isUserAuthorized(uId, uEmail, uRole, uDepts, repMgr, u);
           });
 
-          const merged = [...initialPerf];
+          // Sync existing performance items with live tasks in context to ensure instant real-time numbers
+          const merged = initialPerf.map((item) => {
+            const itemUid = String(item.userId || item._id || '');
+            const itemEmail = String(item.email || '').toLowerCase();
+            const itemName = String(item.name || '').toLowerCase();
+
+            const empTasks = (tasks || []).filter((t) => {
+              const doerId = t.doerId || (typeof t.assignedTo === 'object' ? t.assignedTo?._id || t.assignedTo?.id : t.assignedTo);
+              const doerEmail = t.doerEmail || (typeof t.assignedTo === 'object' ? t.assignedTo?.email : null);
+              const doerName = t.doerName || (typeof t.assignedTo === 'object' ? t.assignedTo?.name : null);
+              return (
+                (itemUid && (doerId === itemUid || String(doerId) === itemUid)) ||
+                (itemEmail && doerEmail && doerEmail.toLowerCase() === itemEmail) ||
+                (itemName && doerName && doerName.toLowerCase() === itemName)
+              );
+            });
+
+            if (empTasks.length > 0) {
+              const completedTasks = empTasks.filter((t) => t.status === 'Completed' || t.status === 'completed');
+              const delayed = completedTasks.filter(isTaskCompletedDelayed).length;
+              const onTime = completedTasks.length - delayed;
+              const totalDone = completedTasks.length;
+              const pending = empTasks.filter((t) => ['Pending', 'pending', 'In Progress', 'in_progress'].includes(t.status)).length;
+              const totalAssigned = Math.max(item.totalAssigned || 0, empTasks.length);
+              const effDone = Math.max(item.totalDone || 0, totalDone);
+              const effOnTime = Math.max(item.onTime || 0, onTime);
+              const effDelayed = Math.max(item.delayed || 0, delayed);
+              const effPending = Math.max(item.pending || 0, pending);
+
+              return {
+                ...item,
+                totalAssigned,
+                totalDone: effDone,
+                onTime: effOnTime,
+                delayed: effDelayed,
+                pending: effPending,
+                completionRate: totalAssigned > 0 ? Math.round((effDone / totalAssigned) * 100) : 0,
+                onTimeRate: effDone > 0 ? Math.round((effOnTime / effDone) * 100) : 0,
+              };
+            }
+            return item;
+          });
+
           targetUsers.forEach((u) => {
             const uid = String(u.id || u._id || '');
             const uemail = String(u.email || '').toLowerCase();
@@ -487,7 +529,7 @@ export const TaskDashboard = () => {
               const delayed = completedTasks.filter(isTaskCompletedDelayed).length;
               const onTime = completedTasks.length - delayed;
               const totalDone = completedTasks.length;
-              const pending = Math.max(0, totalAssigned - totalDone);
+              const pending = empTasks.filter((t) => ['Pending', 'pending', 'In Progress', 'in_progress'].includes(t.status)).length;
 
               const revCount = empTasks.reduce((acc, t) => {
                 if (typeof t.revisionCount === 'number' && t.revisionCount > 0) return acc + t.revisionCount;
@@ -1558,11 +1600,7 @@ export const TaskDashboard = () => {
                   </tr>
                 ) : (
                   userPerformance.map((row) => {
-                    const minusScoreStr = calculateMinusScore(row.totalAssigned, row.onTime, row.delayed);
-                    const deficitNum = parseFloat(minusScoreStr);
-                    const isZeroDeficit = deficitNum === 0;
-
-                    // Calculate total revisions count for this employee
+                    // Calculate total revisions count for this employee and live tasks
                     const uId = row.userId || row._id || row.id;
                     const empTasks = (tasks || []).filter((t) => {
                       const doerId = t.doerId || (typeof t.assignedTo === 'object' ? t.assignedTo?._id || t.assignedTo?.id : t.assignedTo);
@@ -1574,6 +1612,21 @@ export const TaskDashboard = () => {
                         (row.name && doerName && doerName.toLowerCase() === row.name.toLowerCase())
                       );
                     });
+
+                    const empCompleted = empTasks.filter((t) => t.status === 'Completed' || t.status === 'completed');
+                    const empDelayed = empCompleted.filter(isTaskCompletedDelayed).length;
+                    const empOnTime = empCompleted.length - empDelayed;
+                    const empPending = empTasks.filter((t) => ['Pending', 'pending', 'In Progress', 'in_progress'].includes(t.status)).length;
+
+                    const effectiveAssigned = Math.max(Number(row.totalAssigned) || 0, empTasks.length);
+                    const effectiveDone = Math.max(Number(row.totalDone) || 0, empCompleted.length);
+                    const effectiveOnTime = Math.max(Number(row.onTime) || 0, empOnTime);
+                    const effectiveDelayed = Math.max(Number(row.delayed) || 0, empDelayed);
+                    const effectivePending = Math.max(Number(row.pending) || 0, empPending);
+
+                    const minusScoreStr = calculateMinusScore(effectiveAssigned, effectiveOnTime, effectiveDelayed);
+                    const deficitNum = parseFloat(minusScoreStr);
+                    const isZeroDeficit = deficitNum === 0;
 
                     const taskRevs = empTasks.reduce((acc, t) => {
                       if (typeof t.revisionCount === 'number' && t.revisionCount > 0) return acc + t.revisionCount;
@@ -1647,24 +1700,24 @@ export const TaskDashboard = () => {
 
                         {/* Assigned */}
                         <td style={{ padding: '12px 14px', textAlign: 'center', fontWeight: 700, color: '#0f172a' }}>
-                          {row.totalAssigned || 0}
+                          {effectiveAssigned}
                         </td>
 
                         {/* Done */}
                         <td style={{ padding: '12px 14px', textAlign: 'center' }}>
                           <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 6, background: '#f0fdf4', color: '#15803d', fontWeight: 700 }}>
-                            {row.totalDone || 0}
+                            {effectiveDone}
                           </span>
                         </td>
 
                         {/* On-Time */}
                         <td style={{ padding: '12px 14px', textAlign: 'center', fontWeight: 700, color: '#16a34a' }}>
-                          {row.onTime || 0}
+                          {effectiveOnTime}
                         </td>
 
                         {/* Delayed */}
-                        <td style={{ padding: '12px 14px', textAlign: 'center', fontWeight: 700, color: (row.delayed || 0) > 0 ? '#dc2626' : '#64748b' }}>
-                          {row.delayed || 0}
+                        <td style={{ padding: '12px 14px', textAlign: 'center', fontWeight: 700, color: effectiveDelayed > 0 ? '#dc2626' : '#64748b' }}>
+                          {effectiveDelayed}
                         </td>
 
                         {/* Revised Total */}
@@ -1691,7 +1744,7 @@ export const TaskDashboard = () => {
 
                         {/* Pending */}
                         <td style={{ padding: '12px 14px', textAlign: 'center', fontWeight: 700, color: '#0284c7' }}>
-                          {row.pending || 0}
+                          {effectivePending}
                         </td>
 
                         {/* Score (Minus deficit system) */}
@@ -1708,8 +1761,9 @@ export const TaskDashboard = () => {
                               background: isZeroDeficit ? '#dcfce7' : '#fee2e2',
                               color: isZeroDeficit ? '#15803d' : '#dc2626'
                             }}
+                            title={isZeroDeficit ? (effectiveAssigned > 0 ? '100% Target Achieved (Zero Deficit / No Penalty)' : 'No tasks assigned') : `${minusScoreStr} Deficit from 100% target`}
                           >
-                            {minusScoreStr}
+                            {minusScoreStr} {isZeroDeficit && effectiveAssigned > 0 ? '(100%)' : ''}
                           </span>
                         </td>
                       </tr>

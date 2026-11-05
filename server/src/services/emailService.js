@@ -1,15 +1,20 @@
 const nodemailer = require('nodemailer');
+const path = require('path');
+const dotenv = require('dotenv');
 
 let cachedTransporter = null;
+let lastSmtpConfigKey = null;
 
 /**
  * Creates and caches the nodemailer transporter using environment variables
  */
 const getTransporter = () => {
-  if (cachedTransporter) return cachedTransporter;
+  try {
+    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
+  } catch (e) { }
 
-  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT.toString().trim(), 10) : 587;
+  const host = (process.env.SMTP_HOST || 'smtp.zoho.in').trim();
+  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT.toString().trim(), 10) : 465;
   const user = (process.env.SMTP_USER || '').trim();
   const pass = (process.env.SMTP_PASS || '').trim().replace(/\s+/g, '');
 
@@ -17,22 +22,28 @@ const getTransporter = () => {
     console.warn('[emailService] Warning: SMTP_USER or SMTP_PASS not set in environment variables.');
   }
 
+  const configKey = `${host}:${port}:${user}:${pass}`;
+  if (cachedTransporter && lastSmtpConfigKey === configKey) {
+    return cachedTransporter;
+  }
+
   const isGmail = host.includes('gmail') || user.includes('@gmail.com');
 
   const transportConfig = isGmail
     ? {
-        service: 'gmail',
-        auth: { user, pass },
-      }
+      service: 'gmail',
+      auth: { user, pass },
+    }
     : {
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass },
-        tls: { rejectUnauthorized: false },
-      };
+      host,
+      port,
+      secure: port === 465,
+      auth: { user, pass },
+      tls: { rejectUnauthorized: false },
+    };
 
   cachedTransporter = nodemailer.createTransport(transportConfig);
+  lastSmtpConfigKey = configKey;
   return cachedTransporter;
 };
 
@@ -186,6 +197,7 @@ const sendPasswordResetEmail = async ({ to, name, resetUrl, otp, expiresInMinute
           This is an automated system email. Please do not reply directly to this message.
         </div>
       </div>
+      
     </body>
     </html>
   `;
@@ -207,12 +219,20 @@ If you did not request a password reset, please ignore this email. Your account 
   try {
     const transporter = getTransporter();
     const subject = otp
-      ? `Your NEXTONE Password Reset OTP: ${otp}`
+      ? `Your NEXTONE verification code is ${otp}`
       : 'Password Reset Request - NEXTONE';
+
+    const user = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+    const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"NEXTONE Security" <${user}>`;
 
     const info = await transporter.sendMail({
       from,
       to,
+      replyTo: user,
+      envelope: {
+        from: user,
+        to: Array.isArray(to) ? to : [to],
+      },
       subject,
       text,
       html,
@@ -244,7 +264,8 @@ const sendTaskReminderEmail = async ({ task, user, assignedBy, reminderNote }) =
     return { success: false, reason: 'missing_user_email' };
   }
 
-  const from = process.env.EMAIL_FROM || `"NEXTONE Task Alert" <${process.env.SMTP_USER || 'noreply@nextone.com'}>`;
+  const userEmail = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton" <${userEmail}>`;
   const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
   const taskUrl = `${frontendUrl}/tasks/${task._id || task.id}`;
 
@@ -359,6 +380,11 @@ ${taskUrl}
   const info = await transporter.sendMail({
     from,
     to: user.email,
+    replyTo: userEmail,
+    envelope: {
+      from: userEmail,
+      to: [user.email],
+    },
     subject: `Reminder: [${taskCode}] ${taskTitle} is due on ${dueFormatted}`,
     text,
     html,
@@ -377,7 +403,8 @@ ${taskUrl}
  * @param {number} params.daysRemaining - Days remaining (30, 15, 7, 1)
  */
 const sendSubscriptionReminderEmail = async ({ to, companyName, endDate, daysRemaining }) => {
-  const from = process.env.EMAIL_FROM || `"NEXTONE Subscription Alert" <${process.env.SMTP_USER || 'noreply@nextone.com'}>`;
+  const userEmail = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton" <${userEmail}>`;
   const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
   const endFormatted = formatDateTime(endDate);
 
@@ -501,6 +528,11 @@ ${frontendUrl}
   const info = await transporter.sendMail({
     from,
     to,
+    replyTo: userEmail,
+    envelope: {
+      from: userEmail,
+      to: Array.isArray(to) ? to : [to],
+    },
     subject: `Action Required: Subscription for ${companyName} expires in ${daysRemaining} day${daysRemaining > 1 ? 's' : ''}`,
     text,
     html,

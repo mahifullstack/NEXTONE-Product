@@ -141,7 +141,7 @@ router.post(
 router
   .route('/:id')
   .get(getTaskById)
-  .put(authorize('admin', 'sales_manager'), uploadFlexible(), updateTask)
-  .delete(authorize('admin', 'sales_manager'), deleteTask);
+  .put(uploadFlexible(), updateTask)
+  .delete(deleteTask);
 
 module.exports = router;

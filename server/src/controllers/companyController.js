@@ -256,6 +256,10 @@ const createCompany = async (req, res, next) => {
     if (!finalMobile) {
       return res.status(400).json({ success: false, message: 'Company mobile number is required' });
     }
+    const cleanMobileDigits = finalMobile.replace(/\D/g, '');
+    if (cleanMobileDigits.length !== 10) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit mobile number' });
+    }
     if (!password || password.length < 6) {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long' });
     }
@@ -476,7 +480,13 @@ const updateCompany = async (req, res, next) => {
     } = req.body;
 
     if (name) company.name = name.trim();
-    if (mobile) company.mobile = mobile.trim();
+    if (mobile) {
+      const cleanDigits = mobile.replace(/\D/g, '');
+      if (cleanDigits.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit mobile number' });
+      }
+      company.mobile = cleanDigits;
+    }
     if (addressLine1 !== undefined) company.addressLine1 = addressLine1?.trim() || '';
     if (addressLine2 !== undefined) company.addressLine2 = addressLine2?.trim() || '';
     if (city !== undefined) company.city = city?.trim() || '';
@@ -1391,13 +1401,22 @@ const getCompanyReports = async (req, res, next) => {
     users.forEach((u) => {
       userStatsMap[u._id.toString()] = {
         _id: u._id,
+        userId: u._id,
         name: u.name,
         email: u.email,
         role: u.role,
+        department: u.department,
         total: 0,
+        totalAssigned: 0,
         completed: 0,
+        totalDone: 0,
+        onTime: 0,
+        delayed: 0,
         pending: 0,
         inProgress: 0,
+        revisedTotal: 0,
+        deficitScore: 0,
+        scoreString: '0.00%',
       };
     });
 
@@ -1420,15 +1439,82 @@ const getCompanyReports = async (req, res, next) => {
       }
 
       if (t.assignedTo) {
-        const uId = t.assignedTo.toString();
+        const uId = t.assignedTo._id ? t.assignedTo._id.toString() : t.assignedTo.toString();
         if (userStatsMap[uId]) {
           userStatsMap[uId].total++;
-          if (s === 'completed') userStatsMap[uId].completed++;
-          else if (s === 'in_progress') userStatsMap[uId].inProgress++;
-          else userStatsMap[uId].pending++;
+          userStatsMap[uId].totalAssigned++;
+
+          // Revision count calculation
+          let revCount = 0;
+          if (typeof t.revisionCount === 'number' && t.revisionCount > 0) {
+            revCount = t.revisionCount;
+          } else if (Array.isArray(t.revisions) && t.revisions.length > 0) {
+            revCount = t.revisions.length;
+          } else if (Array.isArray(t.revisionHistory) && t.revisionHistory.length > 0) {
+            revCount = t.revisionHistory.length;
+          } else if (t.isRevised || t.latestRevisionAt) {
+            revCount = 1;
+          }
+          userStatsMap[uId].revisedTotal += revCount;
+
+          if (s === 'completed') {
+            userStatsMap[uId].completed++;
+            userStatsMap[uId].totalDone++;
+
+            const isTaskDelayed =
+              t.isOnTime === false ||
+              t.isDelayed === true ||
+              t.isLate === true ||
+              t.scoreStatus === 'delayed' ||
+              t.scoreStatus === 'late' ||
+              (t.dueDate && t.completionDate && new Date(t.completionDate) > new Date(t.dueDate));
+
+            if (isTaskDelayed) {
+              userStatsMap[uId].delayed++;
+            } else {
+              userStatsMap[uId].onTime++;
+            }
+          } else if (s === 'in_progress') {
+            userStatsMap[uId].inProgress++;
+            userStatsMap[uId].pending++;
+          } else if (s === 'delayed') {
+            userStatsMap[uId].delayed++;
+            userStatsMap[uId].pending++;
+          } else {
+            userStatsMap[uId].pending++;
+          }
         }
       }
     });
+
+    let totalAssignedAll = 0;
+    let onTimeAll = 0;
+    let delayedAll = 0;
+
+    Object.values(userStatsMap).forEach((u) => {
+      totalAssignedAll += u.total;
+      onTimeAll += u.onTime;
+      delayedAll += u.delayed;
+
+      if (u.total > 0) {
+        const earned = (u.onTime * 1.0) + (u.delayed * 0.5);
+        const rate = (earned / u.total) * 100;
+        const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
+        u.deficitScore = deficit;
+        u.scoreString = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
+      } else {
+        u.deficitScore = 0;
+        u.scoreString = '0.00%';
+      }
+    });
+
+    let avgDeficitScore = '0.00%';
+    if (totalAssignedAll > 0) {
+      const earned = (onTimeAll * 1.0) + (delayedAll * 0.5);
+      const rate = (earned / totalAssignedAll) * 100;
+      const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
+      avgDeficitScore = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
+    }
 
     const completionRate = totalTasks > 0 ? Math.round((completed / totalTasks) * 100) : 0;
 
@@ -1444,6 +1530,7 @@ const getCompanyReports = async (req, res, next) => {
           cancelled,
           overdueCount,
           completionRate,
+          avgDeficitScore,
           totalUsers: users.length,
         },
         byPriority,

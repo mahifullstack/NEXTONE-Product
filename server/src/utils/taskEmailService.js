@@ -1,28 +1,45 @@
 const nodemailer = require('nodemailer');
+const path = require('path');
+const dotenv = require('dotenv');
 
 let transporter = null;
+let lastTaskMailConfigKey = null;
 
 /**
  * Returns cached or newly initialized nodemailer SMTP transporter
  */
 const getTransporter = () => {
-  if (transporter) return transporter;
+  try {
+    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
+  } catch (e) {}
 
-  const host = process.env.SMTP_HOST;
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
+  const host = process.env.SMTP_HOST || 'smtp.zoho.in';
+  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465;
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
 
+  const configKey = `${host}:${port}:${user}:${pass}`;
+  if (transporter && lastTaskMailConfigKey === configKey) {
+    return transporter;
+  }
+
   if (host && user && pass) {
-    transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: {
-        user,
-        pass,
-      },
-    });
+    const isGmail = (host && host.includes('gmail')) || (user && user.includes('@gmail.com'));
+    const transportConfig = isGmail
+      ? {
+          service: 'gmail',
+          auth: { user, pass },
+        }
+      : {
+          host,
+          port,
+          secure: port === 465,
+          auth: { user, pass },
+          tls: { rejectUnauthorized: false },
+        };
+
+    transporter = nodemailer.createTransport(transportConfig);
+    lastTaskMailConfigKey = configKey;
   }
 
   return transporter;
@@ -64,12 +81,17 @@ const getPriorityBadge = (priority = 'medium') => {
 /**
  * Dispatch Email with SMTP or console fallback
  */
-const dispatchEmail = async ({ to, cc, subject, html, taskTitle }) => {
-  const from = process.env.EMAIL_FROM || '"Nexton Task Alert" <noreply@nexton.com>';
+const dispatchEmail = async ({ to, cc, subject, html, text, taskTitle }) => {
+  const user = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"NEXTONE Task Management" <${user}>`;
+
+  // Generate plain text counterpart if not provided to pass anti-spam checks
+  const textContent = text || (html ? html.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : subject);
 
   console.log(`\n======================================================`);
   console.log(`[Email Dispatch] Subject: ${subject}`);
   console.log(`[Email Dispatch] To: ${to} | CC: ${cc || 'None'}`);
+  console.log(`[Email Dispatch] From: ${from}`);
   console.log(`[Email Dispatch] Task: ${taskTitle}`);
   console.log(`======================================================\n`);
 
@@ -85,11 +107,23 @@ const dispatchEmail = async ({ to, cc, subject, html, taskTitle }) => {
   }
 
   try {
+    const fromObj = {
+      name: 'NEXTONE Task Management',
+      address: user,
+    };
+
     const info = await client.sendMail({
-      from,
+      from: fromObj,
+      sender: user,
+      replyTo: user,
       to,
       cc: cc || undefined,
+      envelope: {
+        from: user,
+        to: Array.isArray(to) ? to : [to],
+      },
       subject,
+      text: textContent,
       html,
     });
     console.log(`[Email Dispatch] Message sent successfully. MessageId: ${info.messageId}`);
@@ -115,7 +149,7 @@ const sendTask24hReminderEmail = async (task, user, manager = null) => {
 
   const priorityBadge = getPriorityBadge(task.priority);
   const formattedDueDate = formatDateTime(task.dueDate);
-  const subject = `⏳ 24-Hour Reminder: Task "${task.title}" is Due Tomorrow!`;
+  const subject = `Reminder: Task "${task.title}" is due tomorrow`;
 
   const html = `
     <!DOCTYPE html>
@@ -246,7 +280,7 @@ const sendTaskOverdueEmail = async (task, user, manager = null) => {
   if (!user || !user.email) return null;
 
   const formattedDueDate = formatDateTime(task.dueDate);
-  const subject = `🚨 Overdue Notice: Task "${task.title}" is now Delayed`;
+  const subject = `Update Required: Task "${task.title}" has exceeded deadline`;
 
   const html = `
     <!DOCTYPE html>

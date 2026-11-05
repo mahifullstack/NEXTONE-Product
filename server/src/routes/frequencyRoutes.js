@@ -16,16 +16,15 @@ const router = express.Router();
 
 router.use(authenticate);
 
-// Trigger manual run endpoint (Admin only)
-router.post('/trigger-run', authorize('admin'), triggerRun);
+// Trigger manual run endpoint (Admin / Owner only)
+router.post('/trigger-run', authorize('admin', 'company_owner', 'company_admin'), triggerRun);
 
-// Config endpoint alias as requested in prompt: POST /api/task-frequency/config (Admin only)
-router.post('/config', authorize('admin'), createFrequency);
+// Config endpoint alias: POST /api/task-frequency/config (Authenticated task creators)
+router.post('/config', createFrequency);
 
 router
   .route('/')
   .post(
-    authorize('admin'),
     [
       body('title').trim().notEmpty().withMessage('Rule title is required'),
     ],
@@ -37,7 +36,7 @@ router
 router
   .route('/:id')
   .get(getFrequencyById)
-  .put(authorize('admin'), updateFrequency)
-  .delete(authorize('admin'), deleteFrequency);
+  .put(updateFrequency)
+  .delete(deleteFrequency);
 
 module.exports = router;

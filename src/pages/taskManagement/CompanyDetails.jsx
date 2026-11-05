@@ -9,6 +9,20 @@ import {
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { companyApi, userApi, departmentApi, renewalApi } from '../../utils/api.js';
+import { calculateMinusScore, calculateDoerScore, isTaskCompletedDelayed } from '../../utils/score.js';
+
+// Safe minus deficit calculation helper
+const safeCalculateMinusScore = (totalAssigned, onTime = 0, delayed = 0) => {
+  if (typeof calculateMinusScore === 'function') {
+    return calculateMinusScore(totalAssigned, onTime, delayed);
+  }
+  const total = Number(totalAssigned) || 0;
+  if (total <= 0) return '0.00%';
+  const earned = (Number(onTime) * 1.0) + (Number(delayed) * 0.5);
+  const rate = (earned / total) * 100;
+  const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
+  return deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
+};
 
 const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
@@ -711,6 +725,14 @@ export const CompanyDetails = () => {
 
   // Handle Status Toggle
   const handleToggleStatus = async () => {
+    const isCurrentlyActive = company?.isActive !== false;
+    const action = isCurrentlyActive ? 'deactivate' : 'activate';
+    const confirmMsg = isCurrentlyActive
+      ? `Are you sure you want to DEACTIVATE "${company?.name || 'this company'}"?\n\nWarning: While deactivated, all company employees will be blocked from logging in.`
+      : `Are you sure you want to ACTIVATE "${company?.name || 'this company'}"?`;
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
     try {
       const res = await companyApi.toggleCompanyStatus(companyId);
       if (res?.success) {
@@ -882,6 +904,117 @@ export const CompanyDetails = () => {
       return matchSearch && matchStatus && matchPriority;
     });
   }, [tasks, taskSearchQuery, taskStatusFilter, taskPriorityFilter]);
+
+  // Lookup map for user doer score
+  const userScoreLookup = useMemo(() => {
+    const map = {};
+    (reportData?.userPerformance || []).forEach((u) => {
+      const uId = u._id || u.userId || u.id;
+      if (uId) map[String(uId)] = u.scoreString || '0.00%';
+      if (u.email) map[u.email.toLowerCase()] = u.scoreString || '0.00%';
+    });
+    return map;
+  }, [reportData]);
+
+  // Overall Task & Score Summary for the Tasks Management Tab
+  const taskStats = useMemo(() => {
+    const total = tasks.length;
+    let completed = 0;
+    let onTime = 0;
+    let delayed = 0;
+    let pending = 0;
+
+    tasks.forEach((t) => {
+      const s = (t.status || 'pending').toLowerCase();
+      if (s === 'completed') {
+        completed++;
+        const isDel =
+          t.isOnTime === false ||
+          t.isDelayed === true ||
+          t.isLate === true ||
+          t.scoreStatus === 'delayed' ||
+          t.scoreStatus === 'late' ||
+          (t.dueDate && t.completionDate && new Date(t.completionDate) > new Date(t.dueDate));
+        if (isDel) delayed++;
+        else onTime++;
+      } else if (s !== 'cancelled') {
+        pending++;
+      }
+    });
+
+    const minusScore = safeCalculateMinusScore(total, onTime, delayed);
+    return { total, completed, onTime, delayed, pending, minusScore };
+  }, [tasks]);
+
+  // Determine individual task score & SLA performance
+  const getTaskScoreInfo = useCallback((task) => {
+    const s = (task.status || 'pending').toLowerCase();
+    const isDelayed =
+      task.isOnTime === false ||
+      task.isDelayed === true ||
+      task.isLate === true ||
+      task.scoreStatus === 'delayed' ||
+      task.scoreStatus === 'late' ||
+      (task.dueDate && task.completionDate && new Date(task.completionDate) > new Date(task.dueDate));
+
+    const isOverdue =
+      task.dueDate &&
+      new Date(task.dueDate) < new Date() &&
+      s !== 'completed' &&
+      s !== 'cancelled';
+
+    if (s === 'completed') {
+      if (isDelayed) {
+        return {
+          score: '50%',
+          points: '-10 pts',
+          label: '50% (Delayed)',
+          color: '#dc2626',
+          bg: '#fef2f2',
+          border: '#fecaca',
+        };
+      }
+      return {
+        score: '100%',
+        points: '+10 pts',
+        label: '100% (On-Time)',
+        color: '#059669',
+        bg: '#ecfdf5',
+        border: '#a7f3d0',
+      };
+    }
+
+    if (s === 'delayed' || isOverdue) {
+      return {
+        score: '0%',
+        points: '-10 pts',
+        label: 'Overdue (-10)',
+        color: '#e11d48',
+        bg: '#fff1f2',
+        border: '#fecdd3',
+      };
+    }
+
+    if (s === 'cancelled') {
+      return {
+        score: '0%',
+        points: '0 pts',
+        label: 'Cancelled',
+        color: '#94a3b8',
+        bg: '#f8fafc',
+        border: '#e2e8f0',
+      };
+    }
+
+    return {
+      score: 'Pending',
+      points: '0 pts',
+      label: 'Pending SLA',
+      color: '#475569',
+      bg: '#f1f5f9',
+      border: '#cbd5e1',
+    };
+  }, []);
 
   // Filtered Departments
   const filteredDepartments = useMemo(() => {
@@ -2722,6 +2855,39 @@ export const CompanyDetails = () => {
       {/* ── TAB 3: COMPANY TASKS ── */}
       {activeTab === 'tasks' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Top Score & Performance Summary Strip */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '14px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Total Tasks</span>
+              <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', marginTop: 4 }}>{taskStats.total}</div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>Assigned in company</span>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '14px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.04em' }}>On-Time (100%)</span>
+              <div style={{ fontSize: '22px', fontWeight: 800, color: '#059669', marginTop: 4 }}>{taskStats.onTime}</div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>Full score (+10 pts)</span>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '14px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Delayed (50%)</span>
+              <div style={{ fontSize: '22px', fontWeight: 800, color: taskStats.delayed > 0 ? '#dc2626' : '#64748b', marginTop: 4 }}>{taskStats.delayed}</div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>Partial penalty (-10 pts)</span>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '14px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Pending Tasks</span>
+              <div style={{ fontSize: '22px', fontWeight: 800, color: '#2563eb', marginTop: 4 }}>{taskStats.pending}</div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>Under execution</span>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '14px 18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.02)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: taskStats.minusScore === '0.00%' ? '#059669' : '#dc2626', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Company Doer Score
+              </span>
+              <div style={{ fontSize: '22px', fontWeight: 800, color: taskStats.minusScore === '0.00%' ? '#059669' : '#dc2626', marginTop: 4 }}>
+                {taskStats.minusScore} {taskStats.minusScore === '0.00%' && taskStats.total > 0 ? '(100%)' : ''}
+              </div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>Minus deficit system</span>
+            </div>
+          </div>
+
           {/* Task Filters */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div style={{ position: 'relative', flex: '1 1 300px', maxWidth: '420px' }}>
@@ -2793,49 +2959,119 @@ export const CompanyDetails = () => {
                 <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8' }}>No tasks assigned in this company workspace yet.</p>
               </div>
             ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Task Title</th>
-                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Assigned To</th>
-                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Due Date</th>
-                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Priority</th>
-                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredTasks.map((t) => {
-                    const status = (t.status || 'pending').toLowerCase();
-                    const priority = (t.priority || 'medium').toLowerCase();
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                  <thead>
+                    <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1.5px solid #e2e8f0', color: '#475569', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <th style={{ padding: '12px 16px' }}>Task Title</th>
+                      <th style={{ padding: '12px 16px' }}>Assigned To</th>
+                      <th style={{ padding: '12px 16px' }}>Due Date</th>
+                      <th style={{ padding: '12px 16px' }}>Priority</th>
+                      <th style={{ padding: '12px 16px' }}>Status</th>
+                      <th style={{ padding: '12px 16px' }}>Doer Score</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredTasks.map((t) => {
+                      const status = (t.status || 'pending').toLowerCase();
+                      const priority = (t.priority || 'medium').toLowerCase();
+                      const scoreInfo = getTaskScoreInfo(t);
 
-                    const priorityColor =
-                      priority === 'urgent' ? '#e11d48' : priority === 'high' ? '#ea580c' : priority === 'low' ? '#059669' : '#0284c7';
+                      const priorityColor =
+                        priority === 'urgent' ? '#e11d48' : priority === 'high' ? '#ea580c' : priority === 'low' ? '#059669' : '#0284c7';
 
-                    return (
-                      <tr key={t._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '14px 16px' }}>
-                          <div style={{ fontWeight: 600, color: '#0f172a' }}>{t.title}</div>
-                          {t.description && <div style={{ fontSize: '12px', color: '#64748b', marginTop: 2 }}>{t.description.slice(0, 60)}...</div>}
-                        </td>
-                        <td style={{ padding: '14px 16px', color: '#334155' }}>
-                          {t.assignedTo ? t.assignedTo.name : 'Unassigned'}
-                        </td>
-                        <td style={{ padding: '14px 16px', color: '#475569' }}>
-                          {t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'N/A'}
-                        </td>
-                        <td style={{ padding: '14px 16px' }}>
-                          <span style={{ textTransform: 'capitalize', fontWeight: 600, color: priorityColor }}>{priority}</span>
-                        </td>
-                        <td style={{ padding: '14px 16px' }}>
-                          <span style={{ textTransform: 'capitalize', padding: '3px 8px', borderRadius: 6, fontSize: '12px', fontWeight: 600, backgroundColor: status === 'completed' ? '#ecfdf5' : '#f1f5f9', color: status === 'completed' ? '#059669' : '#475569' }}>
-                            {status.replace('_', ' ')}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                      const doerId = t.assignedTo?._id || t.assignedTo?.id || t.assignedTo;
+                      const doerEmail = t.assignedTo?.email;
+                      const doerOverallScore = (doerId && userScoreLookup[String(doerId)]) || (doerEmail && userScoreLookup[doerEmail.toLowerCase()]) || '0.00%';
+                      const isDoerZeroDeficit = parseFloat(doerOverallScore) === 0;
+
+                      const isRevised = Boolean(t.isRevised || t.revisionCount > 0 || (Array.isArray(t.revisions) && t.revisions.length > 0));
+
+                      return (
+                        <tr key={t._id} style={{ borderBottom: '1px solid #f1f5f9', transition: 'background 0.12s' }}>
+                          <td style={{ padding: '14px 16px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{t.title}</span>
+                              {isRevised && (
+                                <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 5px', borderRadius: 4, backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
+                                  Revised #{t.revisionCount || 1}
+                                </span>
+                              )}
+                            </div>
+                            {t.description && <div style={{ fontSize: '12px', color: '#64748b', marginTop: 3 }}>{t.description.slice(0, 60)}...</div>}
+                          </td>
+
+                          <td style={{ padding: '14px 16px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <div style={{ fontWeight: 600, color: '#0f172a' }}>
+                                {t.assignedTo ? (t.assignedTo.name || t.assignedTo.email) : 'Unassigned'}
+                              </div>
+                              {t.assignedTo && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 1 }}>
+                                  <span style={{ fontSize: '10.5px', color: '#64748b' }}>Doer Deficit:</span>
+                                  <span
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 800,
+                                      padding: '1px 5px',
+                                      borderRadius: 4,
+                                      backgroundColor: isDoerZeroDeficit ? '#dcfce7' : '#fee2e2',
+                                      color: isDoerZeroDeficit ? '#15803d' : '#dc2626',
+                                    }}
+                                  >
+                                    {doerOverallScore}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          <td style={{ padding: '14px 16px', color: '#475569' }}>
+                            {t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'N/A'}
+                          </td>
+
+                          <td style={{ padding: '14px 16px' }}>
+                            <span style={{ textTransform: 'capitalize', fontWeight: 700, color: priorityColor }}>{priority}</span>
+                          </td>
+
+                          <td style={{ padding: '14px 16px' }}>
+                            <span style={{ textTransform: 'capitalize', padding: '3px 8px', borderRadius: 6, fontSize: '12px', fontWeight: 700, backgroundColor: status === 'completed' ? '#ecfdf5' : '#f1f5f9', color: status === 'completed' ? '#059669' : '#475569' }}>
+                              {status.replace('_', ' ')}
+                            </span>
+                          </td>
+
+                          {/* Doer Score Column */}
+                          <td style={{ padding: '14px 16px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  backgroundColor: scoreInfo.bg,
+                                  color: scoreInfo.color,
+                                  border: `1px solid ${scoreInfo.border}`,
+                                  width: 'fit-content',
+                                }}
+                              >
+                                <Award size={12} />
+                                <span>{scoreInfo.label}</span>
+                              </span>
+                              <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600, paddingLeft: 2 }}>
+                                SLA Delta: {scoreInfo.points}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
@@ -2843,802 +3079,549 @@ export const CompanyDetails = () => {
 
       {/* ── TAB 4: COMPANY REPORTS & ANALYTICS ── */}
       {activeTab === 'reports' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {isLoadingReports ? (
-            <div style={{ padding: '40px 0', textAlign: 'center', color: '#94a3b8' }}>Generating company analytics...</div>
-          ) : !reportData ? (
-            <div style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>No analytics data available.</div>
-          ) : (
-            <>
-              {/* Analytics Summary Cards */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
-                <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Completion Rate</span>
-                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#059669', marginTop: 6 }}>
-                    {reportData.summary?.completionRate || 0}%
-                  </div>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>{reportData.summary?.completed || 0} of {reportData.summary?.totalTasks || 0} tasks</span>
-                </div>
-
-                <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>In Progress / Pending</span>
-                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#2563eb', marginTop: 6 }}>
-                    {(reportData.summary?.inProgress || 0) + (reportData.summary?.pending || 0)}
-                  </div>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>Active workflows</span>
-                </div>
-
-                <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Overdue Tasks</span>
-                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#e11d48', marginTop: 6 }}>
-                    {reportData.summary?.overdueCount || 0}
-                  </div>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>Past due date</span>
-                </div>
-
-                <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Active Employees</span>
-                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', marginTop: 6 }}>
-                    {reportData.summary?.totalUsers || 0}
-                  </div>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>In this company</span>
-                </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {isLoadingReports ? (
+        <div style={{ padding: '40px 0', textAlign: 'center', color: '#94a3b8' }}>Generating company analytics...</div>
+      ) : !reportData ? (
+        <div style={{ padding: '50px 20px', textAlign: 'center', color: '#64748b' }}>No analytics data available.</div>
+      ) : (
+        <>
+          {/* Analytics Summary Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Completion Rate</span>
+              <div style={{ fontSize: '26px', fontWeight: 800, color: '#059669', marginTop: 6 }}>
+                {reportData.summary?.completionRate || 0}%
               </div>
+              <span style={{ fontSize: '12px', color: '#64748b' }}>{reportData.summary?.completed || 0} of {reportData.summary?.totalTasks || 0} tasks</span>
+            </div>
 
-              {/* User Performance Breakdown Table */}
-              <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-                <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
-                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>Company Team Performance</h4>
-                </div>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
-                      <th style={{ padding: '12px 18px', fontWeight: 600 }}>Employee Name</th>
-                      <th style={{ padding: '12px 18px', fontWeight: 600 }}>Total Assigned</th>
-                      <th style={{ padding: '12px 18px', fontWeight: 600 }}>Completed</th>
-                      <th style={{ padding: '12px 18px', fontWeight: 600 }}>In Progress</th>
-                      <th style={{ padding: '12px 18px', fontWeight: 600 }}>Pending</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(reportData.userPerformance || []).map((u) => (
-                      <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '12px 18px', fontWeight: 600, color: '#0f172a' }}>{u.name}</td>
-                        <td style={{ padding: '12px 18px', color: '#334155' }}>{u.total}</td>
-                        <td style={{ padding: '12px 18px', color: '#059669', fontWeight: 600 }}>{u.completed}</td>
-                        <td style={{ padding: '12px 18px', color: '#2563eb' }}>{u.inProgress}</td>
-                        <td style={{ padding: '12px 18px', color: '#64748b' }}>{u.pending}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>In Progress / Pending</span>
+              <div style={{ fontSize: '26px', fontWeight: 800, color: '#2563eb', marginTop: 6 }}>
+                {(reportData.summary?.inProgress || 0) + (reportData.summary?.pending || 0)}
               </div>
-            </>
+              <span style={{ fontSize: '12px', color: '#64748b' }}>Active workflows</span>
+            </div>
+
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Overdue Tasks</span>
+              <div style={{ fontSize: '26px', fontWeight: 800, color: '#e11d48', marginTop: 6 }}>
+                {reportData.summary?.overdueCount || 0}
+              </div>
+              <span style={{ fontSize: '12px', color: '#64748b' }}>Past due date</span>
+            </div>
+
+            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Active Employees</span>
+              <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', marginTop: 6 }}>
+                {reportData.summary?.totalUsers || 0}
+              </div>
+              <span style={{ fontSize: '12px', color: '#64748b' }}>In this company</span>
+            </div>
+          </div>
+
+          {/* User Performance Breakdown Table */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+              <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>Company Team Performance</h4>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                  <th style={{ padding: '12px 18px', fontWeight: 600 }}>Employee Name</th>
+                  <th style={{ padding: '12px 18px', fontWeight: 600 }}>Total Assigned</th>
+                  <th style={{ padding: '12px 18px', fontWeight: 600 }}>Completed</th>
+                  <th style={{ padding: '12px 18px', fontWeight: 600 }}>In Progress</th>
+                  <th style={{ padding: '12px 18px', fontWeight: 600 }}>Pending</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(reportData.userPerformance || []).map((u) => (
+                  <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '12px 18px', fontWeight: 600, color: '#0f172a' }}>{u.name}</td>
+                    <td style={{ padding: '12px 18px', color: '#334155' }}>{u.total}</td>
+                    <td style={{ padding: '12px 18px', color: '#059669', fontWeight: 600 }}>{u.completed}</td>
+                    <td style={{ padding: '12px 18px', color: '#2563eb' }}>{u.inProgress}</td>
+                    <td style={{ padding: '12px 18px', color: '#64748b' }}>{u.pending}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+{/* ── TAB 6: RENEWALS & USER LIMITS ── */ }
+{
+  activeTab === 'renewals' && (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {/* TOP METRICS & STATS */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+        <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
+            <span>Allowed User Limit</span>
+            <Users size={18} color={BRAND} />
+          </div>
+          <div style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
+            {company.userLimit || 5} <span style={{ fontSize: '13px', fontWeight: 500, color: '#64748b' }}>slots</span>
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
+            Approved company capacity
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
+            <span>Active Users Created</span>
+            <UserCheck size={18} color="#059669" />
+          </div>
+          <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669', marginTop: 8 }}>
+            {company.activeUsersCount || company.userCount || 0}
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
+            Excluding root company admin
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
+            <span>Available Slots</span>
+            <ShieldCheck size={18} color={company.isLimitExhausted ? '#e11d48' : '#2563eb'} />
+          </div>
+          <div style={{ fontSize: '24px', fontWeight: 800, color: company.isLimitExhausted ? '#e11d48' : '#2563eb', marginTop: 8 }}>
+            {company.availableSlots ?? Math.max(0, (company.userLimit || 5) - (company.userCount || 0))}
+          </div>
+          <div style={{ fontSize: '11.5px', color: company.isLimitExhausted ? '#e11d48' : '#059669', fontWeight: 600, marginTop: 4 }}>
+            {company.isLimitExhausted ? 'Exhausted (Creation Blocked)' : 'Ready for assignment'}
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
+            <span>User Subscription End</span>
+            <Calendar size={18} color="#d97706" />
+          </div>
+          <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', marginTop: 12 }}>
+            {company.userSubscriptionEndDate ? new Date(company.userSubscriptionEndDate).toLocaleDateString() : 'N/A'}
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
+            Separate from company validity
+          </div>
+        </div>
+      </div>
+
+      {/* ACTION BAR: REQUEST RENEWAL OR APPROVE */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, background: '#f8fafc', padding: '14px 18px', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+        <div>
+          <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+            {isSuperAdmin ? 'Super Admin Capacity Management' : 'Company Admin Renewal Actions'}
+          </div>
+          <div style={{ fontSize: '12px', color: '#64748b', marginTop: 2 }}>
+            {isSuperAdmin
+              ? 'Approve or reject slot increase requests below, or update company limits directly via Edit Company.'
+              : 'Need more employee accounts? Submit a renewal request to Super Admin for slot approval.'}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {!isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setRenewalSlotsInput(5);
+                setRenewalReasonInput('');
+                setIsRequestRenewalModalOpen(true);
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '8px 16px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: company.isLimitExhausted ? '#e11d48' : BRAND,
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Plus size={15} />
+              <span>Request More User Slots</span>
+            </button>
           )}
+          <button
+            type="button"
+            onClick={loadCompanyRenewals}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '8px 14px',
+              borderRadius: 8,
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              color: '#475569',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            <RefreshCw size={14} className={isLoadingRenewals ? 'spin' : ''} />
+            <span>Refresh Requests</span>
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* ── TAB 6: RENEWALS & USER LIMITS ── */}
-      {activeTab === 'renewals' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* TOP METRICS & STATS */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
-                <span>Allowed User Limit</span>
-                <Users size={18} color={BRAND} />
-              </div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
-                {company.userLimit || 5} <span style={{ fontSize: '13px', fontWeight: 500, color: '#64748b' }}>slots</span>
-              </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
-                Approved company capacity
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
-                <span>Active Users Created</span>
-                <UserCheck size={18} color="#059669" />
-              </div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669', marginTop: 8 }}>
-                {company.activeUsersCount || company.userCount || 0}
-              </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
-                Excluding root company admin
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
-                <span>Available Slots</span>
-                <ShieldCheck size={18} color={company.isLimitExhausted ? '#e11d48' : '#2563eb'} />
-              </div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: company.isLimitExhausted ? '#e11d48' : '#2563eb', marginTop: 8 }}>
-                {company.availableSlots ?? Math.max(0, (company.userLimit || 5) - (company.userCount || 0))}
-              </div>
-              <div style={{ fontSize: '11.5px', color: company.isLimitExhausted ? '#e11d48' : '#059669', fontWeight: 600, marginTop: 4 }}>
-                {company.isLimitExhausted ? 'Exhausted (Creation Blocked)' : 'Ready for assignment'}
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12.5px', fontWeight: 600 }}>
-                <span>User Subscription End</span>
-                <Calendar size={18} color="#d97706" />
-              </div>
-              <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', marginTop: 12 }}>
-                {company.userSubscriptionEndDate ? new Date(company.userSubscriptionEndDate).toLocaleDateString() : 'N/A'}
-              </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: 4 }}>
-                Separate from company validity
-              </div>
-            </div>
-          </div>
-
-          {/* ACTION BAR: REQUEST RENEWAL OR APPROVE */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, background: '#f8fafc', padding: '14px 18px', borderRadius: 12, border: '1px solid #e2e8f0' }}>
-            <div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                {isSuperAdmin ? 'Super Admin Capacity Management' : 'Company Admin Renewal Actions'}
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: 2 }}>
-                {isSuperAdmin
-                  ? 'Approve or reject slot increase requests below, or update company limits directly via Edit Company.'
-                  : 'Need more employee accounts? Submit a renewal request to Super Admin for slot approval.'}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {!isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenewalSlotsInput(5);
-                    setRenewalReasonInput('');
-                    setIsRequestRenewalModalOpen(true);
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: company.isLimitExhausted ? '#e11d48' : BRAND,
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Plus size={15} />
-                  <span>Request More User Slots</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={loadCompanyRenewals}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '8px 14px',
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#ffffff',
-                  color: '#475569',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                <RefreshCw size={14} className={isLoadingRenewals ? 'spin' : ''} />
-                <span>Refresh Requests</span>
-              </button>
-            </div>
-          </div>
-
-          {/* SECTION: COMPANY RENEWAL REQUESTS */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Clock size={17} color={BRAND} />
-                <span>Renewal Requests Submitted</span>
-                <span style={{ fontSize: '11.5px', padding: '2px 8px', borderRadius: 10, backgroundColor: '#eef5fa', color: BRAND, fontWeight: 700 }}>
-                  {companyRenewals.length}
-                </span>
-              </h3>
-            </div>
-
-            {isLoadingRenewals ? (
-              <div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
-                <RefreshCw size={22} style={{ animation: 'spin 1s linear infinite', color: BRAND, marginBottom: 8 }} />
-                <div>Loading renewal requests...</div>
-              </div>
-            ) : companyRenewals.length === 0 ? (
-              <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
-                No renewal requests submitted for this company yet.
-              </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', color: '#475569', fontSize: '12px', fontWeight: 700, borderBottom: '1px solid #e2e8f0', textTransform: 'uppercase' }}>
-                      <th style={{ padding: '10px 16px' }}>Date</th>
-                      <th style={{ padding: '10px 16px' }}>Current Capacity</th>
-                      <th style={{ padding: '10px 16px' }}>Requested Slots</th>
-                      <th style={{ padding: '10px 16px' }}>Reason</th>
-                      <th style={{ padding: '10px 16px' }}>Requested By</th>
-                      <th style={{ padding: '10px 16px' }}>Status</th>
-                      {isSuperAdmin && <th style={{ padding: '10px 16px', textAlign: 'right' }}>Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {companyRenewals.map((req) => (
-                      <tr key={req._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px' }}>
-                          {new Date(req.createdAt).toLocaleDateString()}
-                        </td>
-                        <td style={{ padding: '12px 16px', fontWeight: 600 }}>
-                          {req.currentLimit || company.userLimit || 5} users
-                        </td>
-                        <td style={{ padding: '12px 16px' }}>
-                          <span style={{ fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '3px 8px', borderRadius: 6 }}>
-                            +{req.requestedSlots} slots
-                          </span>
-                        </td>
-                        <td style={{ padding: '12px 16px', maxWidth: 220 }}>
-                          <div style={{ color: '#334155' }}>{req.reason || 'No description'}</div>
-                          {req.reviewNotes && (
-                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: 3, fontStyle: 'italic' }}>
-                              Review: {req.reviewNotes}
-                            </div>
-                          )}
-                        </td>
-                        <td style={{ padding: '12px 16px', color: '#334155', fontSize: '12px' }}>
-                          {req.requestedBy?.name || 'Company Admin'}
-                        </td>
-                        <td style={{ padding: '12px 16px' }}>
-                          <span style={{
-                            padding: '3px 8px',
-                            borderRadius: 12,
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            backgroundColor: req.status === 'Approved' ? '#ecfdf5' : req.status === 'Rejected' ? '#fee2e2' : '#fef3c7',
-                            color: req.status === 'Approved' ? '#047857' : req.status === 'Rejected' ? '#b91c1c' : '#b45309'
-                          }}>
-                            {req.status}
-                          </span>
-                        </td>
-                        {isSuperAdmin && (
-                          <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                            {req.status === 'Pending' ? (
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedRenewalRequest(req);
-                                    setApprovedSlotsInput(req.requestedSlots || 5);
-                                    setApprovalNotesInput(`Approved ${req.requestedSlots || 5} slots`);
-                                    setIsApproveRenewalModalOpen(true);
-                                  }}
-                                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #a7f3d0', background: '#ecfdf5', color: '#059669', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedRenewalRequest(req);
-                                    setRejectionNotesInput('');
-                                    setIsRejectRenewalModalOpen(true);
-                                  }}
-                                  style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fecdd3', background: '#fff1f2', color: '#e11d48', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  Reject
-                                </button>
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: '11px', color: '#94a3b8' }}>Processed</span>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* SECTION: COMPANY LIMIT & RENEWAL AUDIT HISTORY */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0' }}>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Award size={17} color={BRAND} />
-                <span>Company User Limit Approval Audit Log</span>
-                <span style={{ fontSize: '11.5px', padding: '2px 8px', borderRadius: 10, backgroundColor: '#eef5fa', color: BRAND, fontWeight: 700 }}>
-                  {company.renewalHistory?.length || 0} Records
-                </span>
-              </h3>
-            </div>
-
-            {(!company.renewalHistory || company.renewalHistory.length === 0) ? (
-              <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
-                No renewal history records logged yet for this company.
-              </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', color: '#475569', fontSize: '12px', fontWeight: 700, borderBottom: '1px solid #e2e8f0', textTransform: 'uppercase' }}>
-                      <th style={{ padding: '10px 16px' }}>Date</th>
-                      <th style={{ padding: '10px 16px' }}>Type</th>
-                      <th style={{ padding: '10px 16px' }}>Previous Limit</th>
-                      <th style={{ padding: '10px 16px' }}>Slots Added</th>
-                      <th style={{ padding: '10px 16px' }}>New Limit</th>
-                      <th style={{ padding: '10px 16px' }}>Approved By</th>
-                      <th style={{ padding: '10px 16px' }}>Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {company.renewalHistory.slice().reverse().map((h, idx) => (
-                      <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px' }}>
-                          {new Date(h.renewedAt || h.createdAt || Date.now()).toLocaleDateString()}
-                        </td>
-                        <td style={{ padding: '12px 16px' }}>
-                          <span style={{ padding: '2px 7px', borderRadius: 4, background: '#f1f5f9', fontSize: '11.5px', fontWeight: 600, color: '#334155' }}>
-                            {h.type || 'Approval'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '12px 16px', color: '#64748b' }}>
-                          {h.previousLimit || 5}
-                        </td>
-                        <td style={{ padding: '12px 16px' }}>
-                          <span style={{ fontWeight: 800, color: '#059669' }}>
-                            +{h.additionalSlots || (h.newLimit ? h.newLimit - (h.previousLimit || 5) : 0)}
-                          </span>
-                        </td>
-                        <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>
-                          {h.newLimit || company.userLimit || 5}
-                        </td>
-                        <td style={{ padding: '12px 16px', color: '#334155', fontSize: '12px' }}>
-                          {h.approvedBy?.name || 'Super Admin'}
-                        </td>
-                        <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px', maxWidth: 220 }}>
-                          {h.notes || 'User capacity renewal'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+      {/* SECTION: COMPANY RENEWAL REQUESTS */}
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Clock size={17} color={BRAND} />
+            <span>Renewal Requests Submitted</span>
+            <span style={{ fontSize: '11.5px', padding: '2px 8px', borderRadius: 10, backgroundColor: '#eef5fa', color: BRAND, fontWeight: 700 }}>
+              {companyRenewals.length}
+            </span>
+          </h3>
         </div>
-      )}
 
-      {/* ── MODAL: ADD USER TO COMPANY ── */}
-      {isAddUserModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)' }}>
-
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
-                  <Users size={20} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: '#0f172a' }}>Add User to Company</h3>
-                  <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>Workspace: {company?.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAddUserModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {/* Modal Scrollable Body */}
-            <form onSubmit={handleAddUserSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-              <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {formError && (
-                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
-                    {formError}
-                  </div>
-                )}
-
-                {!isSuperAdmin && (
-                  <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
-                    <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in.
-                  </div>
-                )}
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={userFormData.name}
-                    onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
-                    placeholder="e.g., Rajesh Kumar"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={userFormData.email}
-                    onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
-                    placeholder="e.g., rajesh@acme.com"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number (Optional)</label>
-                  <input
-                    type="tel"
-                    value={userFormData.mobile}
-                    onChange={(e) => setUserFormData({ ...userFormData, mobile: e.target.value })}
-                    placeholder="e.g., 9876543210"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Password *</label>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type={showUserPassword ? 'text' : 'password'}
-                      required
-                      value={userFormData.password}
-                      onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
-                      placeholder="Min 6 characters"
-                      style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowUserPassword(!showUserPassword)}
-                      style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                    >
-                      {showUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
-                  <select
-                    value={userFormData.role}
-                    onChange={(e) => setUserFormData({ ...userFormData, role: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
-                  >
+        {isLoadingRenewals ? (
+          <div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+            <RefreshCw size={22} style={{ animation: 'spin 1s linear infinite', color: BRAND, marginBottom: 8 }} />
+            <div>Loading renewal requests...</div>
+          </div>
+        ) : companyRenewals.length === 0 ? (
+          <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+            No renewal requests submitted for this company yet.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#f8fafc', color: '#475569', fontSize: '12px', fontWeight: 700, borderBottom: '1px solid #e2e8f0', textTransform: 'uppercase' }}>
+                  <th style={{ padding: '10px 16px' }}>Date</th>
+                  <th style={{ padding: '10px 16px' }}>Current Capacity</th>
+                  <th style={{ padding: '10px 16px' }}>Requested Slots</th>
+                  <th style={{ padding: '10px 16px' }}>Reason</th>
+                  <th style={{ padding: '10px 16px' }}>Requested By</th>
+                  <th style={{ padding: '10px 16px' }}>Status</th>
+                  {isSuperAdmin && <th style={{ padding: '10px 16px', textAlign: 'right' }}>Actions</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {companyRenewals.map((req) => (
+                  <tr key={req._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px' }}>
+                      {new Date(req.createdAt).toLocaleDateString()}
+                    </td>
+                    <td style={{ padding: '12px 16px', fontWeight: 600 }}>
+                      {req.currentLimit || company.userLimit || 5} users
+                    </td>
+                    <td style={{ padding: '12px 16px' }}>
+                      <span style={{ fontWeight: 800, color: '#059669', background: '#ecfdf5', padding: '3px 8px', borderRadius: 6 }}>
+                        +{req.requestedSlots} slots
+                      </span>
+                    </td>
+                    <td style={{ padding: '12px 16px', maxWidth: 220 }}>
+                      <div style={{ color: '#334155' }}>{req.reason || 'No description'}</div>
+                      {req.reviewNotes && (
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: 3, fontStyle: 'italic' }}>
+                          Review: {req.reviewNotes}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: '12px 16px', color: '#334155', fontSize: '12px' }}>
+                      {req.requestedBy?.name || 'Company Admin'}
+                    </td>
+                    <td style={{ padding: '12px 16px' }}>
+                      <span style={{
+                        padding: '3px 8px',
+                        borderRadius: 12,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        backgroundColor: req.status === 'Approved' ? '#ecfdf5' : req.status === 'Rejected' ? '#fee2e2' : '#fef3c7',
+                        color: req.status === 'Approved' ? '#047857' : req.status === 'Rejected' ? '#b91c1c' : '#b45309'
+                      }}>
+                        {req.status}
+                      </span>
+                    </td>
                     {isSuperAdmin && (
-                      <option value="owner">Company Owner</option>
-                    )}
-                    <option value="employee">Employee / Doer</option>
-                    <option value="manager">Manager / Team Leader</option>
-                    <option value="admin">Company Administrator</option>
-                  </select>
-                </div>
-
-                {/* HOD Designation Card */}
-                <label style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 12,
-                  padding: '11px 14px',
-                  borderRadius: 10,
-                  backgroundColor: userFormData.isHod ? '#fef3c7' : '#f8fafc',
-                  border: `1.5px solid ${userFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease'
-                }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(userFormData.isHod)}
-                    onChange={(e) => setUserFormData({ ...userFormData, isHod: e.target.checked })}
-                    style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '13px', color: userFormData.isHod ? '#92400e' : '#334155' }}>
-                      Designate as Department Head (HOD) ★
-                    </div>
-                    <div style={{ fontSize: '11.5px', color: userFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
-                      Enable this to mark this user as an HOD. You can assign them to lead departments in department settings.
-                    </div>
-                  </div>
-                </label>
-
-                {/* Department Selection (Many-to-Many) */}
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
-                      Assigned Departments ({userFormData.departmentIds?.length || 0})
-                    </label>
-                    {departments.length > 0 && (
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button
-                          type="button"
-                          onClick={() => setUserFormData({ ...userFormData, departmentIds: departments.map(d => d._id) })}
-                          style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
-                        >
-                          Select All
-                        </button>
-                        <span style={{ color: '#cbd5e1' }}>|</span>
-                        <button
-                          type="button"
-                          onClick={() => setUserFormData({ ...userFormData, departmentIds: [] })}
-                          style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ maxHeight: '140px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
-                    {departments.length === 0 ? (
-                      <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
-                        <div>No departments created yet for this company.</div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsAddUserModalOpen(false);
-                            handleOpenAddDept();
-                          }}
-                          style={{
-                            marginTop: 6,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            padding: '5px 12px',
-                            borderRadius: 6,
-                            backgroundColor: BRAND,
-                            color: '#ffffff',
-                            fontSize: '11.5px',
-                            fontWeight: 600,
-                            border: 'none',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <Layers size={13} /> + Create Department Now
-                        </button>
-                      </div>
-                    ) : (
-                      departments.map((dept) => {
-                        const isChecked = (userFormData.departmentIds || []).includes(dept._id);
-                        return (
-                          <label
-                            key={dept._id}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                              backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
-                              border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={(e) => {
-                                const cur = userFormData.departmentIds || [];
-                                if (e.target.checked) {
-                                  setUserFormData({ ...userFormData, departmentIds: [...cur, dept._id] });
-                                } else {
-                                  setUserFormData({ ...userFormData, departmentIds: cur.filter(id => id !== dept._id) });
-                                }
+                      <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                        {req.status === 'Pending' ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRenewalRequest(req);
+                                setApprovedSlotsInput(req.requestedSlots || 5);
+                                setApprovalNotesInput(`Approved ${req.requestedSlots || 5} slots`);
+                                setIsApproveRenewalModalOpen(true);
                               }}
-                              style={{ accentColor: BRAND, cursor: 'pointer' }}
-                            />
-                            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
-                              {dept.departmentName || dept.name}
-                            </span>
-                            {dept.departmentCode && (
-                              <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
-                                {dept.departmentCode}
-                              </span>
-                            )}
-                          </label>
-                        );
-                      })
+                              style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #a7f3d0', background: '#ecfdf5', color: '#059669', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRenewalRequest(req);
+                                setRejectionNotesInput('');
+                                setIsRejectRenewalModalOpen(true);
+                              }}
+                              style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #fecdd3', background: '#fff1f2', color: '#e11d48', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '11px', color: '#94a3b8' }}>Processed</span>
+                        )}
+                      </td>
                     )}
-                  </div>
-                </div>
-
-                {/* User-wise Validity Date */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                    User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
-                  </label>
-                  <input
-                    type="date"
-                    value={userFormData.validUntil || ''}
-                    onChange={(e) => setUserFormData({ ...userFormData, validUntil: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                  />
-                  <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
-                    If set, this user's login access will be blocked after this date, even if company subscription is active.
-                  </span>
-                </div>
-              </div>
-
-              {/* Sticky Modal Footer */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 24px', borderTop: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsAddUserModalOpen(false)}
-                  disabled={isSubmitting}
-                  style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{ padding: '8px 22px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 4px rgba(46, 111, 160, 0.25)' }}
-                >
-                  {isSubmitting ? 'Creating User…' : 'Create Company User'}
-                </button>
-              </div>
-            </form>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* ── MODAL: EDIT COMPANY USER ── */}
-      {isEditUserModalOpen && editingUser && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #f1f5f9', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
-                  <Edit3 size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Edit Company User</h3>
-                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Workspace: {company?.name}</p>
-                </div>
+      {/* SECTION: COMPANY LIMIT & RENEWAL AUDIT HISTORY */}
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0' }}>
+          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Award size={17} color={BRAND} />
+            <span>Company User Limit Approval Audit Log</span>
+            <span style={{ fontSize: '11.5px', padding: '2px 8px', borderRadius: 10, backgroundColor: '#eef5fa', color: BRAND, fontWeight: 700 }}>
+              {company.renewalHistory?.length || 0} Records
+            </span>
+          </h3>
+        </div>
+
+        {(!company.renewalHistory || company.renewalHistory.length === 0) ? (
+          <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+            No renewal history records logged yet for this company.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#f8fafc', color: '#475569', fontSize: '12px', fontWeight: 700, borderBottom: '1px solid #e2e8f0', textTransform: 'uppercase' }}>
+                  <th style={{ padding: '10px 16px' }}>Date</th>
+                  <th style={{ padding: '10px 16px' }}>Type</th>
+                  <th style={{ padding: '10px 16px' }}>Previous Limit</th>
+                  <th style={{ padding: '10px 16px' }}>Slots Added</th>
+                  <th style={{ padding: '10px 16px' }}>New Limit</th>
+                  <th style={{ padding: '10px 16px' }}>Approved By</th>
+                  <th style={{ padding: '10px 16px' }}>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {company.renewalHistory.slice().reverse().map((h, idx) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px' }}>
+                      {new Date(h.renewedAt || h.createdAt || Date.now()).toLocaleDateString()}
+                    </td>
+                    <td style={{ padding: '12px 16px' }}>
+                      <span style={{ padding: '2px 7px', borderRadius: 4, background: '#f1f5f9', fontSize: '11.5px', fontWeight: 600, color: '#334155' }}>
+                        {h.type || 'Approval'}
+                      </span>
+                    </td>
+                    <td style={{ padding: '12px 16px', color: '#64748b' }}>
+                      {h.previousLimit || 5}
+                    </td>
+                    <td style={{ padding: '12px 16px' }}>
+                      <span style={{ fontWeight: 800, color: '#059669' }}>
+                        +{h.additionalSlots || (h.newLimit ? h.newLimit - (h.previousLimit || 5) : 0)}
+                      </span>
+                    </td>
+                    <td style={{ padding: '12px 16px', fontWeight: 800, color: '#0f172a' }}>
+                      {h.newLimit || company.userLimit || 5}
+                    </td>
+                    <td style={{ padding: '12px 16px', color: '#334155', fontSize: '12px' }}>
+                      {h.approvedBy?.name || 'Super Admin'}
+                    </td>
+                    <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px', maxWidth: 220 }}>
+                      {h.notes || 'User capacity renewal'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+{/* ── MODAL: ADD USER TO COMPANY ── */ }
+{
+  isAddUserModalOpen && (
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '580px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)' }}>
+
+        {/* Modal Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
+              <Users size={20} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: '#0f172a' }}>Add User to Company</h3>
+              <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>Workspace: {company?.name}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsAddUserModalOpen(false)}
+            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Modal Scrollable Body */}
+        <form onSubmit={handleAddUserSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {formError && (
+              <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+                {formError}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditUserModalOpen(false);
-                  setEditingUser(null);
-                }}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
-              >
-                <X size={20} />
-              </button>
+            )}
+
+            {!isSuperAdmin && (
+              <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '12.5px', lineHeight: 1.4 }}>
+                <strong>Note:</strong> Any user added by a company will require <strong>Super Administrator approval</strong> before they can log in.
+              </div>
+            )}
+
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
+              <input
+                type="text"
+                required
+                value={userFormData.name}
+                onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
+                placeholder="e.g., Rajesh Kumar"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+              />
             </div>
 
-            <form onSubmit={handleEditUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {formError && (
-                <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
-                  {formError}
-                </div>
-              )}
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
+              <input
+                type="email"
+                required
+                value={userFormData.email}
+                onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
+                placeholder="e.g., rajesh@acme.com"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+              />
+            </div>
 
-              {/* Full Name */}
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 0 }}>Mobile Number (Optional)</label>
+                {userFormData.mobile && (
+                  <span style={{ fontSize: '11px', color: userFormData.mobile.length !== 10 ? '#ef4444' : '#64748b' }}>
+                    {userFormData.mobile.length}/10 digits
+                  </span>
+                )}
+              </div>
+              <input
+                type="tel"
+                maxLength={10}
+                value={userFormData.mobile}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                  setUserFormData({ ...userFormData, mobile: val });
+                }}
+                placeholder="e.g., 9876543210"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${userFormData.mobile && userFormData.mobile.length !== 10 ? '#fca5a5' : '#cbd5e1'}`, fontSize: '14px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Password *</label>
+              <div style={{ position: 'relative' }}>
                 <input
-                  type="text"
+                  type={showUserPassword ? 'text' : 'password'}
                   required
-                  value={editUserFormData.name}
-                  onChange={(e) => setEditUserFormData({ ...editUserFormData, name: e.target.value })}
-                  placeholder="e.g., Rajesh Kumar"
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                  value={userFormData.password}
+                  onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
+                  placeholder="Min 6 characters"
+                  style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowUserPassword(!showUserPassword)}
+                  style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                >
+                  {showUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
+            </div>
 
-              {/* Email & Mobile */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={editUserFormData.email}
-                    onChange={(e) => setEditUserFormData({ ...editUserFormData, email: e.target.value })}
-                    placeholder="user@company.com"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number</label>
-                  <input
-                    type="text"
-                    value={editUserFormData.mobile}
-                    onChange={(e) => setEditUserFormData({ ...editUserFormData, mobile: e.target.value })}
-                    placeholder="e.g., +91 9876543210"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                </div>
-              </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
+              <select
+                value={userFormData.role}
+                onChange={(e) => setUserFormData({ ...userFormData, role: e.target.value })}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+              >
+                {isSuperAdmin && (
+                  <option value="owner">Company Owner</option>
+                )}
+                <option value="employee">Employee / Doer</option>
+                <option value="manager">Manager / Team Leader</option>
+                <option value="admin">Company Administrator</option>
+              </select>
+            </div>
 
-              {/* Role & Status */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
-                  <select
-                    value={editUserFormData.role}
-                    onChange={(e) => setEditUserFormData({ ...editUserFormData, role: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
-                  >
-                    {(editingUser?.role === 'owner' || editingUser?.isCompanyOwner || isSuperAdmin) && (
-                      <option value="owner">Company Owner</option>
-                    )}
-                    <option value="employee">Employee / Doer</option>
-                    <option value="manager">Manager / Team Leader</option>
-                    <option value="admin">Company Administrator</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Account Status</label>
-                  <select
-                    value={editUserFormData.isActive ? 'active' : 'inactive'}
-                    onChange={(e) => setEditUserFormData({ ...editUserFormData, isActive: e.target.value === 'active' })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
-                  >
-                    <option value="active">Active (Can log in)</option>
-                    <option value="inactive">Inactive (Access blocked)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* HOD Designation Card */}
-              <label style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 12,
-                padding: '11px 14px',
-                borderRadius: 10,
-                backgroundColor: editUserFormData.isHod ? '#fef3c7' : '#f8fafc',
-                border: `1.5px solid ${editUserFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease'
-              }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(editUserFormData.isHod)}
-                  onChange={(e) => setEditUserFormData({ ...editUserFormData, isHod: e.target.checked })}
-                  style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
-                />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '13px', color: editUserFormData.isHod ? '#92400e' : '#334155' }}>
-                    Designate as Department Head (HOD) ★
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: editUserFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
-                    Enable this to give this user HOD privileges to lead and manage department tasks and team members.
-                  </div>
-                </div>
-              </label>
-
-              {/* Department Selection (Many-to-Many) */}
+            {/* HOD Designation Card */}
+            <label style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+              padding: '11px 14px',
+              borderRadius: 10,
+              backgroundColor: userFormData.isHod ? '#fef3c7' : '#f8fafc',
+              border: `1.5px solid ${userFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
+              cursor: 'pointer',
+              transition: 'all 0.15s ease'
+            }}>
+              <input
+                type="checkbox"
+                checked={Boolean(userFormData.isHod)}
+                onChange={(e) => setUserFormData({ ...userFormData, isHod: e.target.checked })}
+                style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
+              />
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
-                    Assigned Departments ({editUserFormData.departmentIds?.length || 0})
-                  </label>
+                <div style={{ fontWeight: 700, fontSize: '13px', color: userFormData.isHod ? '#92400e' : '#334155' }}>
+                  Designate as Department Head (HOD) ★
+                </div>
+                <div style={{ fontSize: '11.5px', color: userFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
+                  Enable this to mark this user as an HOD. You can assign them to lead departments in department settings.
+                </div>
+              </div>
+            </label>
+
+            {/* Department Selection (Many-to-Many) */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                  Assigned Departments ({userFormData.departmentIds?.length || 0})
+                </label>
+                {departments.length > 0 && (
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       type="button"
-                      onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: departments.map(d => d._id) })}
+                      onClick={() => setUserFormData({ ...userFormData, departmentIds: departments.map(d => d._id) })}
                       style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                     >
                       Select All
@@ -3646,930 +3629,1226 @@ export const CompanyDetails = () => {
                     <span style={{ color: '#cbd5e1' }}>|</span>
                     <button
                       type="button"
-                      onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: [] })}
+                      onClick={() => setUserFormData({ ...userFormData, departmentIds: [] })}
                       style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                     >
                       Clear
                     </button>
                   </div>
-                </div>
-
-                <div style={{ maxHeight: '130px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
-                  {departments.length === 0 ? (
-                    <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
-                      No departments created yet for this company.
-                    </div>
-                  ) : (
-                    departments.map((dept) => {
-                      const isChecked = (editUserFormData.departmentIds || []).includes(dept._id);
-                      return (
-                        <label
-                          key={dept._id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
-                            border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              const cur = editUserFormData.departmentIds || [];
-                              if (e.target.checked) {
-                                setEditUserFormData({ ...editUserFormData, departmentIds: [...cur, dept._id] });
-                              } else {
-                                setEditUserFormData({ ...editUserFormData, departmentIds: cur.filter(id => id !== dept._id) });
-                              }
-                            }}
-                            style={{ accentColor: BRAND, cursor: 'pointer' }}
-                          />
-                          <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
-                            {dept.departmentName || dept.name}
-                          </span>
-                          {dept.departmentCode && (
-                            <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
-                              {dept.departmentCode}
-                            </span>
-                          )}
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
+                )}
               </div>
 
-              {/* User-wise Validity Date */}
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                  User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
-                </label>
-                <input
-                  type="date"
-                  value={editUserFormData.validUntil || ''}
-                  onChange={(e) => setEditUserFormData({ ...editUserFormData, validUntil: e.target.value })}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                />
-                <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
-                  If set, this specific user will be blocked after this date.
-                </span>
-              </div>
-
-              {/* Change Password (Optional) */}
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                  Reset Password <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Leave blank to keep existing password)</span>
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showEditUserPassword ? 'text' : 'password'}
-                    value={editUserFormData.password}
-                    onChange={(e) => setEditUserFormData({ ...editUserFormData, password: e.target.value })}
-                    placeholder="Enter new password (optional)"
-                    style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowEditUserPassword(!showEditUserPassword)}
-                    style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                  >
-                    {showEditUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Permissions Checklist */}
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 6 }}>
-                  Module Permissions
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                  {[
-                    { key: 'view_task', label: 'View Tasks' },
-                    { key: 'create_task', label: 'Create Tasks' },
-                    { key: 'edit_task', label: 'Edit Tasks' },
-                    { key: 'change_status', label: 'Change Status' },
-                    { key: 'complete_task', label: 'Complete Tasks' },
-                    { key: 'cancel_task', label: 'Cancel Tasks' },
-                    { key: 'view_doer_score', label: 'View Doer Scores' },
-                    { key: 'view_task_reports', label: 'View Reports' },
-                  ].map((p) => {
-                    const isChecked = (editUserFormData.permissions || []).includes(p.key);
+              <div style={{ maxHeight: '140px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+                {departments.length === 0 ? (
+                  <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                    <div>No departments created yet for this company.</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAddUserModalOpen(false);
+                        handleOpenAddDept();
+                      }}
+                      style={{
+                        marginTop: 6,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '5px 12px',
+                        borderRadius: 6,
+                        backgroundColor: BRAND,
+                        color: '#ffffff',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        border: 'none',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Layers size={13} /> + Create Department Now
+                    </button>
+                  </div>
+                ) : (
+                  departments.map((dept) => {
+                    const isChecked = (userFormData.departmentIds || []).includes(dept._id);
                     return (
-                      <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12px', color: '#334155', cursor: 'pointer' }}>
+                      <label
+                        key={dept._id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                          border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                          cursor: 'pointer'
+                        }}
+                      >
                         <input
                           type="checkbox"
                           checked={isChecked}
                           onChange={(e) => {
-                            const cur = editUserFormData.permissions || [];
+                            const cur = userFormData.departmentIds || [];
                             if (e.target.checked) {
-                              setEditUserFormData({ ...editUserFormData, permissions: [...cur, p.key] });
+                              setUserFormData({ ...userFormData, departmentIds: [...cur, dept._id] });
                             } else {
-                              setEditUserFormData({ ...editUserFormData, permissions: cur.filter(k => k !== p.key) });
+                              setUserFormData({ ...userFormData, departmentIds: cur.filter(id => id !== dept._id) });
                             }
                           }}
+                          style={{ accentColor: BRAND, cursor: 'pointer' }}
                         />
-                        <span>{p.label}</span>
+                        <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                          {dept.departmentName || dept.name}
+                        </span>
+                        {dept.departmentCode && (
+                          <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
+                            {dept.departmentCode}
+                          </span>
+                        )}
                       </label>
                     );
-                  })}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12, borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsEditUserModalOpen(false);
-                    setEditingUser(null);
-                  }}
-                  disabled={isSubmitting}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 6px rgba(46,111,160,0.25)' }}
-                >
-                  {isSubmitting ? 'Saving Changes...' : 'Save User Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL: DELETE USER CONFIRMATION ── */}
-      {isDeleteUserModalOpen && userToDelete && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 99999,
-          padding: '20px'
-        }}>
-          <div style={{
-            backgroundColor: '#ffffff',
-            borderRadius: 16,
-            width: '100%',
-            maxWidth: 430,
-            padding: 24,
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
-            border: '1px solid #f1f5f9'
-          }}>
-            <div style={{
-              width: 48,
-              height: 48,
-              borderRadius: '50%',
-              backgroundColor: '#fee2e2',
-              color: '#dc2626',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 16px'
-            }}>
-              <Trash2 size={24} />
-            </div>
-
-            <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', textAlign: 'center', margin: 0 }}>
-              Delete Company User?
-            </h3>
-            <p style={{ fontSize: 13, color: '#64748b', textAlign: 'center', margin: '10px 0 20px', lineHeight: 1.5 }}>
-              Are you sure you want to permanently delete <strong>{userToDelete.name}</strong> ({userToDelete.email})?
-              <br />
-              <span style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, display: 'inline-block' }}>
-                This user's account will be removed and 1 capacity slot will be freed up for this company.
-              </span>
-            </p>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDeleteUserModalOpen(false);
-                  setUserToDelete(null);
-                }}
-                disabled={isDeletingUser}
-                style={{
-                  flex: 1,
-                  padding: '9px 16px',
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#ffffff',
-                  color: '#475569',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteUser}
-                disabled={isDeletingUser}
-                style={{
-                  flex: 1,
-                  padding: '9px 16px',
-                  borderRadius: 8,
-                  border: 'none',
-                  backgroundColor: '#dc2626',
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: isDeletingUser ? 'not-allowed' : 'pointer',
-                  boxShadow: '0 2px 6px rgba(220, 38, 38, 0.3)'
-                }}
-              >
-                {isDeletingUser ? 'Deleting...' : 'Delete User'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL: RENEW COMPANY SUBSCRIPTION ── */}
-      {isRenewModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Renew Company Validity</h3>
-              <button type="button" onClick={() => setIsRenewModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleRenewSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {formError && (
-                <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
-                  {formError}
-                </div>
-              )}
-
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>New Expiration Date (Inclusive) *</label>
-                <input
-                  type="date"
-                  required
-                  value={renewalEndDate}
-                  onChange={(e) => setRenewalEndDate(e.target.value)}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Renewal Notes</label>
-                <textarea
-                  rows={2}
-                  value={renewalNotes}
-                  onChange={(e) => setRenewalNotes(e.target.value)}
-                  placeholder="e.g., Renewal fee received"
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsRenewModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: '#d97706', color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
-                >
-                  {isSubmitting ? 'Renewing...' : 'Confirm Renewal'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── APPROVE RENEWAL MODAL ── */}
-      {isApproveRenewalModalOpen && selectedRenewalRequest && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '16px'
-        }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <CheckCircle2 size={22} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Approve Renewal Request
-                  </h3>
-                  <div style={{ fontSize: '12px', color: '#64748b' }}>
-                    {company.companyName || company.name}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsApproveRenewalModalOpen(false)}
-                style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleApproveRenewal}>
-              <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
-                  <span style={{ color: '#64748b' }}>Current User Limit:</span>
-                  <span style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRenewalRequest.currentLimit || company.userLimit || 5} users</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
-                  <span style={{ color: '#64748b' }}>Requested Slots:</span>
-                  <span style={{ fontWeight: 700, color: '#059669' }}>+{selectedRenewalRequest.requestedSlots || 0} users</span>
-                </div>
-                {selectedRenewalRequest.reason && (
-                  <div style={{ fontSize: '12px', color: '#475569', marginTop: 8, borderTop: '1px dashed #cbd5e1', paddingTop: 6 }}>
-                    <strong>Reason:</strong> {selectedRenewalRequest.reason}
-                  </div>
+                  })
                 )}
               </div>
-
-              <div style={{ marginBottom: 14 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Approved Additional User Slots *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={approvedSlotsInput}
-                  onChange={(e) => setApprovedSlotsInput(Math.max(1, parseInt(e.target.value) || 1))}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, boxSizing: 'border-box' }}
-                />
-                <div style={{ fontSize: '11.5px', color: '#059669', fontWeight: 600, marginTop: 4 }}>
-                  New Limit will become: {(selectedRenewalRequest.currentLimit || company.userLimit || 5) + Number(approvedSlotsInput)} users
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 18 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Super Admin Approval Notes
-                </label>
-                <textarea
-                  rows={2}
-                  value={approvalNotesInput}
-                  onChange={(e) => setApprovalNotesInput(e.target.value)}
-                  placeholder="Notes or approval terms..."
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsApproveRenewalModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isProcessingRenewalAction}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: '#059669',
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isProcessingRenewalAction ? 'Approving...' : 'Confirm Approval & Increase Limit'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── REJECT RENEWAL MODAL ── */}
-      {isRejectRenewalModalOpen && selectedRenewalRequest && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '16px'
-        }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '460px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <XCircle size={22} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Reject Renewal Request
-                  </h3>
-                  <div style={{ fontSize: '12px', color: '#64748b' }}>
-                    {company.companyName || company.name}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsRejectRenewalModalOpen(false)}
-                style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={18} />
-              </button>
             </div>
 
-            <form onSubmit={handleRejectRenewal}>
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Rejection Reason / Notes for Company Admin *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={rejectionNotesInput}
-                  onChange={(e) => setRejectionNotesInput(e.target.value)}
-                  placeholder="Explain why this request is being declined..."
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
-                />
-                <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: 4 }}>
-                  The existing user limit will remain unchanged.
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsRejectRenewalModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isProcessingRenewalAction}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: '#dc2626',
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isProcessingRenewalAction ? 'Rejecting...' : 'Confirm Rejection'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── REQUEST RENEWAL MODAL (COMPANY ADMIN) ── */}
-      {isRequestRenewalModalOpen && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '16px'
-        }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <RefreshCw size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Request Additional User Slots
-                  </h3>
-                  <div style={{ fontSize: '12px', color: '#64748b' }}>
-                    Submit capacity expansion request to Super Admin
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsRequestRenewalModalOpen(false)}
-                style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={18} />
-              </button>
+            {/* User-wise Validity Date */}
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
+              </label>
+              <input
+                type="date"
+                value={userFormData.validUntil || ''}
+                onChange={(e) => setUserFormData({ ...userFormData, validUntil: e.target.value })}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+              <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
+                If set, this user's login access will be blocked after this date, even if company subscription is active.
+              </span>
             </div>
-
-            <form onSubmit={handleSubmitRenewalRequest}>
-              <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
-                  <span style={{ color: '#64748b' }}>Current User Limit:</span>
-                  <span style={{ fontWeight: 700, color: '#0f172a' }}>{company.userLimit || 5} users</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px' }}>
-                  <span style={{ color: '#64748b' }}>Active Users Created:</span>
-                  <span style={{ fontWeight: 700, color: company.isLimitExhausted ? '#e11d48' : '#059669' }}>
-                    {company.activeUsersCount || company.userCount || 0} users
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Additional User Slots Needed *
-                </label>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                  {[5, 10, 15, 20].map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => setRenewalSlotsInput(num)}
-                      style={{
-                        flex: 1,
-                        padding: '6px 0',
-                        borderRadius: 6,
-                        border: Number(renewalSlotsInput) === num ? `2px solid ${BRAND}` : '1px solid #cbd5e1',
-                        backgroundColor: Number(renewalSlotsInput) === num ? `${BRAND}12` : '#ffffff',
-                        color: Number(renewalSlotsInput) === num ? BRAND : '#334155',
-                        fontWeight: 700,
-                        fontSize: '12.5px',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      +{num}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={renewalSlotsInput}
-                  onChange={(e) => setRenewalSlotsInput(Math.max(1, parseInt(e.target.value) || 1))}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, boxSizing: 'border-box' }}
-                />
-                <div style={{ fontSize: '11.5px', color: '#059669', fontWeight: 600, marginTop: 4 }}>
-                  Proposed New Limit: {(company.userLimit || 5) + Number(renewalSlotsInput || 0)} users
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 18 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Reason / Business Need *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={renewalReasonInput}
-                  onChange={(e) => setRenewalReasonInput(e.target.value)}
-                  placeholder="e.g., Hiring 5 new team members for customer support division"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsRequestRenewalModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingRenewalRequest}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: BRAND,
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isSubmittingRenewalRequest ? 'Submitting...' : 'Submit Request'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
 
-      {/* ── ADJUST USER LIMIT MODAL (SUPER ADMIN) ── */}
-      {isAdjustLimitModalOpen && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '16px'
-        }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '440px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Users size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Adjust User Limit
-                  </h3>
-                  <div style={{ fontSize: '12px', color: '#64748b' }}>
-                    {company.name} ({company.companyCode || ''})
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAdjustLimitModalOpen(false)}
-                style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleAdjustLimitSubmit}>
-              <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
-                  <span style={{ color: '#64748b' }}>Current Limit:</span>
-                  <span style={{ fontWeight: 700, color: '#0f172a' }}>{company.userLimit || 5} slots</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px' }}>
-                  <span style={{ color: '#64748b' }}>Currently Assigned:</span>
-                  <span style={{ fontWeight: 700, color: company.isLimitExhausted ? '#e11d48' : '#059669' }}>
-                    {company.activeUsersCount || company.userCount || users.length || 0} users
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
-                  Set New Capacity (User Slots) *
-                </label>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                  {[5, 10, 20, 50].map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setNewLimitInput(val)}
-                      style={{
-                        flex: 1,
-                        padding: '6px 0',
-                        borderRadius: 6,
-                        border: Number(newLimitInput) === val ? `2px solid ${BRAND}` : '1px solid #cbd5e1',
-                        backgroundColor: Number(newLimitInput) === val ? `${BRAND}12` : '#ffffff',
-                        color: Number(newLimitInput) === val ? BRAND : '#334155',
-                        fontWeight: 700,
-                        fontSize: '12.5px',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {val}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={newLimitInput}
-                  onChange={(e) => setNewLimitInput(Math.max(1, parseInt(e.target.value) || 1))}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '15px', fontWeight: 700, boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsAdjustLimitModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isAdjustingLimit}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: BRAND,
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isAdjustingLimit ? 'Updating...' : 'Save New Limit'}
-                </button>
-              </div>
-            </form>
+          {/* Sticky Modal Footer */}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 24px', borderTop: '1px solid #f1f5f9', backgroundColor: '#ffffff' }}>
+            <button
+              type="button"
+              onClick={() => setIsAddUserModalOpen(false)}
+              disabled={isSubmitting}
+              style={{ padding: '8px 18px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              style={{ padding: '8px 22px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 4px rgba(46, 111, 160, 0.25)' }}
+            >
+              {isSubmitting ? 'Creating User…' : 'Create Company User'}
+            </button>
           </div>
-        </div>
-      )}
-
-      {/* ── EDIT COMPANY PROFILE MODAL ── */}
-      {isEditCompanyModalOpen && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '16px'
-        }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Building2 size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Edit Company Profile
-                  </h3>
-                  <div style={{ fontSize: '12px', color: '#64748b' }}>
-                    Update contact details & location
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsEditCompanyModalOpen(false)}
-                style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleUpdateCompanySubmit}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                    Company Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editCompanyForm.name}
-                    onChange={(e) => setEditCompanyForm({ ...editCompanyForm, name: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                    Mobile Number
-                  </label>
-                  <input
-                    type="text"
-                    value={editCompanyForm.mobile}
-                    onChange={(e) => setEditCompanyForm({ ...editCompanyForm, mobile: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                    Address Line
-                  </label>
-                  <input
-                    type="text"
-                    value={editCompanyForm.addressLine1}
-                    onChange={(e) => setEditCompanyForm({ ...editCompanyForm, addressLine1: e.target.value })}
-                    placeholder="Street, Building, Area"
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      City
-                    </label>
-                    <input
-                      type="text"
-                      value={editCompanyForm.city}
-                      onChange={(e) => setEditCompanyForm({ ...editCompanyForm, city: e.target.value })}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      State
-                    </label>
-                    <input
-                      type="text"
-                      value={editCompanyForm.state}
-                      onChange={(e) => setEditCompanyForm({ ...editCompanyForm, state: e.target.value })}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      Postal Code
-                    </label>
-                    <input
-                      type="text"
-                      value={editCompanyForm.postalCode}
-                      onChange={(e) => setEditCompanyForm({ ...editCompanyForm, postalCode: e.target.value })}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
-                      Country
-                    </label>
-                    <input
-                      type="text"
-                      value={editCompanyForm.country}
-                      onChange={(e) => setEditCompanyForm({ ...editCompanyForm, country: e.target.value })}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-                <button
-                  type="button"
-                  onClick={() => setIsEditCompanyModalOpen(false)}
-                  style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingCompany}
-                  style={{
-                    padding: '8px 20px',
-                    borderRadius: 8,
-                    border: 'none',
-                    backgroundColor: BRAND,
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isUpdatingCompany ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+        </form>
+      </div>
     </div>
+  )
+}
+
+{/* ── MODAL: EDIT COMPANY USER ── */ }
+{
+  isEditUserModalOpen && editingUser && (
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid #f1f5f9', paddingBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 36, height: 36, borderRadius: 8, backgroundColor: `${BRAND}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: BRAND }}>
+              <Edit3 size={18} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Edit Company User</h3>
+              <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>Workspace: {company?.name}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsEditUserModalOpen(false);
+              setEditingUser(null);
+            }}
+            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <form onSubmit={handleEditUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {formError && (
+            <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+              {formError}
+            </div>
+          )}
+
+          {/* Full Name */}
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Full Name *</label>
+            <input
+              type="text"
+              required
+              value={editUserFormData.name}
+              onChange={(e) => setEditUserFormData({ ...editUserFormData, name: e.target.value })}
+              placeholder="e.g., Rajesh Kumar"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+            />
+          </div>
+
+          {/* Email & Mobile */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Email Address *</label>
+              <input
+                type="email"
+                required
+                value={editUserFormData.email}
+                onChange={(e) => setEditUserFormData({ ...editUserFormData, email: e.target.value })}
+                placeholder="user@company.com"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+              />
+            </div>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 0 }}>Mobile Number</label>
+                {editUserFormData.mobile && (
+                  <span style={{ fontSize: '11px', color: editUserFormData.mobile.length !== 10 ? '#ef4444' : '#64748b' }}>
+                    {editUserFormData.mobile.length}/10 digits
+                  </span>
+                )}
+              </div>
+              <input
+                type="tel"
+                maxLength={10}
+                value={editUserFormData.mobile}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                  setEditUserFormData({ ...editUserFormData, mobile: val });
+                }}
+                placeholder="e.g., 9876543210"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${editUserFormData.mobile && editUserFormData.mobile.length !== 10 ? '#fca5a5' : '#cbd5e1'}`, fontSize: '14px', boxSizing: 'border-box' }}
+              />
+            </div>
+          </div>
+
+          {/* Role & Status */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Role in Company *</label>
+              <select
+                value={editUserFormData.role}
+                onChange={(e) => setEditUserFormData({ ...editUserFormData, role: e.target.value })}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+              >
+                {(editingUser?.role === 'owner' || editingUser?.isCompanyOwner || isSuperAdmin) && (
+                  <option value="owner">Company Owner</option>
+                )}
+                <option value="employee">Employee / Doer</option>
+                <option value="manager">Manager / Team Leader</option>
+                <option value="admin">Company Administrator</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Account Status</label>
+              <select
+                value={editUserFormData.isActive ? 'active' : 'inactive'}
+                onChange={(e) => setEditUserFormData({ ...editUserFormData, isActive: e.target.value === 'active' })}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#fff', boxSizing: 'border-box' }}
+              >
+                <option value="active">Active (Can log in)</option>
+                <option value="inactive">Inactive (Access blocked)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* HOD Designation Card */}
+          <label style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+            padding: '11px 14px',
+            borderRadius: 10,
+            backgroundColor: editUserFormData.isHod ? '#fef3c7' : '#f8fafc',
+            border: `1.5px solid ${editUserFormData.isHod ? '#f59e0b' : '#e2e8f0'}`,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease'
+          }}>
+            <input
+              type="checkbox"
+              checked={Boolean(editUserFormData.isHod)}
+              onChange={(e) => setEditUserFormData({ ...editUserFormData, isHod: e.target.checked })}
+              style={{ marginTop: 2, accentColor: '#d97706', width: 16, height: 16 }}
+            />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '13px', color: editUserFormData.isHod ? '#92400e' : '#334155' }}>
+                Designate as Department Head (HOD) ★
+              </div>
+              <div style={{ fontSize: '11.5px', color: editUserFormData.isHod ? '#b45309' : '#64748b', marginTop: 2 }}>
+                Enable this to give this user HOD privileges to lead and manage department tasks and team members.
+              </div>
+            </div>
+          </label>
+
+          {/* Department Selection (Many-to-Many) */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: '#475569' }}>
+                Assigned Departments ({editUserFormData.departmentIds?.length || 0})
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: departments.map(d => d._id) })}
+                  style={{ background: 'none', border: 'none', color: BRAND, fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                >
+                  Select All
+                </button>
+                <span style={{ color: '#cbd5e1' }}>|</span>
+                <button
+                  type="button"
+                  onClick={() => setEditUserFormData({ ...editUserFormData, departmentIds: [] })}
+                  style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div style={{ maxHeight: '130px', overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px', display: 'flex', flexDirection: 'column', gap: 4, backgroundColor: '#f8fafc' }}>
+              {departments.length === 0 ? (
+                <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+                  No departments created yet for this company.
+                </div>
+              ) : (
+                departments.map((dept) => {
+                  const isChecked = (editUserFormData.departmentIds || []).includes(dept._id);
+                  return (
+                    <label
+                      key={dept._id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderRadius: 6,
+                        backgroundColor: isChecked ? '#eff6ff' : '#ffffff',
+                        border: `1px solid ${isChecked ? '#bfdbfe' : '#f1f5f9'}`,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          const cur = editUserFormData.departmentIds || [];
+                          if (e.target.checked) {
+                            setEditUserFormData({ ...editUserFormData, departmentIds: [...cur, dept._id] });
+                          } else {
+                            setEditUserFormData({ ...editUserFormData, departmentIds: cur.filter(id => id !== dept._id) });
+                          }
+                        }}
+                        style={{ accentColor: BRAND, cursor: 'pointer' }}
+                      />
+                      <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>
+                        {dept.departmentName || dept.name}
+                      </span>
+                      {dept.departmentCode && (
+                        <span style={{ fontSize: '10.5px', color: '#64748b', backgroundColor: '#f1f5f9', padding: '1px 5px', borderRadius: 4, marginLeft: 'auto' }}>
+                          {dept.departmentCode}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* User-wise Validity Date */}
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+              User Account Validity (Valid Until) <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Optional)</span>
+            </label>
+            <input
+              type="date"
+              value={editUserFormData.validUntil || ''}
+              onChange={(e) => setEditUserFormData({ ...editUserFormData, validUntil: e.target.value })}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+            />
+            <span style={{ fontSize: '11px', color: '#64748b', marginTop: 3, display: 'block' }}>
+              If set, this specific user will be blocked after this date.
+            </span>
+          </div>
+
+          {/* Change Password (Optional) */}
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+              Reset Password <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 400 }}>(Leave blank to keep existing password)</span>
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showEditUserPassword ? 'text' : 'password'}
+                value={editUserFormData.password}
+                onChange={(e) => setEditUserFormData({ ...editUserFormData, password: e.target.value })}
+                placeholder="Enter new password (optional)"
+                style={{ width: '100%', padding: '9px 36px 9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowEditUserPassword(!showEditUserPassword)}
+                style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+              >
+                {showEditUserPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          {/* Permissions Checklist */}
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 6 }}>
+              Module Permissions
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+              {[
+                { key: 'view_task', label: 'View Tasks' },
+                { key: 'create_task', label: 'Create Tasks' },
+                { key: 'edit_task', label: 'Edit Tasks' },
+                { key: 'change_status', label: 'Change Status' },
+                { key: 'complete_task', label: 'Complete Tasks' },
+                { key: 'cancel_task', label: 'Cancel Tasks' },
+                { key: 'view_doer_score', label: 'View Doer Scores' },
+                { key: 'view_task_reports', label: 'View Reports' },
+              ].map((p) => {
+                const isChecked = (editUserFormData.permissions || []).includes(p.key);
+                return (
+                  <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12px', color: '#334155', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) => {
+                        const cur = editUserFormData.permissions || [];
+                        if (e.target.checked) {
+                          setEditUserFormData({ ...editUserFormData, permissions: [...cur, p.key] });
+                        } else {
+                          setEditUserFormData({ ...editUserFormData, permissions: cur.filter(k => k !== p.key) });
+                        }
+                      }}
+                    />
+                    <span>{p.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12, borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditUserModalOpen(false);
+                setEditingUser(null);
+              }}
+              disabled={isSubmitting}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: BRAND, color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer', boxShadow: '0 2px 6px rgba(46,111,160,0.25)' }}
+            >
+              {isSubmitting ? 'Saving Changes...' : 'Save User Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── MODAL: DELETE USER CONFIRMATION ── */ }
+{
+  isDeleteUserModalOpen && userToDelete && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 99999,
+      padding: '20px'
+    }}>
+      <div style={{
+        backgroundColor: '#ffffff',
+        borderRadius: 16,
+        width: '100%',
+        maxWidth: 430,
+        padding: 24,
+        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
+        border: '1px solid #f1f5f9'
+      }}>
+        <div style={{
+          width: 48,
+          height: 48,
+          borderRadius: '50%',
+          backgroundColor: '#fee2e2',
+          color: '#dc2626',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          margin: '0 auto 16px'
+        }}>
+          <Trash2 size={24} />
+        </div>
+
+        <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', textAlign: 'center', margin: 0 }}>
+          Delete Company User?
+        </h3>
+        <p style={{ fontSize: 13, color: '#64748b', textAlign: 'center', margin: '10px 0 20px', lineHeight: 1.5 }}>
+          Are you sure you want to permanently delete <strong>{userToDelete.name}</strong> ({userToDelete.email})?
+          <br />
+          <span style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, display: 'inline-block' }}>
+            This user's account will be removed and 1 capacity slot will be freed up for this company.
+          </span>
+        </p>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            onClick={() => {
+              setIsDeleteUserModalOpen(false);
+              setUserToDelete(null);
+            }}
+            disabled={isDeletingUser}
+            style={{
+              flex: 1,
+              padding: '9px 16px',
+              borderRadius: 8,
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              color: '#475569',
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmDeleteUser}
+            disabled={isDeletingUser}
+            style={{
+              flex: 1,
+              padding: '9px 16px',
+              borderRadius: 8,
+              border: 'none',
+              backgroundColor: '#dc2626',
+              color: '#ffffff',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: isDeletingUser ? 'not-allowed' : 'pointer',
+              boxShadow: '0 2px 6px rgba(220, 38, 38, 0.3)'
+            }}
+          >
+            {isDeletingUser ? 'Deleting...' : 'Delete User'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+{/* ── MODAL: RENEW COMPANY SUBSCRIPTION ── */ }
+{
+  isRenewModalOpen && (
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>Renew Company Validity</h3>
+          <button type="button" onClick={() => setIsRenewModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+            <X size={20} />
+          </button>
+        </div>
+
+        <form onSubmit={handleRenewSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {formError && (
+            <div style={{ padding: '10px 14px', borderRadius: 8, backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#b91c1c', fontSize: '13px' }}>
+              {formError}
+            </div>
+          )}
+
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>New Expiration Date (Inclusive) *</label>
+            <input
+              type="date"
+              required
+              value={renewalEndDate}
+              onChange={(e) => setRenewalEndDate(e.target.value)}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Renewal Notes</label>
+            <textarea
+              rows={2}
+              value={renewalNotes}
+              onChange={(e) => setRenewalNotes(e.target.value)}
+              placeholder="e.g., Renewal fee received"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+            <button
+              type="button"
+              onClick={() => setIsRenewModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontWeight: 600, fontSize: '13px', cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              style={{ padding: '8px 20px', borderRadius: 8, border: 'none', backgroundColor: '#d97706', color: '#ffffff', fontWeight: 600, fontSize: '13px', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
+            >
+              {isSubmitting ? 'Renewing...' : 'Confirm Renewal'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── APPROVE RENEWAL MODAL ── */ }
+{
+  isApproveRenewalModalOpen && selectedRenewalRequest && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 9999,
+      padding: '16px'
+    }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <CheckCircle2 size={22} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Approve Renewal Request
+              </h3>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                {company.companyName || company.name}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsApproveRenewalModalOpen(false)}
+            style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleApproveRenewal}>
+          <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
+              <span style={{ color: '#64748b' }}>Current User Limit:</span>
+              <span style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRenewalRequest.currentLimit || company.userLimit || 5} users</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
+              <span style={{ color: '#64748b' }}>Requested Slots:</span>
+              <span style={{ fontWeight: 700, color: '#059669' }}>+{selectedRenewalRequest.requestedSlots || 0} users</span>
+            </div>
+            {selectedRenewalRequest.reason && (
+              <div style={{ fontSize: '12px', color: '#475569', marginTop: 8, borderTop: '1px dashed #cbd5e1', paddingTop: 6 }}>
+                <strong>Reason:</strong> {selectedRenewalRequest.reason}
+              </div>
+            )}
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Approved Additional User Slots *
+            </label>
+            <input
+              type="number"
+              min="1"
+              required
+              value={approvedSlotsInput}
+              onChange={(e) => setApprovedSlotsInput(Math.max(1, parseInt(e.target.value) || 1))}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, boxSizing: 'border-box' }}
+            />
+            <div style={{ fontSize: '11.5px', color: '#059669', fontWeight: 600, marginTop: 4 }}>
+              New Limit will become: {(selectedRenewalRequest.currentLimit || company.userLimit || 5) + Number(approvedSlotsInput)} users
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 18 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Super Admin Approval Notes
+            </label>
+            <textarea
+              rows={2}
+              value={approvalNotesInput}
+              onChange={(e) => setApprovalNotesInput(e.target.value)}
+              placeholder="Notes or approval terms..."
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setIsApproveRenewalModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isProcessingRenewalAction}
+              style={{
+                padding: '8px 20px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: '#059669',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {isProcessingRenewalAction ? 'Approving...' : 'Confirm Approval & Increase Limit'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── REJECT RENEWAL MODAL ── */ }
+{
+  isRejectRenewalModalOpen && selectedRenewalRequest && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 9999,
+      padding: '16px'
+    }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '460px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <XCircle size={22} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Reject Renewal Request
+              </h3>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                {company.companyName || company.name}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsRejectRenewalModalOpen(false)}
+            style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleRejectRenewal}>
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Rejection Reason / Notes for Company Admin *
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={rejectionNotesInput}
+              onChange={(e) => setRejectionNotesInput(e.target.value)}
+              placeholder="Explain why this request is being declined..."
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
+            />
+            <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: 4 }}>
+              The existing user limit will remain unchanged.
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setIsRejectRenewalModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isProcessingRenewalAction}
+              style={{
+                padding: '8px 20px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: '#dc2626',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {isProcessingRenewalAction ? 'Rejecting...' : 'Confirm Rejection'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── REQUEST RENEWAL MODAL (COMPANY ADMIN) ── */ }
+{
+  isRequestRenewalModalOpen && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 9999,
+      padding: '16px'
+    }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '480px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <RefreshCw size={20} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Request Additional User Slots
+              </h3>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                Submit capacity expansion request to Super Admin
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsRequestRenewalModalOpen(false)}
+            style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmitRenewalRequest}>
+          <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
+              <span style={{ color: '#64748b' }}>Current User Limit:</span>
+              <span style={{ fontWeight: 700, color: '#0f172a' }}>{company.userLimit || 5} users</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px' }}>
+              <span style={{ color: '#64748b' }}>Active Users Created:</span>
+              <span style={{ fontWeight: 700, color: company.isLimitExhausted ? '#e11d48' : '#059669' }}>
+                {company.activeUsersCount || company.userCount || 0} users
+              </span>
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Additional User Slots Needed *
+            </label>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              {[5, 10, 15, 20].map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => setRenewalSlotsInput(num)}
+                  style={{
+                    flex: 1,
+                    padding: '6px 0',
+                    borderRadius: 6,
+                    border: Number(renewalSlotsInput) === num ? `2px solid ${BRAND}` : '1px solid #cbd5e1',
+                    backgroundColor: Number(renewalSlotsInput) === num ? `${BRAND}12` : '#ffffff',
+                    color: Number(renewalSlotsInput) === num ? BRAND : '#334155',
+                    fontWeight: 700,
+                    fontSize: '12.5px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  +{num}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min="1"
+              required
+              value={renewalSlotsInput}
+              onChange={(e) => setRenewalSlotsInput(Math.max(1, parseInt(e.target.value) || 1))}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', fontWeight: 700, boxSizing: 'border-box' }}
+            />
+            <div style={{ fontSize: '11.5px', color: '#059669', fontWeight: 600, marginTop: 4 }}>
+              Proposed New Limit: {(company.userLimit || 5) + Number(renewalSlotsInput || 0)} users
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 18 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Reason / Business Need *
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={renewalReasonInput}
+              onChange={(e) => setRenewalReasonInput(e.target.value)}
+              placeholder="e.g., Hiring 5 new team members for customer support division"
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setIsRequestRenewalModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmittingRenewalRequest}
+              style={{
+                padding: '8px 20px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: BRAND,
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {isSubmittingRenewalRequest ? 'Submitting...' : 'Submit Request'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── ADJUST USER LIMIT MODAL (SUPER ADMIN) ── */ }
+{
+  isAdjustLimitModalOpen && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 9999,
+      padding: '16px'
+    }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '440px', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Users size={20} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Adjust User Limit
+              </h3>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                {company.name} ({company.companyCode || ''})
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsAdjustLimitModalOpen(false)}
+            style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleAdjustLimitSubmit}>
+          <div style={{ backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: 4 }}>
+              <span style={{ color: '#64748b' }}>Current Limit:</span>
+              <span style={{ fontWeight: 700, color: '#0f172a' }}>{company.userLimit || 5} slots</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px' }}>
+              <span style={{ color: '#64748b' }}>Currently Assigned:</span>
+              <span style={{ fontWeight: 700, color: company.isLimitExhausted ? '#e11d48' : '#059669' }}>
+                {company.activeUsersCount || company.userCount || users.length || 0} users
+              </span>
+            </div>
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: 6 }}>
+              Set New Capacity (User Slots) *
+            </label>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              {[5, 10, 20, 50].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setNewLimitInput(val)}
+                  style={{
+                    flex: 1,
+                    padding: '6px 0',
+                    borderRadius: 6,
+                    border: Number(newLimitInput) === val ? `2px solid ${BRAND}` : '1px solid #cbd5e1',
+                    backgroundColor: Number(newLimitInput) === val ? `${BRAND}12` : '#ffffff',
+                    color: Number(newLimitInput) === val ? BRAND : '#334155',
+                    fontWeight: 700,
+                    fontSize: '12.5px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {val}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min="1"
+              required
+              value={newLimitInput}
+              onChange={(e) => setNewLimitInput(Math.max(1, parseInt(e.target.value) || 1))}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '15px', fontWeight: 700, boxSizing: 'border-box' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setIsAdjustLimitModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isAdjustingLimit}
+              style={{
+                padding: '8px 20px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: BRAND,
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {isAdjustingLimit ? 'Updating...' : 'Save New Limit'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* ── EDIT COMPANY PROFILE MODAL ── */ }
+{
+  isEditCompanyModalOpen && (
+    <div style={{
+      position: 'fixed',
+      inset: 0,
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 9999,
+      padding: '16px'
+    }}>
+      <div style={{ backgroundColor: '#ffffff', borderRadius: 16, width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: 24, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: `${BRAND}18`, color: BRAND, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Building2 size={20} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Edit Company Profile
+              </h3>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                Update contact details & location
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsEditCompanyModalOpen(false)}
+            style={{ border: 'none', backgroundColor: 'transparent', cursor: 'pointer', color: '#94a3b8' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleUpdateCompanySubmit}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                Company Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={editCompanyForm.name}
+                onChange={(e) => setEditCompanyForm({ ...editCompanyForm, name: e.target.value })}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                Mobile Number
+              </label>
+              <input
+                type="text"
+                value={editCompanyForm.mobile}
+                onChange={(e) => setEditCompanyForm({ ...editCompanyForm, mobile: e.target.value })}
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                Address Line
+              </label>
+              <input
+                type="text"
+                value={editCompanyForm.addressLine1}
+                onChange={(e) => setEditCompanyForm({ ...editCompanyForm, addressLine1: e.target.value })}
+                placeholder="Street, Building, Area"
+                style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                  City
+                </label>
+                <input
+                  type="text"
+                  value={editCompanyForm.city}
+                  onChange={(e) => setEditCompanyForm({ ...editCompanyForm, city: e.target.value })}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                  State
+                </label>
+                <input
+                  type="text"
+                  value={editCompanyForm.state}
+                  onChange={(e) => setEditCompanyForm({ ...editCompanyForm, state: e.target.value })}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                  Postal Code
+                </label>
+                <input
+                  type="text"
+                  value={editCompanyForm.postalCode}
+                  onChange={(e) => setEditCompanyForm({ ...editCompanyForm, postalCode: e.target.value })}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: 4 }}>
+                  Country
+                </label>
+                <input
+                  type="text"
+                  value={editCompanyForm.country}
+                  onChange={(e) => setEditCompanyForm({ ...editCompanyForm, country: e.target.value })}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+            <button
+              type="button"
+              onClick={() => setIsEditCompanyModalOpen(false)}
+              style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isUpdatingCompany}
+              style={{
+                padding: '8px 20px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: BRAND,
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {isUpdatingCompany ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+    </div >
   );
 };
 

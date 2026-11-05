@@ -339,7 +339,7 @@ export const CreateTask = () => {
   }, [assignableUsers, doerId, currentUser]);
 
   // Step 3: Proof Rule (No pre-fill)
-  const [attachmentRule, setAttRule] = useState('');
+  const [attachmentRule, setAttRule] = useState('optional'); // Default to 'No' (optional)
 
   // Step 4: Repeat & Recurrence (No pre-fill)
   const [frequency, setFrequency] = useState('');

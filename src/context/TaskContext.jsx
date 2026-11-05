@@ -1346,6 +1346,7 @@ export function TaskProvider({ children }) {
           dueTime: newDueTime || t.dueTime,
           isRevised: true,
           revisedDate: newDueDate || t.revisedDate || t.dueDate,
+          latestRevisionAt: nowIso,
           revisionCount: newCount,
           revisionReason: reason,
           latestRevisionReason: reason,
@@ -1385,6 +1386,7 @@ export function TaskProvider({ children }) {
           dueTime: newDueTime || undefined,
           isRevised: true,
           revisedDate: isoDueDate,
+          latestRevisionAt: nowIso,
           revisionCount: newCount,
           revisionReason: reason,
           revisions: updatedRevs
@@ -1402,30 +1404,48 @@ export function TaskProvider({ children }) {
   const deleteTask = async (taskId) => {
     // taskId might be a raw task object or a string ID — normalize it
     const resolvedId = typeof taskId === 'object' && taskId !== null
-      ? (taskId.id || taskId._id)
+      ? (taskId._id || taskId.backendId || taskId.id || taskId.code)
       : taskId;
 
-    // 1. Optimistic local remove
-    setTasks((prev) => prev.filter((t) => t.id !== resolvedId && t.code !== resolvedId && t._id !== resolvedId));
-    addToast('Task deleted successfully.', 'info');
+    const backendId = (typeof taskId === 'object' && taskId !== null && (taskId._id || taskId.backendId))
+      ? (taskId._id || taskId.backendId)
+      : getBackendTaskId(resolvedId);
+
+    // 1. Optimistic local remove with rollback backup
+    let prevTasksBackup;
+    setTasks((prev) => {
+      prevTasksBackup = prev;
+      return prev.filter((t) => t.id !== resolvedId && t.code !== resolvedId && t._id !== resolvedId && (backendId ? t._id !== backendId : true));
+    });
 
     // 2. Call backend if we have a valid MongoDB ID
-    const backendId = getBackendTaskId(resolvedId);
     if (!backendId) {
       console.warn('No backend ID found for delete, skipping API call:', resolvedId);
+      addToast('Task removed from local view.', 'info');
       return;
     }
 
     const token = await ensureAuthToken();
     if (!token) {
       console.warn('No auth token available for task delete');
+      addToast('Authentication session required to delete task.', 'error');
+      if (prevTasksBackup) setTasks(prevTasksBackup);
       return;
     }
 
     try {
-      await taskApi.deleteTask(backendId);
+      const res = await taskApi.deleteTask(backendId);
+      if (res?.success) {
+        addToast('Task deleted successfully from database.', 'success');
+      } else {
+        throw new Error(res?.message || 'Failed to delete task');
+      }
     } catch (err) {
-      console.warn('Could not delete task on backend:', err.message);
+      console.error('Could not delete task on backend:', err.message);
+      addToast('Delete failed: ' + (err.message || 'Permission denied'), 'error');
+      // Revert optimistic removal on error
+      if (prevTasksBackup) setTasks(prevTasksBackup);
+      throw err;
     }
   };
 

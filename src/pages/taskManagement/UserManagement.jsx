@@ -687,8 +687,16 @@ export const UserManagement = () => {
       setFormError('Please enter a valid email address');
       return;
     }
+    if (formData.mobile && formData.mobile.replace(/\D/g, '').length !== 10) {
+      setFormError('Mobile number must be exactly 10 digits');
+      return;
+    }
     if (!formData.password || formData.password.length < 6) {
       setFormError('Password must be at least 6 characters long');
+      return;
+    }
+    if (formData.mobile && formData.mobile.replace(/\D/g, '').length !== 10) {
+      setFormError('Mobile number must be exactly 10 digits');
       return;
     }
 
@@ -760,6 +768,10 @@ export const UserManagement = () => {
     }
     if (!formData.email.trim()) {
       setFormError('Please enter a valid email address');
+      return;
+    }
+    if (formData.mobile && formData.mobile.replace(/\D/g, '').length !== 10) {
+      setFormError('Mobile number must be exactly 10 digits');
       return;
     }
 
@@ -2745,13 +2757,24 @@ export const UserManagement = () => {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 4 }}>Mobile Number (Optional)</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 0 }}>Mobile Number (Optional)</label>
+                    {formData.mobile && (
+                      <span style={{ fontSize: '11px', color: formData.mobile.length !== 10 ? '#ef4444' : '#64748b' }}>
+                        {formData.mobile.length}/10 digits
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="tel"
+                    maxLength={10}
                     value={formData.mobile}
-                    onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                      setFormData({ ...formData, mobile: val });
+                    }}
                     placeholder="e.g., 9876543210"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${formData.mobile && formData.mobile.length !== 10 ? '#fca5a5' : '#cbd5e1'}`, fontSize: '14px', boxSizing: 'border-box' }}
                   />
                 </div>
 

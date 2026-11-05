@@ -1,28 +1,45 @@
 const nodemailer = require('nodemailer');
+const path = require('path');
+const dotenv = require('dotenv');
 
 /**
  * Creates and caches the nodemailer transporter if SMTP credentials are provided
  */
 let transporter = null;
+let lastOtpConfigKey = null;
 
 const getTransporter = () => {
-  if (transporter) return transporter;
+  try {
+    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
+  } catch (e) {}
 
-  const host = process.env.SMTP_HOST;
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
+  const host = process.env.SMTP_HOST || 'smtp.zoho.in';
+  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465;
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
 
+  const configKey = `${host}:${port}:${user}:${pass}`;
+  if (transporter && lastOtpConfigKey === configKey) {
+    return transporter;
+  }
+
   if (host && user && pass) {
-    transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465, // true for 465, false for other ports
-      auth: {
-        user,
-        pass,
-      },
-    });
+    const isGmail = (host && host.includes('gmail')) || (user && user.includes('@gmail.com'));
+    const transportConfig = isGmail
+      ? {
+          service: 'gmail',
+          auth: { user, pass },
+        }
+      : {
+          host,
+          port,
+          secure: port === 465, // true for 465, false for other ports
+          auth: { user, pass },
+          tls: { rejectUnauthorized: false },
+        };
+
+    transporter = nodemailer.createTransport(transportConfig);
+    lastOtpConfigKey = configKey;
   }
 
   return transporter;
@@ -36,8 +53,9 @@ const getTransporter = () => {
  * @param {string} params.otp - 6-digit OTP
  */
 const sendOtpEmail = async ({ to, name, otp }) => {
-  const from = process.env.EMAIL_FROM || '"Nexton Support" <noreply@nexton.com>';
-  const subject = `Your Password Reset OTP: ${otp} - Nexton`;
+  const user = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton Support" <${user}>`;
+  const subject = `Your verification code: ${otp} - Nexton`;
 
   console.log(`\n======================================================`);
   console.log(`[OTP Email] Dispatching to: ${to} (User: ${name || 'Valued User'})`);
@@ -81,6 +99,11 @@ const sendOtpEmail = async ({ to, name, otp }) => {
     const info = await client.sendMail({
       from,
       to,
+      replyTo: user,
+      envelope: {
+        from: user,
+        to: Array.isArray(to) ? to : [to],
+      },
       subject,
       text: `Your Nexton password reset OTP is: ${otp}. It is valid for 10 minutes.`,
       html,
