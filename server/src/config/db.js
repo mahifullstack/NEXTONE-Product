@@ -88,14 +88,14 @@ const connectDB = async () => {
   const maskedUri = primaryUri.replace(/:([^:@]{3})[^:@]*@/, ':***@');
   console.log(`[MongoDB] Connecting to database from .env: ${maskedUri}`);
 
+  const isTls = primaryUri.includes('ssl=true') || primaryUri.includes('+srv') || primaryUri.includes('tls=true');
   const options = {
     serverSelectionTimeoutMS: 15000,
     socketTimeoutMS: 45000,
     family: 4,
     maxPoolSize: 10,
     minPoolSize: 1,
-    tls: true,
-    tlsAllowInvalidCertificates: true,
+    ...(isTls ? { tls: true, tlsAllowInvalidCertificates: true } : {}),
   };
 
   isConnecting = (async () => {

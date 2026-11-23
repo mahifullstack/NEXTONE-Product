@@ -76,6 +76,44 @@ const nextDateForWeekday = (name) => {
   return new Date(today.getTime() + diff * 86400000).toISOString().slice(0, 10);
 };
 
+const getDateForNthWeekday = (weekOccurrence, weekdayName, referenceDate = new Date()) => {
+  const idx = WEEKDAYS.indexOf(weekdayName);
+  if (idx === -1) return '';
+
+  const getTargetDateInMonth = (year, month) => {
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const dates = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const cur = new Date(year, month, d);
+      if (cur.getDay() === idx) {
+        dates.push(cur);
+      }
+    }
+
+    const normWeek = (weekOccurrence || '1st').toLowerCase();
+    if (normWeek === '1st' || normWeek === 'week 1') return dates[0];
+    if (normWeek === '2nd' || normWeek === 'week 2') return dates[1] || dates[0];
+    if (normWeek === '3rd') return dates[2] || dates[dates.length - 1];
+    if (normWeek === '4th') return dates[3] || dates[dates.length - 1];
+    if (normWeek === 'last' || normWeek === '5th') return dates[dates.length - 1];
+    return dates[0];
+  };
+
+  const ref = new Date(referenceDate);
+  const nowMidnight = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+
+  let target = getTargetDateInMonth(ref.getFullYear(), ref.getMonth());
+  if (target && target.getTime() < nowMidnight) {
+    target = getTargetDateInMonth(ref.getFullYear(), ref.getMonth() + 1);
+  }
+
+  if (!target) return '';
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, '0');
+  const d = String(target.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 const tomorrow = () => {
   return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 };
@@ -168,7 +206,7 @@ export const CreateTask = () => {
   const role = currentUser?.role || currentUser?.backendRole || 'user';
   const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
   const isCompanyOwner = Boolean(currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || role === 'owner');
-  const isAdmin = isSuperAdmin || isCompanyOwner || role === 'admin' || currentUser?.backendRole === 'admin';
+  const isAdmin = isSuperAdmin || isCompanyOwner || role === 'admin' || role === 'company_admin' || role === 'company admin' || currentUser?.companyRole === 'admin' || currentUser?.companyRole === 'company_admin' || currentUser?.backendRole === 'admin';
   const isHod = currentUser?.isHod === true || role === 'hod';
   const isManager = role === 'manager' || role === 'sales_manager' || isAdmin || isHod;
   const isExec = !isManager;
@@ -553,7 +591,7 @@ export const CreateTask = () => {
       if (scheduleMode === 'date_wise') {
         setDueDate(dateWiseDate || getTodayStr());
       } else {
-        const nd = nextDateForWeekday(dayWiseDay || 'Monday');
+        const nd = getDateForNthWeekday(dayWiseWeek || '1st', dayWiseDay || 'Monday');
         if (nd) setDueDate(nd);
       }
       addToast?.('Monthly frequency selected — task scheduled once each month.', 'info');
@@ -562,7 +600,7 @@ export const CreateTask = () => {
       if (scheduleMode === 'date_wise') {
         setDueDate(dateWiseDate || getTodayStr());
       } else {
-        const nd = nextDateForWeekday(dayWiseDay || 'Monday');
+        const nd = getDateForNthWeekday(dayWiseWeek || '1st', dayWiseDay || 'Monday');
         if (nd) setDueDate(nd);
       }
       addToast?.('Quarterly frequency selected — task scheduled every 3 months.', 'info');
@@ -571,7 +609,7 @@ export const CreateTask = () => {
       if (scheduleMode === 'date_wise') {
         setDueDate(dateWiseDate || getTodayStr());
       } else {
-        const nd = nextDateForWeekday(dayWiseDay || 'Monday');
+        const nd = getDateForNthWeekday(dayWiseWeek || '1st', dayWiseDay || 'Monday');
         if (nd) setDueDate(nd);
       }
       addToast?.('Half-Yearly (6 Months) selected — task scheduled every 6 months.', 'info');
@@ -579,7 +617,7 @@ export const CreateTask = () => {
       if (scheduleMode === 'date_wise') {
         setDueDate(dateWiseDate || getTodayStr());
       } else {
-        const nd = nextDateForWeekday(dayWiseDay || 'Monday');
+        const nd = getDateForNthWeekday(dayWiseWeek || '1st', dayWiseDay || 'Monday');
         if (nd) setDueDate(nd);
       }
       addToast?.('Yearly frequency selected — task scheduled once each year.', 'info');
@@ -1116,7 +1154,7 @@ export const CreateTask = () => {
 
             {/* Other Recurring: Monthly, Quarterly, Half-Yearly, Yearly */}
             {frequency && frequency !== 'One-Time' && frequency !== 'Daily' && frequency !== 'Weekly' && frequency !== 'Fortnightly' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ display: 'inline-flex', background: '#e5e7eb', padding: 2, borderRadius: 6, gap: 2, flexShrink: 0 }}>
                   {[{ id: 'date_wise', label: 'Date' }, { id: 'day_wise', label: 'Day' }].map(m => (
                     <button key={m.id} type="button" onClick={() => {
@@ -1124,7 +1162,7 @@ export const CreateTask = () => {
                       if (m.id === 'date_wise') {
                         setDueDate(dateWiseDate || getTodayStr());
                       } else {
-                        const nd = nextDateForWeekday(dayWiseDay || 'Monday');
+                        const nd = getDateForNthWeekday(dayWiseWeek || '1st', dayWiseDay || 'Monday');
                         if (nd) setDueDate(nd);
                       }
                     }}
@@ -1149,17 +1187,79 @@ export const CreateTask = () => {
                     style={{ flex: 1, height: 40, padding: '0 10px', borderRadius: 7, border: '1px solid #d1d5db', fontSize: 12, fontFamily: FONT, outline: 'none', cursor: 'pointer', background: '#fff', color: '#0f172a', fontWeight: 600, boxSizing: 'border-box' }}
                   />
                 ) : (
-                  <div style={{ display: 'flex', gap: 3, flex: 1 }}>
-                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => {
-                      const full = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][i];
-                      const active = dayWiseDay === full;
-                      return (
-                        <button key={full} type="button" onClick={() => { setDayWiseDay(full); setRunDay(full); }}
-                          style={{ flex: 1, height: 40, padding: 0, borderRadius: 5, fontSize: 10, fontWeight: active ? 700 : 500, cursor: 'pointer', fontFamily: FONT, border: active ? `2px solid ${BRAND}` : '1px solid #d1d5db', background: active ? BRAND : '#fff', color: active ? '#fff' : '#374151', textAlign: 'center' }}>
-                          {d}
-                        </button>
-                      );
-                    })}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minWidth: 260 }}>
+                    {/* Week selection: 1st, 2nd, 3rd, 4th, Last */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                      <span style={{ fontSize: 9.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', minWidth: 32 }}>Week:</span>
+                      {['1st', '2nd', '3rd', '4th', 'Last'].map((wk) => {
+                        const active = (dayWiseWeek || '1st').toLowerCase() === wk.toLowerCase();
+                        return (
+                          <button
+                            key={wk}
+                            type="button"
+                            onClick={() => {
+                              setDayWiseWeek(wk);
+                              const nd = getDateForNthWeekday(wk, dayWiseDay || 'Monday');
+                              if (nd) setDueDate(nd);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 24,
+                              borderRadius: 4,
+                              fontSize: 10,
+                              fontWeight: active ? 700 : 600,
+                              cursor: 'pointer',
+                              fontFamily: FONT,
+                              border: active ? `2px solid ${BRAND}` : '1px solid #d1d5db',
+                              background: active ? BRAND : '#fff',
+                              color: active ? '#fff' : '#475569',
+                              transition: 'all 0.12s',
+                              textAlign: 'center',
+                              padding: 0
+                            }}
+                          >
+                            {wk}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Day selection: Mon - Sun */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                      <span style={{ fontSize: 9.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', minWidth: 32 }}>Day:</span>
+                      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => {
+                        const full = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][i];
+                        const active = dayWiseDay === full;
+                        return (
+                          <button
+                            key={full}
+                            type="button"
+                            onClick={() => {
+                              setDayWiseDay(full);
+                              setRunDay(full);
+                              const nd = getDateForNthWeekday(dayWiseWeek || '1st', full);
+                              if (nd) setDueDate(nd);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 26,
+                              padding: 0,
+                              borderRadius: 4,
+                              fontSize: 9.5,
+                              fontWeight: active ? 700 : 500,
+                              cursor: 'pointer',
+                              fontFamily: FONT,
+                              border: active ? `2px solid ${BRAND}` : '1px solid #d1d5db',
+                              background: active ? BRAND : '#fff',
+                              color: active ? '#fff' : '#374151',
+                              textAlign: 'center'
+                            }}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>

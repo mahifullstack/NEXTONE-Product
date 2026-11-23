@@ -2,6 +2,11 @@ const nodemailer = require('nodemailer');
 const path = require('path');
 const dotenv = require('dotenv');
 
+// Explicitly load server/.env immediately on module require
+try {
+  dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
+} catch (e) {}
+
 let transporter = null;
 let lastTaskMailConfigKey = null;
 
@@ -85,8 +90,9 @@ const getPriorityBadge = (priority = 'medium') => {
  * Dispatch Email with SMTP or console fallback
  */
 const dispatchEmail = async ({ to, cc, subject, html, text, taskTitle }) => {
-  const user = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
-  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"NEXTONE Task Management" <${user}>`;
+  const client = getTransporter();
+  const user = (process.env.SMTP_USER || '').trim();
+  const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || (user ? `"NEXTONE Task Management" <${user}>` : `"NEXTONE Task Management"`);
 
   // Generate plain text counterpart if not provided to pass anti-spam checks
   const textContent = text || (html ? html.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : subject);
@@ -98,8 +104,7 @@ const dispatchEmail = async ({ to, cc, subject, html, text, taskTitle }) => {
   console.log(`[Email Dispatch] Task: ${taskTitle}`);
   console.log(`======================================================\n`);
 
-  const client = getTransporter();
-  if (!client) {
+  if (!client || !user) {
     return {
       sent: false,
       mode: 'development_fallback',

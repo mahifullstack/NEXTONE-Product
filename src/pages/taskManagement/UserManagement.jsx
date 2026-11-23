@@ -66,6 +66,8 @@ export const UserManagement = () => {
       roleName === 'admin' ||
       roleName === 'company_admin' ||
       roleName === 'company admin' ||
+      currentUser?.companyRole === 'admin' ||
+      currentUser?.companyRole === 'company_admin' ||
       currentUser?.backendRole === 'admin'
     )
   );

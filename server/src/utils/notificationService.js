@@ -48,7 +48,22 @@ const createNotification = async ({
         let recipientName = recipient.name;
 
         if (!recipientEmail && mongoose.Types.ObjectId.isValid(recipientId)) {
-          const u = await User.findById(recipientId).select('name email').lean();
+          let u = await User.findById(recipientId).select('name email').lean();
+          if (!u) {
+            const compId = meta?.company || meta?.companyId;
+            if (compId) {
+              try {
+                const Company = require('../models/Company');
+                const { withTenantContext } = require('../config/tenantManager');
+                const comp = await Company.findById(compId).select('mongoDbUri');
+                if (comp?.mongoDbUri) {
+                  u = await withTenantContext(comp.mongoDbUri, async () => {
+                    return await User.findById(recipientId).select('name email').lean();
+                  });
+                }
+              } catch (lookupErr) { }
+            }
+          }
           if (u) {
             recipientEmail = u.email;
             recipientName = u.name;
@@ -553,35 +568,50 @@ const notifyTaskCreated = async (task, creator = null) => {
   const assigneeName = await getUserName(task.assignedTo);
   const formattedDue = task.dueDate ? new Date(task.dueDate).toLocaleDateString() : '';
 
-  const notifications = [];
-
-  if (creatorUser) {
-    const creatorNotif = await createNotification({
-      recipient: creatorUser,
-      sender: null,
-      taskId: task._id,
-      type: 'task_created',
-      title: 'Task Created Successfully',
-      message: `Task "${task.title}" created successfully and assigned to ${assigneeName}${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
-      meta: { priority: task.priority, dueDate: task.dueDate, assignedTo: task.assignedTo },
-    });
-    if (creatorNotif) notifications.push(creatorNotif);
-  }
-
   const creatorId = creatorUser ? (creatorUser._id ? creatorUser._id.toString() : creatorUser.toString()) : '';
   const assigneeId = task.assignedTo ? (task.assignedTo._id ? task.assignedTo._id.toString() : task.assignedTo.toString()) : '';
+  const isSelfAssigned = Boolean(assigneeId && creatorId && assigneeId === creatorId);
 
-  if (assigneeId && assigneeId !== creatorId) {
-    const assigneeNotif = await createNotification({
-      recipient: task.assignedTo,
-      sender: creatorUser,
+  const notifications = [];
+
+  if (isSelfAssigned) {
+    // Single consolidated notification & email alert for self-assigned task
+    const selfNotif = await createNotification({
+      recipient: task.assignedTo || creatorUser,
+      sender: null,
       taskId: task._id,
       type: 'task_assigned',
-      title: 'New Task Assigned',
-      message: `${creatorName} assigned you a new task: "${task.title}"${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
-      meta: { priority: task.priority, dueDate: task.dueDate },
+      title: 'New Task Assigned to You',
+      message: `You created and assigned yourself task: "${task.title}"${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
+      meta: { priority: task.priority, dueDate: task.dueDate, assignedTo: task.assignedTo, company: task.company },
     });
-    if (assigneeNotif) notifications.push(assigneeNotif);
+    if (selfNotif) notifications.push(selfNotif);
+  } else {
+    if (creatorUser) {
+      const creatorNotif = await createNotification({
+        recipient: creatorUser,
+        sender: null,
+        taskId: task._id,
+        type: 'task_created',
+        title: 'Task Created Successfully',
+        message: `Task "${task.title}" created successfully and assigned to ${assigneeName}${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
+        meta: { priority: task.priority, dueDate: task.dueDate, assignedTo: task.assignedTo, company: task.company },
+      });
+      if (creatorNotif) notifications.push(creatorNotif);
+    }
+
+    if (assigneeId) {
+      const assigneeNotif = await createNotification({
+        recipient: task.assignedTo,
+        sender: creatorUser,
+        taskId: task._id,
+        type: 'task_assigned',
+        title: 'New Task Assigned',
+        message: `${creatorName} assigned you a new task: "${task.title}"${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
+        meta: { priority: task.priority, dueDate: task.dueDate, company: task.company },
+      });
+      if (assigneeNotif) notifications.push(assigneeNotif);
+    }
   }
 
   return notifications;

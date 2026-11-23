@@ -63,12 +63,9 @@ const isFrequencyDueToday = (frequencyDoc, today = new Date()) => {
 };
 
 /**
- * Generates tasks for all active recurring tasks and frequency rules that are due
- * Applies holiday and weekly-off checks and shifts due dates accordingly
- * @param {Date} runDate - Target date for the run (defaults to current date)
- * @returns {Promise<{ generatedCount: number, tasks: Array }>}
+ * Generates tasks for all active recurring tasks and frequency rules that are due in a given DB context
  */
-const generateRecurringTasks = async (runDate = new Date()) => {
+const generateRecurringTasksForCurrentContext = async (runDate = new Date(), companyId = null) => {
   const generatedTasks = [];
 
   // 1. Process TaskFrequency rule documents
@@ -97,9 +94,24 @@ const generateRecurringTasks = async (runDate = new Date()) => {
     const attachmentRuleVal = (template.attachmentRule || 'optional').toLowerCase();
     const freqVal = (freq.frequencyType || 'daily').toLowerCase().replace(/-/g, '_');
 
+    // Avoid duplicate task if already generated today for this frequency rule
+    const startOfToday = new Date(runDate.getFullYear(), runDate.getMonth(), runDate.getDate(), 0, 0, 0, 0);
+    const endOfToday = new Date(runDate.getFullYear(), runDate.getMonth(), runDate.getDate(), 23, 59, 59, 999);
+
+    const existingFromFreq = await Task.findOne({
+      title: template.title,
+      assignedTo: template.assignedTo,
+      createdAt: { $gte: startOfToday, $lte: endOfToday },
+    });
+
+    if (existingFromFreq) {
+      continue;
+    }
+
     const newTask = await Task.create({
       title: template.title,
       description: template.description || '',
+      company: freq.company || companyId || null,
       assignedTo: template.assignedTo,
       assignedBy: template.assignedBy,
       dueDate,
@@ -136,9 +148,16 @@ const generateRecurringTasks = async (runDate = new Date()) => {
     const startOfToday = new Date(runDate.getFullYear(), runDate.getMonth(), runDate.getDate(), 0, 0, 0, 0);
     const endOfToday = new Date(runDate.getFullYear(), runDate.getMonth(), runDate.getDate(), 23, 59, 59, 999);
 
+    // If parent task itself was created today, skip generating an extra duplicate today
+    if (parentTask.createdAt && parentTask.createdAt >= startOfToday && parentTask.createdAt <= endOfToday) {
+      continue;
+    }
+
     const existingChild = await Task.findOne({
-      parentTaskId: parentTask._id,
-      createdAt: { $gte: startOfToday, $lte: endOfToday },
+      $or: [
+        { parentTaskId: parentTask._id, createdAt: { $gte: startOfToday, $lte: endOfToday } },
+        { parentTaskId: parentTask._id, dueDate: { $gte: startOfToday, $lte: endOfToday } },
+      ],
     });
 
     if (existingChild) {
@@ -154,6 +173,7 @@ const generateRecurringTasks = async (runDate = new Date()) => {
     const childTask = await Task.create({
       title: parentTask.title,
       description: parentTask.description || '',
+      company: parentTask.company || companyId || null,
       assignedTo: parentTask.assignedTo,
       assignedBy: parentTask.assignedBy,
       dueDate,
@@ -178,6 +198,59 @@ const generateRecurringTasks = async (runDate = new Date()) => {
   return {
     generatedCount: generatedTasks.length,
     tasks: generatedTasks,
+  };
+};
+
+/**
+ * Generates tasks for all active recurring tasks across Master DB and all active Tenant DBs
+ * Applies holiday and weekly-off checks and shifts due dates accordingly
+ * @param {Date} runDate - Target date for the run (defaults to current date)
+ * @returns {Promise<{ generatedCount: number, tasks: Array }>}
+ */
+const generateRecurringTasks = async (runDate = new Date()) => {
+  const allGenerated = [];
+
+  // 1. Process Master Database
+  try {
+    const masterRes = await generateRecurringTasksForCurrentContext(runDate, null);
+    if (masterRes?.tasks) {
+      allGenerated.push(...masterRes.tasks);
+    }
+  } catch (err) {
+    console.error('[RecurringTasks] Master DB generation error:', err.message);
+  }
+
+  // 2. Process Dedicated Tenant Databases for Multi-Tenant Companies
+  try {
+    const Company = require('../models/Company');
+    const { withTenantContext } = require('../config/tenantManager');
+
+    const tenantCompanies = await Company.find({
+      mongoDbUri: { $exists: true, $ne: '' },
+      isActive: { $ne: false },
+    }).select('_id name mongoDbUri');
+
+    for (const comp of tenantCompanies) {
+      if (!comp.mongoDbUri) continue;
+      try {
+        const tenantRes = await withTenantContext(comp.mongoDbUri, async () => {
+          return await generateRecurringTasksForCurrentContext(runDate, comp._id);
+        });
+        if (tenantRes?.tasks && tenantRes.tasks.length > 0) {
+          console.log(`[RecurringTasks] Generated ${tenantRes.tasks.length} task(s) for tenant "${comp.name}"`);
+          allGenerated.push(...tenantRes.tasks);
+        }
+      } catch (tenantErr) {
+        console.error(`[RecurringTasks] Error generating for tenant company ${comp.name}:`, tenantErr.message);
+      }
+    }
+  } catch (tenantLoopErr) {
+    console.error('[RecurringTasks] Tenant companies loop error:', tenantLoopErr.message);
+  }
+
+  return {
+    generatedCount: allGenerated.length,
+    tasks: allGenerated,
   };
 };
 

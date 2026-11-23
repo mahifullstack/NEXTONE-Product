@@ -197,7 +197,7 @@ const seedData = async () => {
     const upsertUser = async (userData) => {
       let existing = await User.findOne({ email: userData.email.toLowerCase() });
       if (!existing) {
-        existing = await User.create(userData);
+        existing = await User.create({ approvalStatus: 'Approved', ...userData });
       } else {
         existing.name = userData.name;
         existing.role = userData.role;
@@ -206,6 +206,7 @@ const seedData = async () => {
         existing.designation = userData.designation || existing.designation;
         existing.password = userData.password;
         existing.reportingManager = userData.reportingManager;
+        existing.approvalStatus = userData.approvalStatus || 'Approved';
         existing.isActive = userData.isActive !== undefined ? userData.isActive : true;
         await existing.save();
       }
@@ -238,10 +239,35 @@ const seedData = async () => {
       isActive: true,
     });
 
+    // Test suite & Niltone brand admin
+    await upsertUser({
+      name: 'Admin User',
+      email: 'admin@niltone.com',
+      password: '',
+      role: 'admin',
+      roleRef: roleAdmin._id,
+      department: deptManagement._id,
+      designation: desigAdmin._id,
+      reportingManager: null,
+      isActive: true,
+    });
+
     // 2.2 Sales Managers
     const managerNorth = await upsertUser({
       name: 'Vikram Singh (Sales Manager - North Zone)',
       email: 'salesmanager@nextone.com',
+      password: 'managerPassword123',
+      role: 'sales_manager',
+      roleRef: roleSalesMgr._id,
+      department: deptSales._id,
+      designation: desigSalesMgr._id,
+      reportingManager: null,
+      isActive: true,
+    });
+
+    const managerNiltone = await upsertUser({
+      name: 'Sales Manager (Niltone)',
+      email: 'salesmanager@niltone.com',
       password: 'managerPassword123',
       role: 'sales_manager',
       roleRef: roleSalesMgr._id,
@@ -273,6 +299,18 @@ const seedData = async () => {
       department: deptSales._id,
       designation: desigSalesExec._id,
       reportingManager: managerNorth._id,
+      isActive: true,
+    });
+
+    await upsertUser({
+      name: 'Sales Executive (Niltone)',
+      email: 'salesexecutive@niltone.com',
+      password: 'executivePassword123',
+      role: 'sales_executive',
+      roleRef: roleSalesExec._id,
+      department: deptSales._id,
+      designation: desigSalesExec._id,
+      reportingManager: managerNiltone._id,
       isActive: true,
     });
 

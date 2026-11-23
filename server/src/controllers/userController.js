@@ -367,7 +367,7 @@ const createUser = async (req, res, next) => {
     }
 
     const isSuperAdmin = req.user?.role === 'super_admin';
-    const isApproved = isSuperAdmin;
+    const isApproved = ['super_admin', 'admin', 'owner'].includes(req.user?.role);
     const approvalStatus = isApproved ? 'Approved' : 'Pending Approval';
     const activeState = isApproved ? (isActive !== undefined ? Boolean(isActive) : true) : false;
 
@@ -663,11 +663,32 @@ const updateUser = async (req, res, next) => {
 
     if (name) user.name = name;
     if (role) {
-      const validRoles = ['super_admin', 'admin', 'manager', 'employee', 'sales_manager', 'sales_executive'];
-      if (validRoles.includes(role.toLowerCase())) {
-        user.role = role.toLowerCase();
+      const validRoles = ['super_admin', 'admin', 'company_admin', 'owner', 'manager', 'employee', 'sales_manager', 'sales_executive'];
+      const r = role.toLowerCase();
+      if (validRoles.includes(r)) {
+        if (r === 'company_admin') {
+          user.role = 'admin';
+          user.companyRole = 'admin';
+        } else if (r === 'owner') {
+          user.role = 'owner';
+          user.companyRole = 'owner';
+          user.isCompanyOwner = true;
+          user.isCompanyAccount = true;
+        } else {
+          user.role = r;
+        }
       }
     }
+    if (req.body.isCompanyOwner !== undefined) {
+      user.isCompanyOwner = Boolean(req.body.isCompanyOwner);
+      if (user.isCompanyOwner) {
+        user.isCompanyAccount = true;
+        user.companyRole = 'owner';
+        user.role = 'owner';
+      }
+    }
+    if (req.body.isCompanyAccount !== undefined) user.isCompanyAccount = Boolean(req.body.isCompanyAccount);
+    if (req.body.companyRole !== undefined) user.companyRole = req.body.companyRole;
     if (reportingManager !== undefined) user.reportingManager = reportingManager;
     if (isActive !== undefined) {
       // Only Super Admin can approve or activate an account that is currently PENDING or REJECTED
@@ -718,9 +739,32 @@ const updateUser = async (req, res, next) => {
           if (name) tUser.name = name;
           if (email && email.toLowerCase() !== tUser.email) tUser.email = email.toLowerCase();
           if (role) {
-            const validRoles = ['super_admin', 'admin', 'manager', 'employee', 'sales_manager', 'sales_executive'];
-            if (validRoles.includes(role.toLowerCase())) tUser.role = role.toLowerCase();
+            const validRoles = ['super_admin', 'admin', 'company_admin', 'owner', 'manager', 'employee', 'sales_manager', 'sales_executive'];
+            const r = role.toLowerCase();
+            if (validRoles.includes(r)) {
+              if (r === 'company_admin') {
+                tUser.role = 'admin';
+                tUser.companyRole = 'admin';
+              } else if (r === 'owner') {
+                tUser.role = 'owner';
+                tUser.companyRole = 'owner';
+                tUser.isCompanyOwner = true;
+                tUser.isCompanyAccount = true;
+              } else {
+                tUser.role = r;
+              }
+            }
           }
+          if (req.body.isCompanyOwner !== undefined) {
+            tUser.isCompanyOwner = Boolean(req.body.isCompanyOwner);
+            if (tUser.isCompanyOwner) {
+              tUser.isCompanyAccount = true;
+              tUser.companyRole = 'owner';
+              tUser.role = 'owner';
+            }
+          }
+          if (req.body.isCompanyAccount !== undefined) tUser.isCompanyAccount = Boolean(req.body.isCompanyAccount);
+          if (req.body.companyRole !== undefined) tUser.companyRole = req.body.companyRole;
           if (cleanDeptIds !== undefined) {
             tUser.departmentIds = cleanDeptIds;
             tUser.department = cleanDeptIds.length > 0 ? cleanDeptIds[0] : null;
@@ -752,7 +796,30 @@ const updateUser = async (req, res, next) => {
         }
         if (name) masterUser.name = name;
         if (email) masterUser.email = email.toLowerCase();
-        if (role) masterUser.role = role.toLowerCase();
+        if (role) {
+          const r = role.toLowerCase();
+          if (r === 'company_admin') {
+            masterUser.role = 'admin';
+            masterUser.companyRole = 'admin';
+          } else if (r === 'owner') {
+            masterUser.role = 'owner';
+            masterUser.companyRole = 'owner';
+            masterUser.isCompanyOwner = true;
+            masterUser.isCompanyAccount = true;
+          } else {
+            masterUser.role = r;
+          }
+        }
+        if (req.body.isCompanyOwner !== undefined) {
+          masterUser.isCompanyOwner = Boolean(req.body.isCompanyOwner);
+          if (masterUser.isCompanyOwner) {
+            masterUser.isCompanyAccount = true;
+            masterUser.companyRole = 'owner';
+            masterUser.role = 'owner';
+          }
+        }
+        if (req.body.isCompanyAccount !== undefined) masterUser.isCompanyAccount = Boolean(req.body.isCompanyAccount);
+        if (req.body.companyRole !== undefined) masterUser.companyRole = req.body.companyRole;
         if (cleanDeptIds !== undefined) {
           masterUser.departmentIds = cleanDeptIds;
           masterUser.department = cleanDeptIds.length > 0 ? cleanDeptIds[0] : null;

@@ -18,6 +18,7 @@ const {
   notifyTaskRemarkAdded,
   notifyTaskAttachmentAdded,
 } = require('../utils/notificationService');
+const { syncTaskToMasterDb } = require('../config/tenantManager');
 
 /**
  * Process a single file object or buffer to Cloudinary (with local fallback)
@@ -555,7 +556,12 @@ const createTask = async (req, res, next) => {
     ]);
 
     // Send notifications to creator and assignee asynchronously
-    notifyTaskCreated(task, req.user).catch(() => { });
+    notifyTaskCreated(task, req.user).catch((err) => {
+      console.error('[createTask] notifyTaskCreated warning/error:', err.message);
+    });
+
+    // Sync to Master DB for global & enterprise visibility
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
 
     res.status(201).json({
       success: true,
@@ -786,6 +792,7 @@ const updateTask = async (req, res, next) => {
     }
 
     await task.save();
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
     await task.populate([
       { path: 'assignedTo', select: 'name email role' },
       { path: 'assignedBy', select: 'name email role' },
@@ -872,6 +879,7 @@ const updateTaskStatus = async (req, res, next) => {
     const oldStatus = task.status;
     task.status = newStatus;
     await task.save();
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
 
     // Recalculate score asynchronously
     computeUserScore(task.assignedTo).catch(() => { });
@@ -959,6 +967,7 @@ const completeTask = async (req, res, next) => {
     task.isOnTime = isOnTime;
 
     await task.save();
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
     await task.populate([
       { path: 'assignedTo', select: 'name email role' },
       { path: 'assignedBy', select: 'name email role' },
@@ -1022,6 +1031,7 @@ const cancelTask = async (req, res, next) => {
 
     task.status = 'cancelled';
     await task.save();
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
 
     // Trigger notification
     notifyTaskCancelled(task, req.user).catch(() => { });
@@ -1162,6 +1172,12 @@ const deleteTask = async (req, res, next) => {
     }
 
     await task.deleteOne();
+    try {
+      const mongoose = require('mongoose');
+      if (mongoose.models['Task']) {
+        await mongoose.models['Task'].findByIdAndDelete(task._id);
+      }
+    } catch (e) { }
 
     res.json({
       success: true,

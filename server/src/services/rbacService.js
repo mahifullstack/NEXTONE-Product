@@ -13,13 +13,14 @@ const Department = require('../models/Department');
 const getUserRoleType = (user) => {
   if (!user) return 'employee';
   const role = (user.role || '').toLowerCase();
+  const companyRole = (user.companyRole || '').toLowerCase();
   if (role === 'super_admin') return 'super_admin';
 
   if (
     user.isCompanyAccount === true ||
     user.isCompanyOwner === true ||
     role === 'owner' ||
-    user.companyRole === 'owner'
+    companyRole === 'owner'
   ) return 'company_owner';
 
   // Check if company adminUser or matching company email
@@ -36,9 +37,17 @@ const getUserRoleType = (user) => {
     return 'company_owner';
   }
 
-  if (user.isHod === true) return 'hod';
+  // Company Administrator check: full company authority precedes HOD designation
+  if (
+    role === 'admin' ||
+    role === 'company_admin' ||
+    role === 'company admin' ||
+    companyRole === 'admin' ||
+    companyRole === 'company_admin' ||
+    user.isCompanyAdmin === true
+  ) return 'company_admin';
 
-  if (role === 'admin') return 'company_admin';
+  if (user.isHod === true) return 'hod';
 
   return 'employee';
 };
@@ -48,7 +57,40 @@ const getUserRoleType = (user) => {
  */
 const getUserRoleTypeAsync = async (user) => {
   if (!user) return 'employee';
-  if (user.role === 'super_admin') return 'super_admin';
+  const role = (user.role || '').toLowerCase();
+  const companyRole = (user.companyRole || '').toLowerCase();
+  if (role === 'super_admin') return 'super_admin';
+
+  if (
+    user.isCompanyAccount === true ||
+    user.isCompanyOwner === true ||
+    role === 'owner' ||
+    companyRole === 'owner'
+  ) return 'company_owner';
+
+  const companyAdminUser = user.company?.adminUser;
+  if (
+    companyAdminUser &&
+    (companyAdminUser.toString() === user._id.toString() ||
+      (companyAdminUser._id && companyAdminUser._id.toString() === user._id.toString()))
+  ) {
+    return 'company_owner';
+  }
+
+  if (user.company?.email && user.email && user.company.email.toLowerCase() === user.email.toLowerCase()) {
+    return 'company_owner';
+  }
+
+  // Company Administrator check: full company authority precedes HOD designation
+  if (
+    role === 'admin' ||
+    role === 'company_admin' ||
+    role === 'company admin' ||
+    companyRole === 'admin' ||
+    companyRole === 'company_admin' ||
+    user.isCompanyAdmin === true
+  ) return 'company_admin';
+
   if (user.isHod === true) return 'hod';
 
   try {
@@ -61,8 +103,7 @@ const getUserRoleTypeAsync = async (user) => {
     console.warn('[rbacService] isUserHod lookup error:', e.message);
   }
 
-  const syncRole = getUserRoleType(user);
-  return syncRole;
+  return 'employee';
 };
 
 /**
@@ -226,21 +267,21 @@ const getAuthorizedUserFilter = async (user, requestedCompanyId = null) => {
 
   // 1. Company Owner
   if (roleType === 'company_owner') {
-    return { company: companyObjectId };
+    return { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] };
   }
 
   // 2. Company Admin
   if (roleType === 'company_admin') {
-    return { company: companyObjectId };
+    return { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] };
   }
 
   // 3. HOD
   if (roleType === 'hod') {
-    const deptMemberUserIds = await getDepartmentMemberUserIds(user, companyObjectId);
+    const authorizedUserIds = await getAuthorizedUserIdsForHod(user, companyObjectId);
     return {
       $and: [
         { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] },
-        { _id: { $in: deptMemberUserIds } },
+        { _id: { $in: authorizedUserIds } },
       ],
     };
   }
@@ -281,7 +322,7 @@ const getAuthorizedTaskFilter = async (user, requestedCompanyId = null) => {
 
   // 1. Company Owner & 2. Company Admin
   if (roleType === 'company_owner' || roleType === 'company_admin') {
-    return { company: companyObjectId };
+    return { $or: [{ company: companyObjectId }, { companyId: companyObjectId }] };
   }
 
   // 3. HOD: tasks of their department members, tasks assigned to them, or tasks created by them

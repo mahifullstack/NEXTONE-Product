@@ -20,10 +20,13 @@ export const UPLOADS_URL =
 export function isJwtValid(token) {
   if (!token || typeof token !== 'string') return false;
   try {
-    const parts = token.split('.');
+    const parts = token.trim().split('.');
     if (parts.length !== 3) return false;
-    const base64Url = parts[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    let base64Url = parts[1];
+    let base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    while (base64.length % 4 !== 0) {
+      base64 += '=';
+    }
     const jsonPayload = decodeURIComponent(
       atob(base64)
         .split('')
@@ -44,44 +47,69 @@ export function isJwtValid(token) {
  * Token management helpers
  */
 export function getStoredToken() {
-  const token = (
-    localStorage.getItem('nexton_token') ||
-    localStorage.getItem('niltone_token') ||
-    localStorage.getItem('token') ||
-    localStorage.getItem('crm_token') ||
-    null
-  );
-  if (!token) return null;
-  if (!isJwtValid(token)) {
-    removeStoredToken();
+  const candidateKeys = ['niltone_token', 'nexton_token', 'token', 'crm_token'];
+  for (const key of candidateKeys) {
     try {
-      localStorage.removeItem('nexton_task_user_v1');
-      localStorage.removeItem('niltone_task_user_v1');
-      localStorage.removeItem('nexton_user');
-      localStorage.removeItem('niltone_user');
+      const raw = localStorage.getItem(key);
+      if (raw && typeof raw === 'string') {
+        const clean = raw.trim();
+        if (clean && clean !== 'null' && clean !== 'undefined' && clean.includes('.')) {
+          if (isJwtValid(clean)) {
+            // Keep all storage keys in sync so no part of the app is unauthenticated
+            candidateKeys.forEach(k => {
+              try {
+                if (localStorage.getItem(k) !== clean) {
+                  localStorage.setItem(k, clean);
+                }
+              } catch { }
+            });
+            return clean;
+          }
+        }
+      }
     } catch { }
-    return null;
   }
-  return token;
+
+  // Also check if currentUser object in storage contains a valid token
+  try {
+    const userKeys = ['niltone_task_user_v1', 'nexton_task_user_v1', 'nexton_user', 'niltone_user'];
+    for (const uk of userKeys) {
+      const rawUser = localStorage.getItem(uk);
+      if (rawUser) {
+        const parsed = JSON.parse(rawUser);
+        const uToken = parsed?.token || parsed?._raw?.token;
+        if (uToken && typeof uToken === 'string' && isJwtValid(uToken)) {
+          setStoredToken(uToken);
+          return uToken;
+        }
+      }
+    }
+  } catch { }
+
+  return null;
 }
 
 export function setStoredToken(token) {
-  if (token) {
-    localStorage.setItem('nexton_token', token);
-    localStorage.setItem('niltone_token', token);
-    localStorage.setItem('token', token);
+  if (token && typeof token === 'string' && token.trim()) {
+    const cleanToken = token.trim();
+    try {
+      localStorage.setItem('niltone_token', cleanToken);
+      localStorage.setItem('nexton_token', cleanToken);
+      localStorage.setItem('token', cleanToken);
+      localStorage.setItem('crm_token', cleanToken);
+    } catch { }
   } else {
-    localStorage.removeItem('nexton_token');
-    localStorage.removeItem('niltone_token');
-    localStorage.removeItem('token');
+    removeStoredToken();
   }
 }
 
 export function removeStoredToken() {
-  localStorage.removeItem('nexton_token');
-  localStorage.removeItem('niltone_token');
-  localStorage.removeItem('token');
-  localStorage.removeItem('crm_token');
+  try {
+    localStorage.removeItem('niltone_token');
+    localStorage.removeItem('nexton_token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('crm_token');
+  } catch { }
 }
 
 /**
@@ -113,6 +141,12 @@ export async function apiRequest(endpoint, options = {}, isRetry = false) {
   let token = getStoredToken();
   if (!token && !isAuthEndpoint) {
     token = await ensureAuthToken();
+  }
+
+  if (!token && !isAuthEndpoint) {
+    const error = new Error('Your session has expired. Please log in again to continue.');
+    error.status = 401;
+    throw error;
   }
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -150,9 +184,13 @@ export async function apiRequest(endpoint, options = {}, isRetry = false) {
 
     const data = await response.json().catch(() => null);
 
-    // On 401 Unauthorized — token expired or invalid, let ProtectedRoute redirect to login
+    // On 401 Unauthorized — token expired or invalid
     if (response.status === 401 && !isAuthEndpoint) {
-      const error = new Error(data?.message || 'Unauthorized. Please log in again.');
+      const isBearerError = (data?.message || '').toLowerCase().includes('bearer') || (data?.message || '').toLowerCase().includes('token');
+      const friendlyMessage = isBearerError
+        ? 'Your session has expired or authentication failed. Please log in again.'
+        : (data?.message || 'Unauthorized. Please log in again.');
+      const error = new Error(friendlyMessage);
       error.status = 401;
       error.data = data;
       throw error;
@@ -265,7 +303,8 @@ export const userApi = {
     let backendRole = 'employee';
     const r = (userData.role || userData.backendRole || '').toLowerCase();
     if (r === 'super_admin' || r === 'super admin' || r === 'superadmin') backendRole = 'super_admin';
-    else if (r === 'admin') backendRole = 'admin';
+    else if (r === 'admin' || r === 'company_admin' || r === 'company admin') backendRole = 'admin';
+    else if (r === 'owner' || r === 'company_owner' || r === 'company owner') backendRole = 'owner';
     else if (r === 'manager' || r === 'sales_manager') backendRole = 'manager';
     else backendRole = 'employee';
 
@@ -277,6 +316,12 @@ export const userApi = {
       isActive: userData.isActive !== false,
       permissions: Array.isArray(userData.permissions) ? userData.permissions : []
     };
+
+    if (userData.isCompanyOwner !== undefined) payload.isCompanyOwner = Boolean(userData.isCompanyOwner);
+    if (userData.isCompanyAccount !== undefined) payload.isCompanyAccount = Boolean(userData.isCompanyAccount);
+    if (userData.companyRole !== undefined) payload.companyRole = userData.companyRole;
+    if (userData.companyId) payload.companyId = userData.companyId;
+    if (userData.company) payload.company = userData.company;
 
     if (Array.isArray(userData.departmentIds) && userData.departmentIds.length > 0) {
       payload.departmentIds = userData.departmentIds.map((d) => (d?._id || d?.id || d)).filter(Boolean);
@@ -333,10 +378,17 @@ export const userApi = {
     if (userData.role || userData.backendRole) {
       const r = (userData.role || userData.backendRole).toLowerCase();
       if (r === 'super_admin' || r === 'super admin' || r === 'superadmin') payload.role = 'super_admin';
-      else if (r === 'admin') payload.role = 'admin';
+      else if (r === 'admin' || r === 'company_admin' || r === 'company admin') payload.role = 'admin';
+      else if (r === 'owner' || r === 'company_owner' || r === 'company owner') payload.role = 'owner';
       else if (r === 'manager' || r === 'sales_manager') payload.role = 'manager';
       else payload.role = 'employee';
     }
+    if (userData.isCompanyOwner !== undefined) payload.isCompanyOwner = Boolean(userData.isCompanyOwner);
+    if (userData.isCompanyAccount !== undefined) payload.isCompanyAccount = Boolean(userData.isCompanyAccount);
+    if (userData.companyRole !== undefined) payload.companyRole = userData.companyRole;
+    if (userData.companyId) payload.companyId = userData.companyId;
+    if (userData.company) payload.company = userData.company;
+
     if (typeof userData.isActive === 'boolean') payload.isActive = userData.isActive;
     if (Array.isArray(userData.departmentIds)) {
       payload.departmentIds = userData.departmentIds.map((d) => (d?._id || d?.id || d)).filter(Boolean);
@@ -384,7 +436,8 @@ export const userApi = {
     let backendRole = 'employee';
     const r = (role || '').toLowerCase();
     if (r === 'super_admin' || r === 'super admin' || r === 'superadmin') backendRole = 'super_admin';
-    else if (r === 'admin') backendRole = 'admin';
+    else if (r === 'admin' || r === 'company_admin' || r === 'company admin') backendRole = 'admin';
+    else if (r === 'owner' || r === 'company_owner' || r === 'company owner') backendRole = 'owner';
     else if (r === 'manager' || r === 'sales_manager') backendRole = 'manager';
     else backendRole = 'employee';
 

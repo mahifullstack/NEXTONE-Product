@@ -215,6 +215,12 @@ const initCronJobs = () => {
       await checkDueSoonTasks();
       await expireOverdueQuotations();
       await checkSubscriptionReminders();
+      const recSummary = await generateRecurringTasks();
+      if (recSummary?.generatedCount > 0) {
+        console.log(`[Cron:Startup] Successfully caught up and generated ${recSummary.generatedCount} recurring task(s)`);
+      }
+      const { syncAllTenantTasksToMasterDb } = require('../config/tenantManager');
+      await syncAllTenantTasksToMasterDb().catch(() => {});
     } catch (err) {
       console.warn('[Cron] Startup check notice:', err.message);
     }

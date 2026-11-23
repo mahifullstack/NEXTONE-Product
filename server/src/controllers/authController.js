@@ -91,12 +91,22 @@ const login = async (req, res, next) => {
     }
 
     const cleanLower = rawIdentifier.toLowerCase();
-    // Build array of identifier candidates to handle common email typos (@gamil.com vs @gmail.com)
+    // Build array of identifier candidates to handle common email typos (@gamil.com vs @gmail.com) and brand variants
     const emailVariants = [cleanLower];
     if (cleanLower.includes('@gamil.com')) {
       emailVariants.push(cleanLower.replace('@gamil.com', '@gmail.com'));
     } else if (cleanLower.includes('@gmail.com')) {
       emailVariants.push(cleanLower.replace('@gmail.com', '@gamil.com'));
+    }
+    if (cleanLower.endsWith('@niltone.com')) {
+      emailVariants.push(cleanLower.replace('@niltone.com', '@nexton.com'));
+      emailVariants.push(cleanLower.replace('@niltone.com', '@nextone.com'));
+    } else if (cleanLower.endsWith('@nexton.com')) {
+      emailVariants.push(cleanLower.replace('@nexton.com', '@niltone.com'));
+      emailVariants.push(cleanLower.replace('@nexton.com', '@nextone.com'));
+    } else if (cleanLower.endsWith('@nextone.com')) {
+      emailVariants.push(cleanLower.replace('@nextone.com', '@nexton.com'));
+      emailVariants.push(cleanLower.replace('@nextone.com', '@niltone.com'));
     }
 
     // Support Login via Email OR Mobile Number

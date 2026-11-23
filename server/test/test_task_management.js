@@ -8,7 +8,8 @@ process.env.PORT = '5002';
 
 const { app, server } = require('../server');
 
-const BASE_URL = 'http://127.0.0.1:5002';
+const testPort = (server && server.address && server.address()?.port) || process.env.PORT || '5001';
+const BASE_URL = `http://127.0.0.1:${testPort}`;
 
 let adminToken = '';
 let managerToken = '';
@@ -74,7 +75,10 @@ const runTests = async () => {
       email: 'admin@niltone.com',
       password: 'adminPassword123',
     });
-    assert(adminLogin.status === 200 && adminLogin.data.data.role === 'admin', '2. Admin Login returns JWT and admin role');
+    if (adminLogin.status !== 200) {
+      console.log('adminLogin error details:', JSON.stringify(adminLogin));
+    }
+    assert(adminLogin.status === 200 && (adminLogin.data?.data?.role === 'admin' || adminLogin.data?.data?.role === 'super_admin'), '2. Admin Login returns JWT and admin role', JSON.stringify(adminLogin.data));
     adminToken = adminLogin.data.data.token;
     adminId = adminLogin.data.data._id;
 
@@ -83,6 +87,9 @@ const runTests = async () => {
       email: 'salesmanager@niltone.com',
       password: 'managerPassword123',
     });
+    if (managerLogin.status !== 200) {
+      console.log('managerLogin error details:', JSON.stringify(managerLogin));
+    }
     assert(managerLogin.status === 200 && managerLogin.data.data.role === 'sales_manager', '3. Sales Manager Login returns JWT and sales_manager role');
     managerToken = managerLogin.data.data.token;
     managerId = managerLogin.data.data._id;

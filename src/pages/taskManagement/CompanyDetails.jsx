@@ -1217,9 +1217,9 @@ export const CompanyDetails = () => {
       <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid #e2e8f0', marginBottom: '24px', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 2 }}>
         {[
           { id: 'info', label: 'Company Information', icon: Building2 },
-          { id: 'departments', label: `Departments (${departments.length})`, icon: Layers },
+          { id: 'departments', label: `Departments (${departments.length || company.departmentCount || 0})`, icon: Layers },
           { id: 'users', label: `Users (${users.length || company.userCount || 0})`, icon: Users },
-          { id: 'tasks', label: `Tasks Management (${tasks.length || 0})`, icon: ListTodo },
+          { id: 'tasks', label: `Tasks Management (${tasks.length || company.taskCount || 0})`, icon: ListTodo },
           { id: 'reports', label: 'Analytics & Reports', icon: BarChart3 },
           { id: 'renewals', label: `Renewals & Limits (${company.renewalHistory?.length || 0})`, icon: RefreshCw },
         ].map((tab) => {
@@ -1310,7 +1310,7 @@ export const CompanyDetails = () => {
                 <Layers size={17} color="#2563eb" />
               </div>
               <div style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
-                {departments.length}
+                {departments.length || company.departmentCount || 0}
               </div>
               <div style={{ fontSize: '11.5px', color: '#2563eb', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span>View Departments &rarr;</span>
@@ -1338,7 +1338,7 @@ export const CompanyDetails = () => {
                 <ListTodo size={17} color="#059669" />
               </div>
               <div style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
-                {tasks.length}
+                {tasks.length || company.taskCount || 0}
               </div>
               <div style={{ fontSize: '11.5px', color: '#059669', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span>View Task Management &rarr;</span>

@@ -88,15 +88,19 @@ const getCompanies = async (req, res, next) => {
       .sort(sortOptions)
       .lean();
 
-    // Attach userCount and taskCount for each company
+    // Attach userCount, taskCount, and departmentCount for each company
     const companyIds = companies.map((c) => c._id);
-    const [userCounts, taskCounts] = await Promise.all([
+    const [userCounts, taskCounts, deptCounts] = await Promise.all([
       User.aggregate([
         { $match: { company: { $in: companyIds }, isCompanyAccount: { $ne: true } } },
         { $group: { _id: '$company', count: { $sum: 1 } } },
       ]),
       Task.aggregate([
         { $match: { company: { $in: companyIds } } },
+        { $group: { _id: '$company', count: { $sum: 1 } } },
+      ]),
+      Department.aggregate([
+        { $match: { $or: [{ company: { $in: companyIds } }, { companyId: { $in: companyIds } }] } },
         { $group: { _id: '$company', count: { $sum: 1 } } },
       ]),
     ]);
@@ -110,6 +114,33 @@ const getCompanies = async (req, res, next) => {
     taskCounts.forEach((t) => {
       taskCountMap[t._id.toString()] = t.count;
     });
+
+    const departmentCountMap = {};
+    deptCounts.forEach((d) => {
+      if (d._id) departmentCountMap[d._id.toString()] = d.count;
+    });
+
+    // Populate counts from dedicated tenant databases when applicable
+    await Promise.all(
+      companies.map(async (company) => {
+        if (company.mongoDbUri) {
+          try {
+            const [tCount, uCount, dCount] = await withTenantContext(company, async () => {
+              return await Promise.all([
+                Task.countDocuments({}),
+                User.countDocuments({ isCompanyAccount: { $ne: true } }),
+                Department.countDocuments({}),
+              ]);
+            });
+            taskCountMap[company._id.toString()] = tCount;
+            if (uCount > 0) userCountMap[company._id.toString()] = uCount;
+            if (dCount > 0) departmentCountMap[company._id.toString()] = dCount;
+          } catch (e) {
+            // Keep master aggregate count on error
+          }
+        }
+      })
+    );
 
     const result = companies.map((company) => {
       const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
@@ -134,6 +165,7 @@ const getCompanies = async (req, res, next) => {
         userSubscriptionStartDate: company.userSubscriptionStartDate,
         userSubscriptionEndDate: company.userSubscriptionEndDate,
         taskCount: taskCountMap[cId] || 0,
+        departmentCount: departmentCountMap[cId] || 0,
       };
     });
 
@@ -176,10 +208,34 @@ const getCompanyById = async (req, res, next) => {
       });
     }
 
-    const [userCount, taskCount] = await Promise.all([
-      User.countDocuments({ company: company._id, isCompanyAccount: { $ne: true } }),
-      Task.countDocuments({ company: company._id }),
-    ]);
+    let userCount = 0;
+    let taskCount = 0;
+    let departmentCount = 0;
+
+    if (company.mongoDbUri) {
+      try {
+        [userCount, taskCount, departmentCount] = await withTenantContext(company, async () => {
+          return await Promise.all([
+            User.countDocuments({ isCompanyAccount: { $ne: true } }),
+            Task.countDocuments({}),
+            Department.countDocuments({}),
+          ]);
+        });
+      } catch (err) {
+        console.error(`[getCompanyById] Failed counting tenant users/tasks/departments: ${err.message}`);
+      }
+    }
+
+    if (!userCount && !taskCount && !departmentCount) {
+      const [uC, tC, dC] = await Promise.all([
+        User.countDocuments({ company: company._id, isCompanyAccount: { $ne: true } }),
+        Task.countDocuments({ company: company._id }),
+        Department.countDocuments({ $or: [{ company: company._id }, { companyId: company._id }] }),
+      ]);
+      userCount = userCount || uC;
+      taskCount = taskCount || tC;
+      departmentCount = departmentCount || dC;
+    }
 
     const { validityStatus, daysRemaining } = getCompanyValidityInfo(company);
     const isExpired = validityStatus === 'expired';
@@ -204,6 +260,7 @@ const getCompanyById = async (req, res, next) => {
         userSubscriptionStartDate: company.userSubscriptionStartDate,
         userSubscriptionEndDate: company.userSubscriptionEndDate,
         taskCount,
+        departmentCount,
       },
     });
   } catch (error) {
@@ -1083,32 +1140,45 @@ const getCompanyDepartments = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Company not found' });
     }
 
-    const departments = await Department.find({
-      $or: [{ company: id }, { companyId: id }],
-    })
-      .populate('hodId', 'name email role mobile isHod')
-      .populate('hod', 'name email role mobile isHod')
-      .populate('users', 'name email role mobile isHod departmentIds')
-      .sort({ departmentName: 1 });
-
-    const departmentsWithCounts = await Promise.all(
-      departments.map(async (dept) => {
-        const userCount = await User.countDocuments({
-          $or: [
-            { department: dept._id },
-            { departmentIds: dept._id },
-            { _id: { $in: dept.users || [] } },
-          ],
-          company: id,
-          isCompanyAccount: { $ne: true },
-        });
-
-        return {
-          ...dept.toObject(),
-          userCount: Math.max(userCount, (dept.users || []).length),
-        };
+    const executeDeptQuery = async () => {
+      const departments = await Department.find({
+        $or: [
+          { company: id },
+          { companyId: id },
+          { company: null },
+          { company: { $exists: false } },
+        ],
       })
-    );
+        .populate('hodId', 'name email role mobile isHod')
+        .populate('hod', 'name email role mobile isHod')
+        .populate('users', 'name email role mobile isHod departmentIds')
+        .sort({ departmentName: 1 });
+
+      return await Promise.all(
+        departments.map(async (dept) => {
+          const userCount = await User.countDocuments({
+            $or: [
+              { department: dept._id },
+              { departmentIds: dept._id },
+              { _id: { $in: dept.users || [] } },
+            ],
+            isCompanyAccount: { $ne: true },
+          });
+
+          return {
+            ...dept.toObject(),
+            userCount: Math.max(userCount, (dept.users || []).length),
+          };
+        })
+      );
+    };
+
+    let departmentsWithCounts;
+    if (company.mongoDbUri) {
+      departmentsWithCounts = await withTenantContext(company, executeDeptQuery);
+    } else {
+      departmentsWithCounts = await executeDeptQuery();
+    }
 
     res.json({
       success: true,
@@ -1349,7 +1419,9 @@ const getCompanyTasks = async (req, res, next) => {
         .limit(500);
     };
 
-    const tasks = await executeTaskQuery();
+    const tasks = companyRec?.mongoDbUri
+      ? await withTenantContext(companyRec, executeTaskQuery)
+      : await executeTaskQuery();
 
     res.json({
       success: true,
@@ -1377,16 +1449,32 @@ const getCompanyReports = async (req, res, next) => {
       });
     }
 
-    const companyUserIds = await User.find({ company: id }).distinct('_id');
-    const [tasks, users] = await Promise.all([
-      Task.find({
-        $or: [
-          { company: id },
-          { assignedTo: { $in: companyUserIds } }
-        ]
-      }).lean(),
-      User.find({ company: id }).select('name email role isActive').lean(),
-    ]);
+    const companyRec = await Company.findById(id).select('mongoDbUri name');
+
+    const fetchReportsData = async () => {
+      const companyUserIds = await User.find({ company: id }).distinct('_id');
+      return await Promise.all([
+        Task.find({
+          $or: [
+            { company: id },
+            { assignedTo: { $in: companyUserIds } }
+          ]
+        }).lean(),
+        User.find({
+          $or: [
+            { company: id },
+            { isCompanyAccount: { $ne: true } }
+          ]
+        }).select('name email role isActive department').lean(),
+      ]);
+    };
+
+    let tasks, users;
+    if (companyRec?.mongoDbUri) {
+      [tasks, users] = await withTenantContext(companyRec, fetchReportsData);
+    } else {
+      [tasks, users] = await fetchReportsData();
+    }
 
     const totalTasks = tasks.length;
     let completed = 0;

@@ -419,11 +419,18 @@ export function backendUserToFrontend(bUser) {
 
   let roleMapped = 'employee';
   const rawRole = (bUser.role || '').toLowerCase();
+  const rawCompanyRole = (bUser.companyRole || '').toLowerCase();
   if (rawRole === 'super_admin' || rawRole === 'super admin' || rawRole === 'superadmin') {
     roleMapped = 'super_admin';
-  } else if (rawRole === 'owner') {
+  } else if (rawRole === 'owner' || rawRole === 'company_owner' || rawCompanyRole === 'owner') {
     roleMapped = 'owner';
-  } else if (rawRole === 'admin') {
+  } else if (
+    rawRole === 'admin' ||
+    rawRole === 'company_admin' ||
+    rawRole === 'company admin' ||
+    rawCompanyRole === 'admin' ||
+    rawCompanyRole === 'company_admin'
+  ) {
     roleMapped = 'admin';
   } else if (rawRole === 'manager' || rawRole === 'sales_manager') {
     roleMapped = 'manager';
@@ -496,7 +503,7 @@ export function backendUserToFrontend(bUser) {
     roleLabel,
     isCompanyAccount,
     isCompanyOwner,
-    companyRole: isCompanyOwner ? 'owner' : (bUser.companyRole || undefined),
+    companyRole: isCompanyOwner ? 'owner' : (roleMapped === 'admin' ? 'admin' : (bUser.companyRole || undefined)),
     designation: desigName,
     designationId: desigId,
     department: deptName,

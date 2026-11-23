@@ -18,7 +18,7 @@ export const TaskCalendarView = ({
   weeklyOffs = {}, 
   onSelectTask 
 }) => {
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 7, 1)); // August 2026 default
+  const [currentDate, setCurrentDate] = useState(new Date()); // Current month default
   const [filterType, setFilterType] = useState('all');
   const [filterDoer, setFilterDoer] = useState('all');
 

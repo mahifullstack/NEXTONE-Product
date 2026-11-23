@@ -1023,7 +1023,7 @@ export function TaskProvider({ children }) {
 
   const loginUser = (userObj, token = null) => {
     if (token) {
-      localStorage.setItem('niltone_token', token);
+      setStoredToken(token);
     }
     setCurrentUser(userObj);
     setIsLiveBackend(true);

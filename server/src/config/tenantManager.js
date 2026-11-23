@@ -442,6 +442,77 @@ const deleteDepartmentFromTenantDb = async (deptId, companyOrUri) => {
   }
 };
 
+/**
+ * Synchronize a Task document created/updated in a tenant DB into the Master database
+ */
+const syncTaskToMasterDb = async (taskDoc, explicitCompanyId = null) => {
+  try {
+    if (!taskDoc) return null;
+    const MasterTask = mongoose.models['Task'];
+    if (!MasterTask) return null;
+
+    const companyId = explicitCompanyId || taskDoc.company?._id || taskDoc.company || null;
+    const taskObj = typeof taskDoc.toObject === 'function' ? taskDoc.toObject() : { ...taskDoc };
+
+    const taskData = {
+      ...taskObj,
+      company: companyId,
+    };
+    delete taskData.__v;
+
+    const saved = await MasterTask.findByIdAndUpdate(
+      taskDoc._id,
+      { $set: taskData },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    return saved;
+  } catch (err) {
+    console.error('[TenantManager] Failed to sync task to master DB:', err.message);
+    return null;
+  }
+};
+
+/**
+ * Scan all companies with dedicated tenant databases and replicate their tasks into the Master DB
+ */
+const syncAllTenantTasksToMasterDb = async () => {
+  try {
+    const Company = require('../models/Company');
+    const MasterTask = mongoose.models['Task'];
+    if (!MasterTask) return;
+
+    const tenantCompanies = await Company.find({
+      mongoDbUri: { $exists: true, $ne: '' },
+    }).select('_id name mongoDbUri').lean();
+
+    for (const comp of tenantCompanies) {
+      try {
+        const tenantConn = await getTenantConnection(comp.mongoDbUri);
+        if (!tenantConn) continue;
+        const taskSchema = registeredSchemas.get('Task');
+        const TenantTask = tenantConn.models['Task'] || tenantConn.model('Task', taskSchema);
+
+        const tenantTasks = await TenantTask.find({}).lean();
+        for (const t of tenantTasks) {
+          const tData = {
+            ...t,
+            company: comp._id,
+          };
+          delete tData.__v;
+          await MasterTask.findByIdAndUpdate(t._id, { $set: tData }, { upsert: true });
+        }
+        if (tenantTasks.length > 0) {
+          console.log(`[TenantManager] Synced ${tenantTasks.length} tasks from ${comp.name} into Master DB.`);
+        }
+      } catch (cErr) {
+        console.error(`[TenantManager] Error syncing tasks for ${comp.name}:`, cErr.message);
+      }
+    }
+  } catch (err) {
+    console.error('[TenantManager] Failed running syncAllTenantTasksToMasterDb:', err.message);
+  }
+};
+
 module.exports = {
   tenantStorage,
   getTenantConnection,
@@ -454,4 +525,6 @@ module.exports = {
   deleteUserFromTenantDb,
   syncDepartmentToTenantDb,
   deleteDepartmentFromTenantDb,
+  syncTaskToMasterDb,
+  syncAllTenantTasksToMasterDb,
 };
