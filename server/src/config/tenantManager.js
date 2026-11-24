@@ -5,6 +5,8 @@ const tenantStorage = new AsyncLocalStorage();
 
 // Cache of active tenant connections: uri -> Connection
 const connectionCache = new Map();
+// Cache of failed URIs to avoid repeatedly blocking on dead/unreachable DBs
+const failedUriCache = new Map();
 
 // Registry of schemas to compile on every new tenant connection
 const registeredSchemas = new Map();
@@ -38,6 +40,12 @@ const getTenantConnection = async (rawUri) => {
   }
   const uri = rawUri.trim();
 
+  // If this URI failed recently (within 60 seconds), avoid blocking server on network selection
+  const lastFailed = failedUriCache.get(uri);
+  if (lastFailed && Date.now() - lastFailed < 60000) {
+    return null;
+  }
+
   if (connectionCache.has(uri)) {
     const cached = connectionCache.get(uri);
     // 1 = connected, 2 = connecting
@@ -49,8 +57,8 @@ const getTenantConnection = async (rawUri) => {
 
   const isTls = uri.includes('ssl=true') || uri.includes('+srv') || uri.includes('tls=true');
   const options = {
-    serverSelectionTimeoutMS: 8000,
-    socketTimeoutMS: 45000,
+    serverSelectionTimeoutMS: 3000,
+    socketTimeoutMS: 15000,
     family: 4,
     maxPoolSize: 10,
     minPoolSize: 1,
@@ -66,11 +74,13 @@ const getTenantConnection = async (rawUri) => {
   try {
     await conn.asPromise();
     console.log(`[TenantManager] Connected successfully to tenant database: ${conn.host}/${conn.name}`);
+    failedUriCache.delete(uri);
     return conn;
   } catch (err) {
     connectionCache.delete(uri);
-    console.error(`[TenantManager] Failed connecting to tenant DB (${uri}):`, err.message);
-    throw err;
+    failedUriCache.set(uri, Date.now());
+    console.warn(`[TenantManager] Failed connecting to tenant DB (${uri}): ${err.message}. Falling back to master DB.`);
+    return null;
   }
 };
 
@@ -190,8 +200,17 @@ const withTenantContext = async (companyOrUri, callback) => {
     return await callback();
   }
 
-  const tenantConnection = await getTenantConnection(uri);
-  return await tenantStorage.run({ tenantConnection, companyId, company: companyOrUri }, callback);
+  try {
+    const tenantConnection = await getTenantConnection(uri);
+    if (!tenantConnection) {
+      // Graceful fallback to master DB when tenant DB is unreachable
+      return await callback();
+    }
+    return await tenantStorage.run({ tenantConnection, companyId, company: companyOrUri }, callback);
+  } catch (err) {
+    console.warn(`[TenantManager] withTenantContext error for ${uri}: ${err.message}. Running on master DB.`);
+    return await callback();
+  }
 };
 
 /**

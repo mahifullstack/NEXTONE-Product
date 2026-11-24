@@ -238,4 +238,12 @@ if (process.env.NODE_ENV !== 'test' || require.main === module) {
   });
 }
 
+// Process safety handlers - prevent crash on unhandled async/tenant connection drops
+process.on('unhandledRejection', (reason) => {
+  console.warn('[Process] Caught unhandled rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (err) => {
+  console.warn('[Process] Caught uncaught exception:', err.message);
+});
+
 module.exports = { app, server };

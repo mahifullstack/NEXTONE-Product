@@ -73,6 +73,9 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
       return <Navigate to="/tasks/dashboard" replace />;
     }
     if (requiredPermission && checkPermission && !checkPermission(requiredPermission)) {
+      if (requiredPermission === 'manage_users' && currentUser?.isHod) {
+        return children;
+      }
       return <Navigate to="/tasks/dashboard" replace />;
     }
   }

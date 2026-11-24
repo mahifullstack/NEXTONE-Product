@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { X, Calendar, User, Clock, AlertCircle, Paperclip, Save, CheckCircle2 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { USERS } from '../../data/users.js';
@@ -17,7 +18,19 @@ const CATEGORIES = [
 ];
 
 export const EditTaskModal = ({ isOpen, onClose, task, onSave }) => {
+  const navigate = useNavigate();
   const { users = USERS } = useTaskContext();
+
+  // Instantly redirect to the unified Create/Edit form page if opened
+  useEffect(() => {
+    if (isOpen && task) {
+      const taskId = task._id || task.id;
+      if (taskId) {
+        onClose?.();
+        navigate(`/tasks/${taskId}/edit`);
+      }
+    }
+  }, [isOpen, task, navigate, onClose]);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');

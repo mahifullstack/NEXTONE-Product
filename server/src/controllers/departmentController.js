@@ -200,8 +200,18 @@ const createDepartment = async (req, res, next) => {
     }
 
     if (req.user?.role !== 'super_admin' && company) {
-      const compDoc = await Company.findById(company);
-      if (compDoc && !compDoc.allowCompanyDepartmentCreation) {
+      let compDoc = await Company.findById(company);
+      if (!compDoc) {
+        try {
+          const masterCompModel = require('../models/Company');
+          compDoc = await masterCompModel.findById(company);
+        } catch (e) { }
+      }
+      const isAllowed = compDoc
+        ? Boolean(compDoc.allowCompanyDepartmentCreation)
+        : Boolean(req.user?.allowCompanyDepartmentCreation || req.user?.company?.allowCompanyDepartmentCreation);
+
+      if (!isAllowed) {
         return res.status(403).json({
           success: false,
           message: 'Department creation is restricted for this company. Please contact Super Admin.',

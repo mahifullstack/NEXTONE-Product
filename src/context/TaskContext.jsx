@@ -76,8 +76,15 @@ export function TaskProvider({ children }) {
   // 2. Users Master List (strictly from live backend database)
   const [users, setUsers] = useState([]);
 
-  // 3. Tasks Master List (strictly from live backend database)
-  const [tasks, setTasks] = useState([]);
+  // 3. Tasks Master List (strictly from live backend database, instant cache for zero-delay login)
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const cached = localStorage.getItem('niltone_cached_tasks_v1');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // 4. User Scores Dictionary (loaded from live backend)
   const [scores, setScores] = useState({});
@@ -663,195 +670,180 @@ export function TaskProvider({ children }) {
     }
 
     try {
-      // 0. Verify and fetch live authenticated user profile (/api/auth/me)
-      try {
-        const meRes = await authApi.getMe();
-        if (meRes?.success && meRes.data) {
-          const liveUser = backendUserToFrontend(meRes.data);
-          const compObj = meRes.data?.company || liveUser.company || null;
-          const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? liveUser.allowCompanyUserCreation);
-          const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? liveUser.allowCompanyDepartmentCreation);
+      // Fetch Core Profile, Tasks, Users, and Scores in PARALLEL for ultra-fast startup (<200ms)
+      const [meResSettled, tasksResSettled, usersResSettled, scoresResSettled] = await Promise.allSettled([
+        authApi.getMe(),
+        taskApi.getTasks({ limit: 500, sortBy: 'createdAt', order: 'desc' }),
+        userApi.getUsers(),
+        scoreApi.getAllScores()
+      ]);
 
-          setCurrentUser(prev => {
-            if (
-              prev?.id === liveUser.id &&
-              prev?.role === liveUser.role &&
-              prev?.email === liveUser.email &&
-              Boolean(prev?.allowCompanyUserCreation) === canCreateUsers &&
-              Boolean(prev?.allowCompanyDepartmentCreation) === canCreateDepartments &&
-              prev?.company?._id === (compObj?._id || compObj)
-            ) {
-              return prev; // Avoid new object reference if identical
-            }
-            const isAdm = liveUser.role === 'admin' || liveUser.role === 'super_admin' || liveUser.backendRole === 'admin' || liveUser.backendRole === 'super_admin';
-            const isMgr = isAdm || liveUser.role === 'manager';
-            const userPerms = Array.isArray(liveUser.permissions) ? liveUser.permissions : [];
+      // Process 0. Profile
+      if (meResSettled.status === 'fulfilled' && meResSettled.value?.success && meResSettled.value.data) {
+        const meRes = meResSettled.value;
+        const liveUser = backendUserToFrontend(meRes.data);
+        const compObj = meRes.data?.company || liveUser.company || null;
+        const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? liveUser.allowCompanyUserCreation ?? meRes.data?.allowCompanyUserCreation);
+        const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? liveUser.allowCompanyDepartmentCreation ?? meRes.data?.allowCompanyDepartmentCreation);
+
+        setCurrentUser(prev => {
+          if (
+            prev?.id === liveUser.id &&
+            prev?.role === liveUser.role &&
+            prev?.email === liveUser.email &&
+            Boolean(prev?.allowCompanyUserCreation) === canCreateUsers &&
+            Boolean(prev?.allowCompanyDepartmentCreation) === canCreateDepartments &&
+            prev?.company?._id === (compObj?._id || compObj)
+          ) {
+            return prev;
+          }
+          const isAdm = liveUser.role === 'admin' || liveUser.role === 'super_admin' || liveUser.backendRole === 'admin' || liveUser.backendRole === 'super_admin';
+          const isMgr = isAdm || liveUser.role === 'manager';
+          const userPerms = Array.isArray(liveUser.permissions) ? liveUser.permissions : [];
+          const userPermsArray = [...userPerms];
+          userPermsArray.hasTaskAccess = true;
+          userPermsArray.hasCrmAccess = isAdm || userPerms.includes('crm');
+          userPermsArray.canAccessCRM = isAdm || userPerms.includes('crm');
+          userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task') || userPerms.includes('tasks_view_all');
+          userPermsArray.canViewTeamTasks = isMgr || userPerms.includes('view_task');
+          userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
+          userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
+          userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
+          userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
+          userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
+          userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
+          userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
+          userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
+          userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
+          userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
+          userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+
+          return {
+            ...prev,
+            ...liveUser,
+            company: compObj || prev?.company || null,
+            allowCompanyUserCreation: canCreateUsers,
+            allowCompanyDepartmentCreation: canCreateDepartments,
+            permissions: userPermsArray,
+            permissionsList: userPerms
+          };
+        });
+        setIsLiveBackend(true);
+      } else if (meResSettled.status === 'rejected' && meResSettled.reason?.status === 401) {
+        setCurrentUser(null);
+        localStorage.removeItem('niltone_token');
+        localStorage.removeItem('niltone_task_user_v1');
+      }
+
+      // Process 1. Tasks (Immediate UI display + caching)
+      if (tasksResSettled.status === 'fulfilled' && tasksResSettled.value?.success && Array.isArray(tasksResSettled.value.data)) {
+        const mappedTasks = tasksResSettled.value.data.map(backendTaskToFrontend);
+        setTasks(mappedTasks);
+        setIsLiveBackend(true);
+        try {
+          localStorage.setItem('niltone_cached_tasks_v1', JSON.stringify(mappedTasks));
+        } catch (e) { }
+      }
+
+      // Process 2. Users
+      if (usersResSettled.status === 'fulfilled' && usersResSettled.value?.success && Array.isArray(usersResSettled.value.data)) {
+        const mappedUsers = usersResSettled.value.data.map(backendUserToFrontend);
+        setUsers(mappedUsers);
+      }
+
+      // Process 3. Doer Scores
+      if (scoresResSettled.status === 'fulfilled' && scoresResSettled.value?.success && Array.isArray(scoresResSettled.value.data)) {
+        const scoreMap = {};
+        scoresResSettled.value.data.forEach((item) => {
+          const uId = item.userId?._id || item.userId;
+          if (uId) scoreMap[uId] = item.score;
+        });
+        setScores((prev) => ({ ...prev, ...scoreMap }));
+      }
+
+      // Process Secondary Data in PARALLEL (Holidays, Weekly Off, Settings, Notifications)
+      const [
+        holidaysResSettled,
+        weeklyResSettled,
+        settingsResSettled,
+        notifResSettled
+      ] = await Promise.allSettled([
+        fetchHolidays({ year: new Date().getFullYear() }).then(() => checkHolidayReminder()).catch(() => {}),
+        holidayApi.getWeeklyOff(),
+        settingsApi.getSettings(),
+        notificationApi.getNotifications()
+      ]);
+
+      // Process Weekly Offs
+      if (weeklyResSettled.status === 'fulfilled' && weeklyResSettled.value?.success && Array.isArray(weeklyResSettled.value.data) && weeklyResSettled.value.data.length > 0) {
+        const orgRule = weeklyResSettled.value.data.find((w) => w.scope === 'organization');
+        const memberRules = weeklyResSettled.value.data.filter((w) => w.scope === 'user' && w.user);
+
+        const memberMap = {};
+        memberRules.forEach((rule) => {
+          const uId = rule.user?._id || rule.user;
+          if (uId) memberMap[uId] = rule.offDays;
+        });
+
+        let orgOffDays = orgRule?.offDays;
+        if (!orgOffDays || (Array.isArray(orgOffDays) && orgOffDays.length === 0)) {
+          orgOffDays = [OVERALL_WEEKLY_OFF];
+        }
+        setWeeklyOffs({
+          overallWeeklyOff: Array.isArray(orgOffDays) ? orgOffDays : [orgOffDays],
+          memberWeeklyOffs: Object.keys(memberMap).length > 0 ? memberMap : MEMBER_WEEKLY_OFFS
+        });
+      }
+
+      // Process Task Settings
+      if (settingsResSettled.status === 'fulfilled' && settingsResSettled.value?.success && settingsResSettled.value.data?.taskTypes?.length > 0) {
+        const mappedTypes = settingsResSettled.value.data.taskTypes.map((t, idx) => ({
+          id: t._id || `tt-${idx + 1}`,
+          name: t.name,
+          compulsoryDeliverable: t.isAttachmentCompulsory || false,
+          requirements: t.description ? [t.description] : []
+        }));
+        setTaskTypes(mappedTypes);
+      }
+
+      // Process Live Notifications (with read & deletion persistence)
+      if (notifResSettled.status === 'fulfilled' && notifResSettled.value?.success && Array.isArray(notifResSettled.value.data)) {
+        let locallyReadIds = new Set();
+        let locallyDeletedIds = new Set();
+        let locallyDeletedSigs = new Set();
+        try {
+          const savedRead = localStorage.getItem('niltone_read_notification_ids');
+          if (savedRead) locallyReadIds = new Set(JSON.parse(savedRead));
+          const savedDeleted = localStorage.getItem('niltone_deleted_notification_ids');
+          if (savedDeleted) locallyDeletedIds = new Set(JSON.parse(savedDeleted));
+          const savedSig = localStorage.getItem('niltone_deleted_notification_signatures');
+          if (savedSig) locallyDeletedSigs = new Set(JSON.parse(savedSig));
+        } catch (e) { }
+
+        const mappedNotifs = notifResSettled.value.data
+          .filter((n) => {
+            const notifId = n._id || n.id;
+            if (locallyDeletedIds.has(notifId)) return false;
+            const sig = `${n.title || ''}|${n.message || ''}`.trim().toLowerCase();
+            if (locallyDeletedSigs.has(sig)) return false;
+            return true;
+          })
+          .map((n) => {
+            const notifId = n._id || n.id;
+            const isRead = Boolean(n.read) || locallyReadIds.has(notifId);
             return {
-              ...prev,
-              ...liveUser,
-              company: compObj || prev?.company || null,
-              allowCompanyUserCreation: canCreateUsers,
-              allowCompanyDepartmentCreation: canCreateDepartments,
-              permissions: {
-                hasTaskAccess: true,
-                hasCrmAccess: isAdm || userPerms.includes('crm'),
-                canAccessCRM: isAdm || userPerms.includes('crm'),
-                canViewAllTasks: isAdm || userPerms.includes('tasks_view_all'),
-                canViewTeamTasks: isMgr || userPerms.includes('tasks_view_team'),
-                canManageSettings: isAdm || userPerms.includes('settings'),
-                canManageHolidays: isMgr || userPerms.includes('holidays'),
-                canAssignToEveryone: isAdm || userPerms.includes('tasks_assign_all')
-              }
+              id: notifId,
+              _id: n._id,
+              title: n.title,
+              message: n.message,
+              type: n.type || 'info',
+              timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
+              read: isRead,
+              link: n.link,
+              source: n.source || 'system'
             };
           });
-          setIsLiveBackend(true);
-        }
-      } catch (meErr) {
-        console.warn('Profile fetch notice:', meErr?.message || meErr);
-        if (meErr?.status === 401) {
-          setCurrentUser(null);
-          localStorage.removeItem('niltone_token');
-          localStorage.removeItem('niltone_task_user_v1');
-        }
-      }
-
-      // 1. Fetch Users
-      try {
-        const usersRes = await userApi.getUsers();
-        if (usersRes?.success && Array.isArray(usersRes.data)) {
-          const mappedUsers = usersRes.data.map(backendUserToFrontend);
-          setUsers(mappedUsers);
-        } else {
-          setUsers([]);
-        }
-      } catch (err) {
-        console.warn('Could not fetch live users:', err.message);
-        setUsers([]);
-      }
-
-      // 2. Fetch Tasks (Strictly live backend tasks, never mock data)
-      try {
-        const tasksRes = await taskApi.getTasks({ limit: 500, sortBy: 'createdAt', order: 'desc' });
-        if (tasksRes?.success && Array.isArray(tasksRes.data)) {
-          const mappedTasks = tasksRes.data.map(backendTaskToFrontend);
-          setTasks(mappedTasks);
-          setIsLiveBackend(true);
-        } else {
-          setTasks([]);
-        }
-      } catch (err) {
-        console.warn('Could not fetch live tasks:', err.message);
-        setTasks([]);
-      }
-
-      // 3. Fetch Holidays & Check Annual Planning Reminder Status (December Popup)
-      try {
-        await fetchHolidays({ year: new Date().getFullYear() });
-        await checkHolidayReminder();
-      } catch (err) {
-        console.warn('Could not fetch live holidays or reminder status:', err.message);
-      }
-
-      // 4. Fetch Weekly Offs
-      try {
-        const weeklyRes = await holidayApi.getWeeklyOff();
-        if (weeklyRes?.success && Array.isArray(weeklyRes.data) && weeklyRes.data.length > 0) {
-          const orgRule = weeklyRes.data.find((w) => w.scope === 'organization');
-          const memberRules = weeklyRes.data.filter((w) => w.scope === 'user' && w.user);
-
-          const memberMap = {};
-          memberRules.forEach((rule) => {
-            const uId = rule.user?._id || rule.user;
-            if (uId) memberMap[uId] = rule.offDays;
-          });
-
-          let orgOffDays = orgRule?.offDays;
-          if (!orgOffDays || (Array.isArray(orgOffDays) && orgOffDays.length === 0)) {
-            orgOffDays = [OVERALL_WEEKLY_OFF];
-          }
-          setWeeklyOffs({
-            overallWeeklyOff: Array.isArray(orgOffDays) ? orgOffDays : [orgOffDays],
-            memberWeeklyOffs: Object.keys(memberMap).length > 0 ? memberMap : MEMBER_WEEKLY_OFFS
-          });
-        }
-      } catch (err) {
-        console.warn('Could not fetch live weekly offs:', err.message);
-      }
-
-      // 5. Fetch Doer Scores
-      try {
-        const scoresRes = await scoreApi.getAllScores();
-        if (scoresRes?.success && Array.isArray(scoresRes.data)) {
-          const scoreMap = {};
-          scoresRes.data.forEach((item) => {
-            const uId = item.userId?._id || item.userId;
-            if (uId) scoreMap[uId] = item.score;
-          });
-          setScores((prev) => ({ ...prev, ...scoreMap }));
-        }
-      } catch (err) {
-        console.warn('Could not fetch live scores:', err.message);
-      }
-
-      // 6. Fetch Task Settings
-      try {
-        const settingsRes = await settingsApi.getSettings();
-        if (settingsRes?.success && settingsRes.data?.taskTypes?.length > 0) {
-          const mappedTypes = settingsRes.data.taskTypes.map((t, idx) => ({
-            id: t._id || `tt-${idx + 1}`,
-            name: t.name,
-            compulsoryDeliverable: t.isAttachmentCompulsory || false,
-            requirements: t.description ? [t.description] : []
-          }));
-          setTaskTypes(mappedTypes);
-        }
-      } catch (err) {
-        console.warn('Could not fetch live task settings:', err.message);
-      }
-
-      // 7. Fetch Live Notifications (with read & deletion persistence)
-      try {
-        const notifRes = await notificationApi.getNotifications();
-        if (notifRes?.success && Array.isArray(notifRes.data)) {
-          let locallyReadIds = new Set();
-          let locallyDeletedIds = new Set();
-          let locallyDeletedSigs = new Set();
-          try {
-            const savedRead = localStorage.getItem('niltone_read_notification_ids');
-            if (savedRead) locallyReadIds = new Set(JSON.parse(savedRead));
-            const savedDeleted = localStorage.getItem('niltone_deleted_notification_ids');
-            if (savedDeleted) locallyDeletedIds = new Set(JSON.parse(savedDeleted));
-            const savedSig = localStorage.getItem('niltone_deleted_notification_signatures');
-            if (savedSig) locallyDeletedSigs = new Set(JSON.parse(savedSig));
-          } catch (e) { }
-
-          const mappedNotifs = notifRes.data
-            .filter((n) => {
-              const notifId = n._id || n.id;
-              if (locallyDeletedIds.has(notifId)) return false;
-              const sig = `${n.title || ''}|${n.message || ''}`.trim().toLowerCase();
-              if (locallyDeletedSigs.has(sig)) return false;
-              return true;
-            })
-            .map((n) => {
-              const notifId = n._id || n.id;
-              const isRead = Boolean(n.read) || locallyReadIds.has(notifId);
-              return {
-                id: notifId,
-                _id: n._id,
-                title: n.title,
-                message: n.message,
-                type: n.type || 'info',
-                timestamp: n.createdAt || n.timestamp || new Date().toISOString(),
-                read: isRead,
-                link: n.link,
-                source: n.source || 'system'
-              };
-            });
-          setNotifications(mappedNotifs);
-        }
-      } catch (err) {
-        console.warn('Could not fetch live notifications:', err.message);
+        setNotifications(mappedNotifs);
       }
 
       // 8. Fetch Live Role Master, Departments, Designations, Tree & Permissions
@@ -893,26 +885,36 @@ export function TaskProvider({ children }) {
           const backendUser = meRes.data;
           const mappedUser = backendUserToFrontend(backendUser);
           const compObj = backendUser?.company || mappedUser.company || null;
-          const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
-          const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation);
+          const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation ?? backendUser?.allowCompanyUserCreation);
+          const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation ?? backendUser?.allowCompanyDepartmentCreation);
           const isAdm = mappedUser.role === 'admin' || mappedUser.role === 'super_admin' || mappedUser.backendRole === 'admin' || mappedUser.backendRole === 'super_admin';
           const isMgr = isAdm || mappedUser.role === 'manager';
           const userPerms = Array.isArray(mappedUser.permissions) ? mappedUser.permissions : [];
+          const userPermsArray = [...userPerms];
+          userPermsArray.hasTaskAccess = true;
+          userPermsArray.hasCrmAccess = isAdm || userPerms.includes('crm');
+          userPermsArray.canAccessCRM = isAdm || userPerms.includes('crm');
+          userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task') || userPerms.includes('tasks_view_all');
+          userPermsArray.canViewTeamTasks = isMgr || userPerms.includes('view_task');
+          userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
+          userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
+          userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
+          userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
+          userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
+          userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
+          userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
+          userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
+          userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
+          userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
+          userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+
           const authenticatedUser = {
             ...mappedUser,
             company: compObj,
             allowCompanyUserCreation: canCreateUsers,
             allowCompanyDepartmentCreation: canCreateDepartments,
-            permissions: {
-              hasTaskAccess: true,
-              hasCrmAccess: isAdm || userPerms.includes('crm'),
-              canAccessCRM: isAdm || userPerms.includes('crm'),
-              canViewAllTasks: isAdm || userPerms.includes('tasks_view_all'),
-              canViewTeamTasks: isMgr || userPerms.includes('tasks_view_team'),
-              canManageSettings: isAdm || userPerms.includes('settings'),
-              canManageHolidays: isMgr || userPerms.includes('holidays'),
-              canAssignToEveryone: isAdm || userPerms.includes('tasks_assign_all')
-            }
+            permissions: userPermsArray,
+            permissionsList: userPerms
           };
           setCurrentUser(authenticatedUser);
           localStorage.setItem('niltone_task_user_v1', JSON.stringify(authenticatedUser));
@@ -1028,6 +1030,10 @@ export function TaskProvider({ children }) {
     setCurrentUser(userObj);
     setIsLiveBackend(true);
     addToast(`Welcome, ${userObj.name}! Signed in successfully.`, 'success');
+    // Pre-fetch live data in parallel right at login moment for zero perceived latency
+    try {
+      fetchLiveBackendData({ silent: true }).catch(() => {});
+    } catch (e) { }
   };
 
   const registerUser = async (userData) => {

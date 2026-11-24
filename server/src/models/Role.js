@@ -9,6 +9,7 @@ const ALL_SYSTEM_PERMISSIONS = [
   'change_status',
   'complete_task',
   'cancel_task',
+  'delete_task',
   'view_doer_score',
   'view_task_reports',
   'manage_task_settings',

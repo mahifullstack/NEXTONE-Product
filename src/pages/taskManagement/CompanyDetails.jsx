@@ -10,6 +10,7 @@ import {
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { companyApi, userApi, departmentApi, renewalApi } from '../../utils/api.js';
 import { calculateMinusScore, calculateDoerScore, isTaskCompletedDelayed } from '../../utils/score.js';
+import { isTaskOverdue } from '../../utils/dataMappers.js';
 
 // Safe minus deficit calculation helper
 const safeCalculateMinusScore = (totalAssigned, onTime = 0, delayed = 0) => {
@@ -238,7 +239,11 @@ export const CompanyDetails = () => {
     try {
       const res = await companyApi.getCompanyDepartments(companyId);
       if (res?.success && Array.isArray(res.data)) {
-        setDepartments(res.data);
+        const compDepts = res.data.filter(d => {
+          const dComp = (d.company?._id || d.company || d.companyId)?.toString();
+          return !dComp || dComp === companyId?.toString();
+        });
+        setDepartments(compDepts);
       } else {
         setDepartments([]);
       }
@@ -249,6 +254,23 @@ export const CompanyDetails = () => {
       setIsLoadingDepartments(false);
     }
   }, [companyId, addToast]);
+
+  // Accurately computed company user metrics (excluding company owner)
+  const companyUserMetrics = useMemo(() => {
+    let count = 0;
+    if (Array.isArray(users) && users.length > 0) {
+      count = users.filter(u => !u.isCompanyAccount && !u.isCompanyOwner && u.role !== 'owner' && u.companyRole !== 'owner').length;
+    } else if (company?.userCount !== undefined) {
+      count = company.userCount;
+    } else if (company?.activeUsersCount !== undefined) {
+      count = company.activeUsersCount;
+    }
+    const limit = company?.userLimit || 5;
+    const isExhausted = count >= limit;
+    const available = Math.max(0, limit - count);
+    const percent = Math.min(100, Math.round((count / limit) * 100));
+    return { count, limit, isExhausted, available, percent };
+  }, [users, company]);
 
   // Load Renewal Requests for this company
   const loadCompanyRenewals = useCallback(async () => {
@@ -283,10 +305,12 @@ export const CompanyDetails = () => {
     } else if (activeTab === 'users') {
       loadCompanyUsers();
       loadCompanyDepartments();
+      loadCompanyTasks();
     } else if (activeTab === 'tasks') {
       loadCompanyTasks();
     } else if (activeTab === 'reports') {
       loadCompanyReports();
+      loadCompanyUsers();
     } else if (activeTab === 'renewals') {
       loadCompanyRenewals();
       loadCompanyDetails();
@@ -916,12 +940,69 @@ export const CompanyDetails = () => {
     return map;
   }, [reportData]);
 
+  // Dynamic user Doer Score calculation combining reportData and live tasks
+  const userDoerScoreMap = useMemo(() => {
+    const map = {};
+    (users || []).forEach((u) => {
+      const uId = String(u._id || u.id);
+      const uEmail = (u.email || '').toLowerCase();
+
+      // Compute directly from tasks for accuracy
+      const userTasks = (tasks || []).filter((t) => {
+        const aId = t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || t.doerId;
+        const aEmail = (t.assignedTo?.email || '').toLowerCase();
+        return (aId && String(aId) === uId) || (uEmail && aEmail === uEmail);
+      });
+
+      if (userTasks.length === 0) {
+        map[uId] = userScoreLookup[uId] || (uEmail && userScoreLookup[uEmail]) || '0.00%';
+        return;
+      }
+
+      let onTime = 0;
+      let delayed = 0;
+      let overdue = 0;
+
+      userTasks.forEach((t) => {
+        const s = (t.status || 'pending').toLowerCase();
+        if (s === 'completed') {
+          const isDel =
+            t.isOnTime === false ||
+            t.isDelayed === true ||
+            t.isLate === true ||
+            t.scoreStatus === 'delayed' ||
+            t.scoreStatus === 'late' ||
+            (t.dueDate && t.completionDate && new Date(t.completionDate) > new Date(t.dueDate));
+          if (isDel) delayed++;
+          else onTime++;
+        } else if (s !== 'cancelled') {
+          if (isTaskOverdue(t)) {
+            overdue++;
+          }
+        }
+      });
+
+      const evaluated = onTime + delayed + overdue;
+      if (evaluated === 0) {
+        // All tasks are currently pending on-track within deadline
+        map[uId] = '0.00%';
+      } else {
+        const earned = (onTime * 1.0) + (delayed * 0.5) + (overdue * 0.0);
+        const rate = (earned / evaluated) * 100;
+        const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
+        map[uId] = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
+      }
+    });
+    return map;
+  }, [users, tasks, userScoreLookup]);
+
   // Overall Task & Score Summary for the Tasks Management Tab
   const taskStats = useMemo(() => {
     const total = tasks.length;
     let completed = 0;
     let onTime = 0;
     let delayed = 0;
+    let overdue = 0;
     let pending = 0;
 
     tasks.forEach((t) => {
@@ -939,10 +1020,21 @@ export const CompanyDetails = () => {
         else onTime++;
       } else if (s !== 'cancelled') {
         pending++;
+        if (isTaskOverdue(t)) {
+          overdue++;
+        }
       }
     });
 
-    const minusScore = safeCalculateMinusScore(total, onTime, delayed);
+    const evaluated = onTime + delayed + overdue;
+    let minusScore = '0.00%';
+    if (evaluated > 0) {
+      const earned = (onTime * 1.0) + (delayed * 0.5) + (overdue * 0.0);
+      const rate = (earned / evaluated) * 100;
+      const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
+      minusScore = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
+    }
+
     return { total, completed, onTime, delayed, pending, minusScore };
   }, [tasks]);
 
@@ -957,11 +1049,7 @@ export const CompanyDetails = () => {
       task.scoreStatus === 'late' ||
       (task.dueDate && task.completionDate && new Date(task.completionDate) > new Date(task.dueDate));
 
-    const isOverdue =
-      task.dueDate &&
-      new Date(task.dueDate) < new Date() &&
-      s !== 'completed' &&
-      s !== 'cancelled';
+    const isOverdue = isTaskOverdue(task);
 
     if (s === 'completed') {
       if (isDelayed) {
@@ -1279,9 +1367,9 @@ export const CompanyDetails = () => {
                 <Users size={17} color={BRAND} />
               </div>
               <div style={{ fontSize: '24px', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
-                {company.activeUsersCount || company.userCount || users.length || 0}
+                {companyUserMetrics.count}
                 <span style={{ fontSize: '13px', fontWeight: 500, color: '#64748b', marginLeft: 4 }}>
-                  / {company.userLimit || 5} limit
+                  / {companyUserMetrics.limit} limit
                 </span>
               </div>
               <div style={{ fontSize: '11.5px', color: BRAND, fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -1363,13 +1451,13 @@ export const CompanyDetails = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '12px', fontWeight: 600 }}>
                 <span>Available Slots</span>
-                <ShieldCheck size={17} color={company.isLimitExhausted ? '#e11d48' : '#059669'} />
+                <ShieldCheck size={17} color={companyUserMetrics.isExhausted ? '#e11d48' : '#059669'} />
               </div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: company.isLimitExhausted ? '#e11d48' : '#059669', marginTop: 8 }}>
-                {company.availableSlots ?? Math.max(0, (company.userLimit || 5) - (company.userCount || 0))}
+              <div style={{ fontSize: '24px', fontWeight: 800, color: companyUserMetrics.isExhausted ? '#e11d48' : '#059669', marginTop: 8 }}>
+                {companyUserMetrics.available}
               </div>
-              <div style={{ fontSize: '11.5px', color: company.isLimitExhausted ? '#e11d48' : '#059669', fontWeight: 600, marginTop: 4 }}>
-                {company.isLimitExhausted ? 'Limit Exhausted' : 'Slots Ready'} &rarr;
+              <div style={{ fontSize: '11.5px', color: companyUserMetrics.isExhausted ? '#e11d48' : '#059669', fontWeight: 600, marginTop: 4 }}>
+                {companyUserMetrics.isExhausted ? 'Limit Exhausted' : 'Slots Ready'} &rarr;
               </div>
             </div>
           </div>
@@ -1694,10 +1782,10 @@ export const CompanyDetails = () => {
                     borderRadius: 20,
                     fontSize: '12px',
                     fontWeight: 700,
-                    backgroundColor: company.isLimitExhausted ? '#fee2e2' : '#ecfdf5',
-                    color: company.isLimitExhausted ? '#b91c1c' : '#047857'
+                    backgroundColor: companyUserMetrics.isExhausted ? '#fee2e2' : '#ecfdf5',
+                    color: companyUserMetrics.isExhausted ? '#b91c1c' : '#047857'
                   }}>
-                    {company.isLimitExhausted ? 'Exhausted' : `${company.availableSlots ?? Math.max(0, (company.userLimit || 5) - (company.userCount || 0))} Available`}
+                    {companyUserMetrics.isExhausted ? 'Exhausted' : `${companyUserMetrics.available} Available`}
                   </span>
                 </div>
 
@@ -1705,14 +1793,14 @@ export const CompanyDetails = () => {
                   {/* Big Number Utilization */}
                   <div>
                     <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '26px', fontWeight: 800, color: company.isLimitExhausted ? '#e11d48' : '#0f172a' }}>
-                        {company.activeUsersCount || company.userCount || users.length || 0}
+                      <span style={{ fontSize: '26px', fontWeight: 800, color: companyUserMetrics.isExhausted ? '#e11d48' : '#0f172a' }}>
+                        {companyUserMetrics.count}
                         <span style={{ fontSize: '16px', fontWeight: 600, color: '#64748b', marginLeft: 4 }}>
-                          / {company.userLimit || 5} Slots
+                          / {companyUserMetrics.limit} Slots
                         </span>
                       </span>
                       <span style={{ fontSize: '12px', color: '#64748b' }}>
-                        {Math.min(100, Math.round(((company.activeUsersCount || company.userCount || users.length || 0) / (company.userLimit || 5)) * 100))}% Used
+                        {companyUserMetrics.percent}% Used
                       </span>
                     </div>
 
@@ -1721,8 +1809,8 @@ export const CompanyDetails = () => {
                       <div
                         style={{
                           height: '100%',
-                          width: `${Math.min(100, Math.round(((company.activeUsersCount || company.userCount || users.length || 0) / (company.userLimit || 5)) * 100))}%`,
-                          backgroundColor: company.isLimitExhausted ? '#e11d48' : ((company.activeUsersCount || company.userCount || 0) / (company.userLimit || 5)) > 0.8 ? '#f59e0b' : '#059669',
+                          width: `${companyUserMetrics.percent}%`,
+                          backgroundColor: companyUserMetrics.isExhausted ? '#e11d48' : (companyUserMetrics.count / companyUserMetrics.limit) > 0.8 ? '#f59e0b' : '#059669',
                           borderRadius: 4,
                           transition: 'width 0.3s ease'
                         }}
@@ -1732,13 +1820,13 @@ export const CompanyDetails = () => {
 
                   <div style={{ backgroundColor: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ color: '#64748b', fontSize: '12px' }}>Approved Capacity:</span>
-                    <span style={{ fontWeight: 700, color: '#0f172a' }}>{company.userLimit || 5} Total User Accounts</span>
+                    <span style={{ fontWeight: 700, color: '#0f172a' }}>{companyUserMetrics.limit} Total User Accounts</span>
                   </div>
 
                   <div style={{ backgroundColor: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ color: '#64748b', fontSize: '12px' }}>Remaining Free Slots:</span>
-                    <span style={{ fontWeight: 700, color: company.isLimitExhausted ? '#e11d48' : '#059669' }}>
-                      {company.availableSlots ?? Math.max(0, (company.userLimit || 5) - (company.userCount || 0))} slots free
+                    <span style={{ fontWeight: 700, color: companyUserMetrics.isExhausted ? '#e11d48' : '#059669' }}>
+                      {companyUserMetrics.available} slots free
                     </span>
                   </div>
                 </div>
@@ -2581,6 +2669,7 @@ export const CompanyDetails = () => {
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Name & Contact</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Role</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Department</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 600 }}>Doer Score</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Status</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600 }}>Account Validity</th>
                     <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'center' }}>Actions</th>
@@ -2672,6 +2761,33 @@ export const CompanyDetails = () => {
                           {u.designation?.designationName && (
                             <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: 3 }}>{u.designation.designationName}</div>
                           )}
+                        </td>
+
+                        {/* Doer Score Column */}
+                        <td style={{ padding: '14px 16px' }}>
+                          {(() => {
+                            const rawScore = userDoerScoreMap[String(u._id)] || userScoreLookup[String(u._id)] || (u.email && userScoreLookup[u.email.toLowerCase()]) || '0.00%';
+                            const isZeroDeficit = parseFloat(rawScore) === 0;
+                            return (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  backgroundColor: isZeroDeficit ? '#dcfce7' : '#fee2e2',
+                                  color: isZeroDeficit ? '#15803d' : '#dc2626',
+                                  border: `1px solid ${isZeroDeficit ? '#bbf7d0' : '#fecaca'}`,
+                                }}
+                              >
+                                <Award size={12} />
+                                <span>{rawScore} {isZeroDeficit ? '(100%)' : ''}</span>
+                              </span>
+                            );
+                          })()}
                         </td>
 
                         <td style={{ padding: '14px 16px' }}>
@@ -2980,9 +3096,12 @@ export const CompanyDetails = () => {
                       const priorityColor =
                         priority === 'urgent' ? '#e11d48' : priority === 'high' ? '#ea580c' : priority === 'low' ? '#059669' : '#0284c7';
 
-                      const doerId = t.assignedTo?._id || t.assignedTo?.id || t.assignedTo;
+                      const doerId = t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || t.doerId;
                       const doerEmail = t.assignedTo?.email;
-                      const doerOverallScore = (doerId && userScoreLookup[String(doerId)]) || (doerEmail && userScoreLookup[doerEmail.toLowerCase()]) || '0.00%';
+                      const doerOverallScore =
+                        (doerId && (userDoerScoreMap[String(doerId)] || userScoreLookup[String(doerId)])) ||
+                        (doerEmail && (userDoerScoreMap[doerEmail.toLowerCase()] || userScoreLookup[doerEmail.toLowerCase()])) ||
+                        '0.00%';
                       const isDoerZeroDeficit = parseFloat(doerOverallScore) === 0;
 
                       const isRevised = Boolean(t.isRevised || t.revisionCount > 0 || (Array.isArray(t.revisions) && t.revisions.length > 0));
@@ -3115,7 +3234,7 @@ export const CompanyDetails = () => {
             <div style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: '16px 20px', border: '1px solid #e2e8f0' }}>
               <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Active Employees</span>
               <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', marginTop: 6 }}>
-                {reportData.summary?.totalUsers || 0}
+                {users.length > 0 ? users.length : (reportData.summary?.totalUsers || 0)}
               </div>
               <span style={{ fontSize: '12px', color: '#64748b' }}>In this company</span>
             </div>
@@ -3137,15 +3256,31 @@ export const CompanyDetails = () => {
                 </tr>
               </thead>
               <tbody>
-                {(reportData.userPerformance || []).map((u) => (
-                  <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '12px 18px', fontWeight: 600, color: '#0f172a' }}>{u.name}</td>
-                    <td style={{ padding: '12px 18px', color: '#334155' }}>{u.total}</td>
-                    <td style={{ padding: '12px 18px', color: '#059669', fontWeight: 600 }}>{u.completed}</td>
-                    <td style={{ padding: '12px 18px', color: '#2563eb' }}>{u.inProgress}</td>
-                    <td style={{ padding: '12px 18px', color: '#64748b' }}>{u.pending}</td>
-                  </tr>
-                ))}
+                {(() => {
+                  const companyUserIds = new Set(users.map(u => String(u._id || u.id)));
+                  const list = (reportData.userPerformance || []).filter(u => {
+                    if (companyUserIds.size === 0) return true;
+                    return companyUserIds.has(String(u._id || u.userId || u.id));
+                  });
+                  if (list.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={5} style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
+                          No team performance records found for this company.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return list.map((u) => (
+                    <tr key={u._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '12px 18px', fontWeight: 600, color: '#0f172a' }}>{u.name}</td>
+                      <td style={{ padding: '12px 18px', color: '#334155' }}>{u.total}</td>
+                      <td style={{ padding: '12px 18px', color: '#059669', fontWeight: 600 }}>{u.completed}</td>
+                      <td style={{ padding: '12px 18px', color: '#2563eb' }}>{u.inProgress}</td>
+                      <td style={{ padding: '12px 18px', color: '#64748b' }}>{u.pending}</td>
+                    </tr>
+                  ));
+                })()}
               </tbody>
             </table>
           </div>

@@ -571,11 +571,11 @@ export const TaskDetails = () => {
             </button>
           )}
 
-          {/* Edit Task */}
+          {/* Edit Task (Unified with Create Form) */}
           {canEdit && (
             <button
               type="button"
-              onClick={() => setIsEditModalOpen(true)}
+              onClick={() => navigate(`/tasks/${task._id || task.id || id}/edit`)}
               style={{
                 background: '#ffffff',
                 color: '#0f172a',

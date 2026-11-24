@@ -32,13 +32,20 @@ export const Holidays = () => {
   const currentYear = new Date().getFullYear();
   const activeYear = selectedHolidayYear || currentYear;
 
+  const userPerms = Array.isArray(currentUser?.permissions) 
+    ? currentUser.permissions 
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+
   const isAdmin = (
     currentUser?.role === 'admin' || 
     currentUser?.backendRole === 'admin' || 
     currentUser?.role === 'super_admin' ||
     currentUser?.backendRole === 'super_admin' ||
     currentUser?.role === 'superadmin' ||
-    currentUser?.backendRole === 'superadmin'
+    currentUser?.backendRole === 'superadmin' ||
+    currentUser?.isCompanyOwner === true ||
+    userPerms.includes('manage_holidays') ||
+    userPerms.includes('manage_weekly_off')
   );
 
   // Sync reminder modal with context reminder status

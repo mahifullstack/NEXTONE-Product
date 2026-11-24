@@ -314,36 +314,47 @@ export const TaskDashboard = () => {
   }
   const currentUid = currentUser?.id || currentUser?._id;
 
-  // Live Backend State
-  const [liveDashboard, setLiveDashboard] = useState(null);
+  // Live Backend State (with instant cache hydration for zero-latency login)
+  const [liveDashboard, setLiveDashboard] = useState(() => {
+    try {
+      const uId = currentUser?.id || currentUser?._id;
+      if (!uId) return null;
+      const cached = localStorage.getItem(`nexton_cached_dash_${uId}`);
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
   const [userPerformance, setUserPerformance] = useState([]);
   const [isFetchingLive, setIsFetchingLive] = useState(false);
   const [selectedTaskForModal, setSelectedTaskForModal] = useState(null);
   const [activeTodayTab, setActiveTodayTab] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Fetch Live Backend Data (Dashboard summary & User Performance)
+  // Fetch Live Backend Data (Dashboard summary & User Performance in PARALLEL)
   const fetchBackendMetrics = useCallback(async () => {
     setIsFetchingLive(true);
     try {
-      // 1. Dashboard summary
-      try {
-        const dashRes = await taskApi.getDashboard();
-        if (dashRes && dashRes.success && dashRes.data) {
-          setLiveDashboard(dashRes.data);
-        }
-      } catch (err) {
-        console.warn('Live dashboard fetch notice:', err.message);
+      const [dashResSettled, perfResSettled] = await Promise.allSettled([
+        taskApi.getDashboard(),
+        getStoredToken() ? reportApi.getUserPerformance() : Promise.resolve(null)
+      ]);
+
+      // 1. Process Dashboard summary
+      if (dashResSettled.status === 'fulfilled' && dashResSettled.value?.success && dashResSettled.value.data) {
+        setLiveDashboard(dashResSettled.value.data);
+        try {
+          const uId = currentUser?.id || currentUser?._id;
+          if (uId) {
+            localStorage.setItem(`nexton_cached_dash_${uId}`, JSON.stringify(dashResSettled.value.data));
+          }
+        } catch (e) { }
       }
 
-      // 2. User Performance Report (auto-scoped by role on backend)
-      // Fetch for all authenticated roles - backend and frontend enforce 5-tier RBAC
-      {
+      // 2. Process User Performance Report
+      if (perfResSettled.status === 'fulfilled' && perfResSettled.value?.success && Array.isArray(perfResSettled.value.data)) {
         try {
-          // Only call if we have a valid auth token (avoids 401 on first load)
-          if (!getStoredToken()) return;
-          const perfRes = await reportApi.getUserPerformance();
-          const rawPerf = (perfRes && perfRes.success && Array.isArray(perfRes.data)) ? perfRes.data : [];
+          const rawPerf = perfResSettled.value.data;
 
           // Map existing backend performance by user ID & email & name
           const perfMap = new Map();
@@ -567,28 +578,43 @@ export const TaskDashboard = () => {
     }
   }, [isSuperAdmin, isCompanyOwner, isCompanyAdmin, isHod, isManager, isAdmin, users, tasks, currentUser, activeCompanyContext]);
 
-  // When company workspace switches, immediately reset dashboard data and refetch
-  useEffect(() => {
-    setLiveDashboard(null);
-    setUserPerformance([]);
-    fetchBackendMetrics();
-  }, [fetchBackendMetrics, currentUser?.id, users, tasks, activeCompanyContext]);
+  // Ref to prevent wiping dashboard on internal re-renders
+  const lastFetchedContextKey = React.useRef('');
 
-  // Combined metrics from live dashboard or fallback to context tasks
+  // Refetch live metrics when user or company context actually changes (Never wipe to null!)
+  useEffect(() => {
+    const currentKey = `${currentUser?.id || currentUser?._id}_${activeCompanyContext?._id || 'default'}`;
+    if (lastFetchedContextKey.current !== currentKey) {
+      lastFetchedContextKey.current = currentKey;
+      setUserPerformance([]);
+    }
+    fetchBackendMetrics();
+  }, [currentUser?.id, currentUser?._id, activeCompanyContext?._id, fetchBackendMetrics]);
+
+  // Combined metrics from live dashboard or instant fallback to context tasks
   const summary = useMemo(() => {
     if (liveDashboard?.summary) {
       return liveDashboard.summary;
     }
 
-    // Fallback computation from context tasks
+    // Instant zero-delay computation from context tasks
+    const myId = String(currentUid || '');
+    const myEmail = String(currentUser?.email || '').toLowerCase();
+    const userSubordinates = Array.isArray(currentUser?.subordinates) ? currentUser.subordinates.map(String) : [];
+
     const relevantTasks = isAdmin
       ? tasks
       : isManager
         ? tasks.filter(t => {
-          const doerId = t.doerId || t.assignedTo?._id || t.assignedTo;
-          return doerId === currentUid || (currentUser?.subordinates && currentUser.subordinates.includes(doerId));
+          const doerId = String(t.doerId || t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || '');
+          const doerEmail = String(t.doerEmail || t.assignedTo?.email || '').toLowerCase();
+          return (doerId && doerId === myId) || (myEmail && doerEmail === myEmail) || userSubordinates.includes(doerId);
         })
-        : tasks.filter(t => (t.doerId || t.assignedTo?._id || t.assignedTo) === currentUid);
+        : tasks.filter(t => {
+          const doerId = String(t.doerId || t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || '');
+          const doerEmail = String(t.doerEmail || t.assignedTo?.email || '').toLowerCase();
+          return (doerId && doerId === myId) || (myEmail && doerEmail === myEmail);
+        });
 
     const total = relevantTasks.length;
     const pending = relevantTasks.filter(t => t.status === 'Pending' || t.status === 'pending').length;
@@ -619,15 +645,21 @@ export const TaskDashboard = () => {
 
   const myScopedTasks = useMemo(() => {
     if (isAdmin) return tasks;
+    const myId = String(currentUid || '');
+    const myEmail = String(currentUser?.email || '').toLowerCase();
+    const userSubordinates = Array.isArray(currentUser?.subordinates) ? currentUser.subordinates.map(String) : [];
+
     if (isManager) {
       return tasks.filter(t => {
-        const doerId = t.doerId || t.assignedTo?._id || t.assignedTo;
-        return doerId === currentUid || (currentUser?.subordinates && currentUser.subordinates.includes(doerId));
+        const doerId = String(t.doerId || t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || '');
+        const doerEmail = String(t.doerEmail || t.assignedTo?.email || '').toLowerCase();
+        return (doerId && doerId === myId) || (myEmail && doerEmail === myEmail) || userSubordinates.includes(doerId);
       });
     }
     return tasks.filter(t => {
-      const doerId = t.doerId || t.assignedTo?._id || t.assignedTo;
-      return doerId === currentUid || (currentUser?.email && t.assignedTo?.email?.toLowerCase() === currentUser.email.toLowerCase());
+      const doerId = String(t.doerId || t.assignedTo?._id || t.assignedTo?.id || t.assignedTo || '');
+      const doerEmail = String(t.doerEmail || t.assignedTo?.email || '').toLowerCase();
+      return (doerId && doerId === myId) || (myEmail && doerEmail === myEmail);
     });
   }, [tasks, isAdmin, isManager, currentUid, currentUser]);
 

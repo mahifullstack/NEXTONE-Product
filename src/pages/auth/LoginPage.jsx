@@ -150,24 +150,33 @@ export const LoginPage = () => {
         const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
         const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation);
 
+        const userPerms = Array.isArray(backendUser.permissions) ? backendUser.permissions : (Array.isArray(mappedUser.permissions) ? mappedUser.permissions : []);
+        const userPermsArray = [...userPerms];
+        userPermsArray.hasTaskAccess = true;
+        userPermsArray.hasCrmAccess = isAdm;
+        userPermsArray.canAccessCRM = isAdm;
+        userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task');
+        userPermsArray.canViewTeamTasks = isMgr;
+        userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
+        userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
+        userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
+        userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
+        userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
+        userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
+        userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
+        userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
+        userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
+        userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
+        userPermsArray.canManageCompanies = isSuperAdmin;
+        userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+
         const authenticatedUser = {
           ...mappedUser,
           company: compObj,
           allowCompanyUserCreation: canCreateUsers,
           allowCompanyDepartmentCreation: canCreateDepartments,
-          permissions: {
-            hasTaskAccess: true,
-            hasCrmAccess: isAdm,
-            canAccessCRM: isAdm,
-            canViewAllTasks: isAdm,
-            canViewTeamTasks: isMgr,
-            canManageSettings: isAdm,
-            canManageHolidays: isMgr,
-            canAssignToEveryone: isAdm,
-            canManageUsers: isAdm,
-            canManageCompanies: isSuperAdmin,
-            ...(Array.isArray(backendUser.permissions) ? backendUser.permissions.reduce((acc, p) => ({ ...acc, [p]: true }), {}) : {})
-          }
+          permissions: userPermsArray,
+          permissionsList: userPerms
         };
 
         loginUser(authenticatedUser, backendUser.token);
@@ -276,6 +285,9 @@ export const LoginPage = () => {
 
       if (res?.success) {
         setSuccessMsg(res.message || 'A 6-digit OTP code has been dispatched to your email address.');
+        if (res.data?.otp) {
+          setForgotOtp(res.data.otp);
+        }
         setResendCooldown(60);
         setForgotStep(2);
       } else {
@@ -306,6 +318,9 @@ export const LoginPage = () => {
       const res = await authApi.forgotPassword(payload);
       if (res?.success) {
         setSuccessMsg(res.message || 'A fresh password reset OTP has been sent to your email.');
+        if (res.data?.otp) {
+          setForgotOtp(res.data.otp);
+        }
         setResendCooldown(60);
       } else {
         setError(res?.message || 'Failed to resend reset email.');
@@ -644,8 +659,7 @@ export const LoginPage = () => {
                           setForgotStep(1);
                           setForgotIdentifier(email.trim() || '');
                           setForgotOtp('');
-                          setDevOtp('');
-                          setNewPassword('')
+                          setNewPassword('');
                           setConfirmPassword('');
                           setError('');
                           setSuccessMsg('');

@@ -86,6 +86,14 @@ const userSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    allowCompanyUserCreation: {
+      type: Boolean,
+      default: false,
+    },
+    allowCompanyDepartmentCreation: {
+      type: Boolean,
+      default: false,
+    },
     reportingManager: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

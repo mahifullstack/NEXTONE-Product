@@ -627,8 +627,33 @@ const updateCompany = async (req, res, next) => {
 
     await company.save();
 
+    // Sync user records permissions for company admin/owner
+    try {
+      const userUpdateFields = {};
+      if (req.body.allowCompanyUserCreation !== undefined) {
+        userUpdateFields.allowCompanyUserCreation = Boolean(req.body.allowCompanyUserCreation);
+      }
+      if (req.body.allowCompanyDepartmentCreation !== undefined) {
+        userUpdateFields.allowCompanyDepartmentCreation = Boolean(req.body.allowCompanyDepartmentCreation);
+      }
+      if (Object.keys(userUpdateFields).length > 0) {
+        await User.updateMany(
+          {
+            $or: [
+              { company: company._id },
+              ...(company.adminUser ? [{ _id: company.adminUser }] : []),
+              ...(company.email ? [{ email: company.email.toLowerCase() }] : []),
+            ]
+          },
+          { $set: userUpdateFields }
+        );
+      }
+    } catch (uErr) {
+      console.warn('[updateCompany] User permission sync note:', uErr.message);
+    }
+
+    let adminU = null;
     if (updatedPasswordPlain) {
-      let adminU = null;
       if (company.adminUser) {
         adminU = await User.findById(company.adminUser);
       }
@@ -639,16 +664,25 @@ const updateCompany = async (req, res, next) => {
         adminU.password = updatedPasswordPlain;
         await adminU.save();
       }
+    }
 
-      if (company.mongoDbUri && company.mongoDbUri.trim()) {
-        try {
-          await syncCompanyToTenantDb(company, updatedPasswordPlain, company.mongoDbUri);
-          if (adminU) {
-            await syncUserToTenantDb(adminU, updatedPasswordPlain, company.mongoDbUri);
+    // ALWAYS sync company and admin user to tenant database if custom mongoDbUri is provided
+    if (company.mongoDbUri && company.mongoDbUri.trim()) {
+      try {
+        await syncCompanyToTenantDb(company, updatedPasswordPlain, company.mongoDbUri);
+        if (!adminU) {
+          if (company.adminUser) {
+            adminU = await User.findById(company.adminUser);
           }
-        } catch (tErr) {
-          console.warn('[updateCompany] Tenant db password sync note:', tErr.message);
+          if (!adminU && company.email) {
+            adminU = await User.findOne({ email: company.email.toLowerCase() });
+          }
         }
+        if (adminU) {
+          await syncUserToTenantDb(adminU, updatedPasswordPlain, company.mongoDbUri);
+        }
+      } catch (tErr) {
+        console.warn('[updateCompany] Tenant db sync note:', tErr.message);
       }
     }
 
@@ -674,6 +708,7 @@ const updateCompany = async (req, res, next) => {
         mongoDbIdentifier: company.mongoDbIdentifier,
         cloudinaryCloudName: company.cloudinaryCloudName,
         allowCompanyUserCreation: company.allowCompanyUserCreation,
+        allowCompanyDepartmentCreation: company.allowCompanyDepartmentCreation,
         userLimit: company.userLimit || 5,
         userSubscriptionStartDate: company.userSubscriptionStartDate || null,
         userSubscriptionEndDate: company.userSubscriptionEndDate || null,
@@ -1145,18 +1180,17 @@ const getCompanyDepartments = async (req, res, next) => {
         $or: [
           { company: id },
           { companyId: id },
-          { company: null },
-          { company: { $exists: false } },
         ],
       })
         .populate('hodId', 'name email role mobile isHod')
         .populate('hod', 'name email role mobile isHod')
-        .populate('users', 'name email role mobile isHod departmentIds')
+        .populate('users', 'name email role mobile isHod departmentIds company')
         .sort({ departmentName: 1 });
 
       return await Promise.all(
         departments.map(async (dept) => {
           const userCount = await User.countDocuments({
+            company: id,
             $or: [
               { department: dept._id },
               { departmentIds: dept._id },
@@ -1165,9 +1199,18 @@ const getCompanyDepartments = async (req, res, next) => {
             isCompanyAccount: { $ne: true },
           });
 
+          const deptObj = dept.toObject();
+          // Filter dept.users to only include users from this company
+          if (Array.isArray(deptObj.users)) {
+            deptObj.users = deptObj.users.filter(u => {
+              const uCompId = (u.company?._id || u.company)?.toString();
+              return !uCompId || uCompId === id.toString();
+            });
+          }
+
           return {
-            ...dept.toObject(),
-            userCount: Math.max(userCount, (dept.users || []).length),
+            ...deptObj,
+            userCount,
           };
         })
       );
@@ -1449,10 +1492,16 @@ const getCompanyReports = async (req, res, next) => {
       });
     }
 
-    const companyRec = await Company.findById(id).select('mongoDbUri name');
+    const companyRec = await Company.findById(id).select('mongoDbUri name adminUser');
 
     const fetchReportsData = async () => {
-      const companyUserIds = await User.find({ company: id }).distinct('_id');
+      const companyUserQuery = {
+        $or: [
+          { company: id },
+          ...(companyRec?.adminUser ? [{ _id: companyRec.adminUser }] : [])
+        ]
+      };
+      const companyUserIds = await User.find(companyUserQuery).distinct('_id');
       return await Promise.all([
         Task.find({
           $or: [
@@ -1460,12 +1509,7 @@ const getCompanyReports = async (req, res, next) => {
             { assignedTo: { $in: companyUserIds } }
           ]
         }).lean(),
-        User.find({
-          $or: [
-            { company: id },
-            { isCompanyAccount: { $ne: true } }
-          ]
-        }).select('name email role isActive department').lean(),
+        User.find(companyUserQuery).select('name email role isActive department company').lean(),
       ]);
     };
 
@@ -1584,9 +1628,10 @@ const getCompanyReports = async (req, res, next) => {
       onTimeAll += u.onTime;
       delayedAll += u.delayed;
 
-      if (u.total > 0) {
+      const evaluated = u.onTime + u.delayed;
+      if (evaluated > 0) {
         const earned = (u.onTime * 1.0) + (u.delayed * 0.5);
-        const rate = (earned / u.total) * 100;
+        const rate = (earned / evaluated) * 100;
         const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
         u.deficitScore = deficit;
         u.scoreString = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
@@ -1597,9 +1642,10 @@ const getCompanyReports = async (req, res, next) => {
     });
 
     let avgDeficitScore = '0.00%';
-    if (totalAssignedAll > 0) {
+    const totalEvaluatedAll = onTimeAll + delayedAll;
+    if (totalEvaluatedAll > 0) {
       const earned = (onTimeAll * 1.0) + (delayedAll * 0.5);
-      const rate = (earned / totalAssignedAll) * 100;
+      const rate = (earned / totalEvaluatedAll) * 100;
       const deficit = Math.min(0, Math.round((rate - 100) * 100) / 100);
       avgDeficitScore = deficit === 0 ? '0.00%' : (deficit % 1 === 0 ? `${deficit.toFixed(0)}%` : `${deficit.toFixed(2)}%`);
     }

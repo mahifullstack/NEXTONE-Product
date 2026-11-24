@@ -175,7 +175,12 @@ const authenticate = async (req, res, next) => {
     }
 
     if (targetMongoUri && typeof targetMongoUri === 'string' && targetMongoUri.trim()) {
-      return withTenantContext(targetMongoUri.trim(), () => next());
+      try {
+        return await withTenantContext(targetMongoUri.trim(), () => next());
+      } catch (tErr) {
+        console.warn('[authMiddleware] Tenant context routing failed, continuing on master DB:', tErr.message);
+        return next();
+      }
     }
 
     return next();

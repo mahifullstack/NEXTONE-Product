@@ -28,21 +28,35 @@ const getTransporter = () => {
   }
 
   const isGmail = host.includes('gmail') || user.includes('@gmail.com');
-  const effectiveHost = isGmail ? (host || 'smtp.gmail.com') : host;
-  const isPort465 = port === 465;
+  const effectiveHost = isGmail ? 'smtp.gmail.com' : host;
+  const isPort465 = port === 465 || (isGmail && port !== 587);
 
-  const transportConfig = {
-    host: effectiveHost,
-    port: port || (isGmail ? 587 : 465),
-    secure: isPort465, // true for port 465, false for port 587
-    auth: { user, pass },
-    tls: {
-      rejectUnauthorized: false,
-    },
-    connectionTimeout: 15000,
-    greetingTimeout: 15000,
-    socketTimeout: 20000,
-  };
+  let transportConfig;
+  if (isGmail) {
+    transportConfig = {
+      service: 'gmail',
+      auth: { user, pass },
+      tls: {
+        rejectUnauthorized: false,
+      },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
+    };
+  } else {
+    transportConfig = {
+      host: effectiveHost,
+      port: port || 465,
+      secure: isPort465,
+      auth: { user, pass },
+      tls: {
+        rejectUnauthorized: false,
+      },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
+    };
+  }
 
   cachedTransporter = nodemailer.createTransport(transportConfig);
   lastSmtpConfigKey = configKey;
@@ -224,17 +238,13 @@ If you did not request a password reset, please ignore this email. Your account 
       ? `Your NEXTONE verification code is ${otp}`
       : 'Password Reset Request - NEXTONE';
 
-    const user = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
+    const user = (process.env.SMTP_USER || 'nextonbiz@gmail.com').trim();
     const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"NEXTONE Security" <${user}>`;
 
     const info = await transporter.sendMail({
       from,
       to,
       replyTo: user,
-      envelope: {
-        from: user,
-        to: Array.isArray(to) ? to : [to],
-      },
       subject,
       text,
       html,

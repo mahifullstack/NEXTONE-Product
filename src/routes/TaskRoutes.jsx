@@ -87,11 +87,11 @@ export const TaskRoutes = () => {
       <Route path="/" element={<RootRouteRedirect />} />
       <Route path="/tasks" element={<RootRouteRedirect />} />
 
-      {/* Doer Score — accessible by all authenticated roles */}
+      {/* Doer Score — accessible by all permitted roles */}
       <Route
         path="/tasks/doer-score"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="view_doer_score">
             <TaskLayout>
               <DoerScoreView />
             </TaskLayout>
@@ -140,9 +140,29 @@ export const TaskRoutes = () => {
           </ProtectedRoute>
         }
       />
-      {/* Create Task */}
+      {/* Create & Edit Task (Unified Full Form) */}
       <Route
         path="/tasks/create"
+        element={
+          <ProtectedRoute requiredPermission="create_task">
+            <TaskLayout>
+              <CreateTask />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/:id/edit"
+        element={
+          <ProtectedRoute>
+            <TaskLayout>
+              <CreateTask />
+            </TaskLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/tasks/edit/:id"
         element={
           <ProtectedRoute>
             <TaskLayout>
@@ -204,7 +224,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/reports"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="view_task_reports">
             <TaskLayout>
               <Reports />
             </TaskLayout>
@@ -253,7 +273,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/users"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="manage_users">
             <TaskLayout>
               {currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' ? (
                 <Navigate to="/tasks/companies" replace />

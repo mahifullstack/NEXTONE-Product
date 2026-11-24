@@ -101,26 +101,17 @@ export const PERMISSION_CATEGORIES = {
 
 export const PERMISSION_DEFINITIONS = [
   // Task Management
-  { key: 'canViewAllTasks', backendKey: 'view_task', label: 'View All Tasks', description: 'See all company tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canViewMyTasks', backendKey: 'view_task', label: 'View My Tasks', description: 'See personal assigned tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canCreateTask', backendKey: 'create_task', label: 'Create Tasks', description: 'Add new tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canEditTask', backendKey: 'edit_task', label: 'Edit Tasks', description: 'Edit task details', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canChangeStatus', backendKey: 'change_status', label: 'Start Tasks', description: 'Change status to In Progress', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canCompleteTask', backendKey: 'complete_task', label: 'Complete Tasks', description: 'Mark tasks done', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canCancelTask', backendKey: 'cancel_task', label: 'Cancel Tasks', description: 'Cancel active tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canDeleteTask', backendKey: 'delete_task', label: 'Delete Tasks', description: 'Permanently delete tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
-  { key: 'canViewTeamTasks', backendKey: 'view_task', label: 'View Team Tasks', description: 'Monitor team tasks', category: PERMISSION_CATEGORIES.TEAM_GOV },
-  { key: 'canAssignTask', backendKey: 'assign_task', label: 'Assign Tasks', description: 'Assign tasks to others', category: PERMISSION_CATEGORIES.TEAM_GOV },
-  { key: 'canReassignTask', backendKey: 'assign_task', label: 'Reassign Tasks', description: 'Reassign active tasks', category: PERMISSION_CATEGORIES.TEAM_GOV },
-  { key: 'canViewDoerScore', backendKey: 'view_doer_score', label: 'View Performance Scores', description: 'View doer score leaderboards', category: PERMISSION_CATEGORIES.TEAM_GOV },
-  { key: 'canViewReports', backendKey: 'view_task_reports', label: 'Task Reports', description: 'View task reports', category: PERMISSION_CATEGORIES.TEAM_GOV },
-  { key: 'canManageFrequency', backendKey: 'manage_frequency', label: 'Task Frequency', description: 'Configure recurring task schedules', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canManageHolidays', backendKey: 'manage_holidays', label: 'Holidays', description: 'Configure holidays', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canManageWeeklyOff', backendKey: 'manage_weekly_off', label: 'Weekly Offs', description: 'Configure weekly offs', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canManageUsers', backendKey: 'manage_users', label: 'User Credentials', description: 'Create & manage users', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canManageDepartments', backendKey: 'manage_departments', label: 'Departments', description: 'Manage departments', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canManageDesignations', backendKey: 'manage_designations', label: 'Designations', description: 'Manage designations', category: PERMISSION_CATEGORIES.ADMIN_CFG },
-  { key: 'canAccessCRM', backendKey: 'view_leads', label: 'CRM Module', description: 'Access CRM System', category: PERMISSION_CATEGORIES.INTEGRATION }
+  { key: 'canViewAllTasks', backendKey: 'view_task', label: 'View Tasks', description: 'Access master task register and company tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canCreateTask', backendKey: 'create_task', label: 'Create Tasks', description: 'Create and schedule new tasks', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canAssignTask', backendKey: 'assign_task', label: 'Assign Tasks to Others', description: 'Delegate tasks to team members across departments', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canEditTask', backendKey: 'edit_task', label: 'Edit Tasks', description: 'Modify task details, deadlines, and deliverables', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canChangeStatus', backendKey: 'change_status', label: 'Change Task Status', description: 'Start tasks and transition status to In Progress', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canCompleteTask', backendKey: 'complete_task', label: 'Mark Task Completed', description: 'Mark deliverables and tasks as Completed', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canDeleteTask', backendKey: 'delete_task', label: 'Delete Tasks', description: 'Permanently remove tasks from master register', category: PERMISSION_CATEGORIES.TASK_OPS },
+  { key: 'canViewDoerScore', backendKey: 'view_doer_score', label: 'View Doer Scores', description: 'Access performance leaderboard & SLA scores', category: PERMISSION_CATEGORIES.TEAM_GOV },
+  { key: 'canViewReports', backendKey: 'view_task_reports', label: 'View Task Reports', description: 'Access compliance reports and completion analytics', category: PERMISSION_CATEGORIES.TEAM_GOV },
+  { key: 'canManageHolidays', backendKey: 'manage_holidays', label: 'Manage Holiday & Weekly Off', description: 'Configure corporate holidays and weekly off schedule', category: PERMISSION_CATEGORIES.ADMIN_CFG },
+  { key: 'canManageUsers', backendKey: 'manage_users', label: 'Manage User Directory', description: 'Create and manage employee accounts & departments', category: PERMISSION_CATEGORIES.ADMIN_CFG }
 ];
 
 export const DEFAULT_ROLE_PERMISSIONS = {
@@ -604,36 +595,59 @@ export function checkUserPermission(
   }
 
   // 2. Embedded user permissions object or array
-  if (user.permissions) {
-    if (Array.isArray(user.permissions)) {
-      const arrayPerms = new Set(user.permissions);
-      const matchesBackend = (key) => {
-        if (arrayPerms.has(key)) return true;
-        if (key === 'task.tasks.view' || key === 'canViewAllTasks' || key === 'canViewMyTasks') return arrayPerms.has('view_task');
-        if (key === 'task.tasks.create' || key === 'canCreateTask') return arrayPerms.has('create_task');
-        if (key === 'task.tasks.edit' || key === 'canEditTask') return arrayPerms.has('edit_task');
-        if (key === 'task.tasks.delete' || key === 'canDeleteTask' || key === 'canCancelTask') return arrayPerms.has('cancel_task') || arrayPerms.has('delete_task');
-        if (key === 'task.tasks.assign' || key === 'canAssignTask' || key === 'canReassignTask') return arrayPerms.has('assign_task');
-        if (key === 'task.mytasks.update' || key === 'canChangeStatus') return arrayPerms.has('change_status');
-        if (key === 'task.mytasks.complete' || key === 'canCompleteTask') return arrayPerms.has('complete_task') || arrayPerms.has('change_status');
-        if (key === 'task.doerscore.view' || key === 'canViewDoerScore') return arrayPerms.has('view_doer_score');
-        if (key === 'task.reports.view' || key === 'canViewReports') return arrayPerms.has('view_task_reports');
-        if (key === 'task.holidays.view' || key === 'task.holidays.create' || key === 'task.holidays.edit' || key === 'canManageHolidays') return arrayPerms.has('manage_holidays');
-        if (key === 'task.holidays.delete' || key === 'canManageWeeklyOff') return arrayPerms.has('manage_weekly_off');
-        if (key === 'admin.users.view' || key === 'admin.users.create' || key === 'admin.users.edit' || key === 'canManageUsers') return arrayPerms.has('manage_users');
-        if (key === 'task.settings.manage' || key === 'canManageTaskSettings') return arrayPerms.has('manage_task_settings');
-        if (key === 'task.settings.frequencies' || key === 'canManageFrequency') return arrayPerms.has('manage_frequency');
-        return false;
-      };
+  const rawPerms = user.permissions;
+  const userPermsArray = Array.isArray(rawPerms)
+    ? rawPerms
+    : Array.isArray(user.permissionsList)
+      ? user.permissionsList
+      : (typeof rawPerms === 'object' && rawPerms !== null)
+        ? Object.keys(rawPerms).filter(k => rawPerms[k] === true)
+        : [];
 
-      for (const ck of candidateKeys) {
-        if (matchesBackend(ck)) return true;
+  if (userPermsArray.length > 0 || (rawPerms && typeof rawPerms === 'object')) {
+    const arrayPerms = new Set(userPermsArray);
+    const matchesBackend = (key) => {
+      if (arrayPerms.has(key)) return true;
+      if (key === 'task.tasks.view' || key === 'canViewAllTasks' || key === 'canViewMyTasks' || key === 'view_task') {
+        return arrayPerms.has('view_task');
       }
-    } else {
-      for (const ck of candidateKeys) {
-        if (user.permissions[ck] !== undefined) {
-          return Boolean(user.permissions[ck]);
-        }
+      if (key === 'task.tasks.create' || key === 'canCreateTask' || key === 'create_task') {
+        return arrayPerms.has('create_task');
+      }
+      if (key === 'task.tasks.edit' || key === 'canEditTask' || key === 'edit_task') {
+        return arrayPerms.has('edit_task');
+      }
+      if (key === 'task.tasks.delete' || key === 'canDeleteTask' || key === 'canCancelTask' || key === 'delete_task' || key === 'cancel_task') {
+        return arrayPerms.has('delete_task') || arrayPerms.has('cancel_task');
+      }
+      if (key === 'task.tasks.assign' || key === 'canAssignTask' || key === 'canReassignTask' || key === 'assign_task') {
+        return arrayPerms.has('assign_task');
+      }
+      if (key === 'task.mytasks.update' || key === 'canChangeStatus' || key === 'change_status') {
+        return arrayPerms.has('change_status');
+      }
+      if (key === 'task.mytasks.complete' || key === 'canCompleteTask' || key === 'complete_task') {
+        return arrayPerms.has('complete_task') || arrayPerms.has('change_status');
+      }
+      if (key === 'task.doerscore.view' || key === 'canViewDoerScore' || key === 'view_doer_score') {
+        return arrayPerms.has('view_doer_score');
+      }
+      if (key === 'task.reports.view' || key === 'canViewReports' || key === 'view_task_reports') {
+        return arrayPerms.has('view_task_reports');
+      }
+      if (key === 'task.holidays.view' || key === 'task.holidays.create' || key === 'task.holidays.edit' || key === 'task.holidays.delete' || key === 'canManageHolidays' || key === 'canManageWeeklyOff' || key === 'manage_holidays' || key === 'manage_weekly_off') {
+        return arrayPerms.has('manage_holidays') || arrayPerms.has('manage_weekly_off');
+      }
+      if (key === 'admin.users.view' || key === 'admin.users.create' || key === 'admin.users.edit' || key === 'admin.users.delete' || key === 'canManageUsers' || key === 'manage_users') {
+        return arrayPerms.has('manage_users');
+      }
+      return false;
+    };
+
+    for (const ck of candidateKeys) {
+      if (matchesBackend(ck)) return true;
+      if (typeof rawPerms === 'object' && rawPerms !== null && rawPerms[ck] !== undefined) {
+        if (Boolean(rawPerms[ck])) return true;
       }
     }
   }

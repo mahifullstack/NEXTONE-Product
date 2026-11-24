@@ -1,12 +1,13 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, ArrowRight, FileText, User, Paperclip,
   RotateCw, AlertTriangle, CheckCircle2, X, RefreshCw,
   CalendarDays, Check, Clock, Calendar, ShieldAlert,
-  AlertCircle, ChevronRight, CheckSquare, Layers, Sparkles, ChevronDown
+  AlertCircle, ChevronRight, CheckSquare, Layers, Sparkles, ChevronDown, Save
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
+import { taskApi } from '../../utils/api.js';
 import { USERS } from '../../data/users.js';
 import { validateTaskDate, getNextWorkingDay, isNthWeekdayOff } from '../../utils/taskValidation.js';
 import { CustomSelect } from '../../components/common/CustomSelect.jsx';
@@ -197,8 +198,13 @@ const onBlur = e => {
 
 export const CreateTask = () => {
   const navigate = useNavigate();
+  const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const editTaskId = id || searchParams.get('edit');
+  const isEditMode = Boolean(editTaskId);
+
   const {
-    currentUser, addTask, addTasksBatch, saveFrequencyConfig,
+    currentUser, addTask, updateTask, tasks = [], addTasksBatch, saveFrequencyConfig,
     triggerRecurringTasks, holidays = [], weeklyOffs = {}, users = USERS, addToast,
     designations = [], departments = []
   } = useTaskContext();
@@ -242,6 +248,22 @@ export const CreateTask = () => {
     }
 
     if (isAdmin) return all.length > 0 ? all : (currentUser ? [currentUser] : []);
+
+    const userPerms = Array.isArray(currentUser?.permissions) 
+      ? currentUser.permissions 
+      : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+    const canAssignToOthers = isManager || userPerms.includes('assign_task');
+
+    if (!canAssignToOthers) {
+      // User without assign_task permission can only assign tasks to themselves
+      const myObj = all.find(u => String(u.id || u._id) === String(currentUid)) || {
+        ...currentUser,
+        id: currentUid,
+        _id: currentUid,
+        name: currentUser?.name || 'Current User'
+      };
+      return [myObj];
+    }
 
     // Department Member / HOD: Any person in the same department can assign tasks to other doers in the same department!
     const myDeptIdStrs = new Set();
@@ -314,7 +336,9 @@ export const CreateTask = () => {
 
   // ── State ──────────────────────────────────────────────────────────────────
   const [step, setStep] = useState(1);
-  const [taskCode] = useState(() => `TSK-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [taskCode, setTaskCode] = useState(() => `TSK-${Math.floor(1000 + Math.random() * 9000)}`);
+  const [isLoadingTask, setIsLoadingTask] = useState(false);
+  const [isEditDataReady, setIsEditDataReady] = useState(false);
 
   // Step 1: Details
   const [category, setCategory] = useState(CATEGORIES[0]);
@@ -332,18 +356,127 @@ export const CreateTask = () => {
   const [timeAmPm, setTimeAmPm] = useState('PM');
   const [isRevised, setIsRevised] = useState(false);
 
-  // Auto-correct time if selected time has passed for today
+  // Load task for editing when in edit mode
   useEffect(() => {
+    if (!editTaskId) return;
+
+    let isMounted = true;
+    const fetchTaskDetails = async () => {
+      let t = tasks?.find(item => String(item.id || item._id || item.code) === String(editTaskId));
+      if (!t) {
+        setIsLoadingTask(true);
+        try {
+          const res = await taskApi.getTaskById(editTaskId);
+          t = res?.data || res;
+        } catch (err) {
+          console.error('Error fetching task for editing:', err);
+          addToast?.('Failed to load task details for editing', 'error');
+        } finally {
+          if (isMounted) setIsLoadingTask(false);
+        }
+      }
+
+      if (!t || !isMounted) return;
+
+      if (t.code) setTaskCode(t.code);
+      if (t.title) setTitle(t.title);
+      if (t.description) setDesc(t.description);
+      if (t.category) setCategory(t.category);
+      else if (t.taskType) setCategory(t.taskType);
+
+      // Assigned Employee
+      const assignedUserRef = (typeof t.assignedTo === 'object' ? t.assignedTo?._id || t.assignedTo?.id : t.assignedTo) || t.doerId;
+      if (assignedUserRef) setDoerId(String(assignedUserRef));
+
+      // Priority
+      if (t.priority) {
+        const normPriority = t.priority.charAt(0).toUpperCase() + t.priority.slice(1).toLowerCase();
+        setPriority(normPriority);
+      }
+
+      // Proof / Attachment
+      const isCompulsory = t.attachmentRule === 'compulsory' || t.requiresAttachment === true || t.isProofRequired === true;
+      setAttRule(isCompulsory ? 'compulsory' : 'optional');
+
+      // Due Date
+      const rawDate = t.dueDate || t.revisedDate;
+      if (rawDate) {
+        const dStr = typeof rawDate === 'string' ? rawDate.slice(0, 10) : new Date(rawDate).toISOString().slice(0, 10);
+        setDueDate(dStr);
+      }
+
+      // Due Time
+      if (t.dueTime) {
+        const timeParts = t.dueTime.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+        if (timeParts) {
+          let h = parseInt(timeParts[1], 10);
+          const m = timeParts[2].padStart(2, '0');
+          let ampm = timeParts[3] ? timeParts[3].toUpperCase() : null;
+          if (!ampm) {
+            if (h >= 12) {
+              ampm = 'PM';
+              if (h > 12) h -= 12;
+            } else {
+              ampm = 'AM';
+              if (h === 0) h = 12;
+            }
+          }
+          setTimeHour(String(h).padStart(2, '0'));
+          setTimeMin(m);
+          setTimeAmPm(ampm);
+        }
+      }
+
+      // Frequency
+      if (t.frequency) {
+        const f = t.frequency.toLowerCase();
+        let matchedFreq = 'One-Time';
+        if (f === 'daily') matchedFreq = 'Daily';
+        else if (f === 'weekly') matchedFreq = 'Weekly';
+        else if (f === 'fortnightly') matchedFreq = 'Fortnightly';
+        else if (f === 'monthly') matchedFreq = 'Monthly';
+        else if (f === 'quarterly') matchedFreq = 'Quarterly';
+        else if (f === 'half_yearly' || f === 'half-yearly') matchedFreq = 'Half-Yearly';
+        else if (f === 'yearly') matchedFreq = 'Yearly';
+        setFrequency(matchedFreq);
+      }
+
+      // Frequency Config
+      const fConfig = t.frequencyConfig || t.customRule;
+      if (fConfig) {
+        if (fConfig.scheduleMode) setScheduleMode(fConfig.scheduleMode);
+        if (fConfig.dayWiseConfig?.dayOfWeek) setDayWiseDay(fConfig.dayWiseConfig.dayOfWeek);
+        if (fConfig.dayWiseConfig?.weekOccurrence) setDayWiseWeek(fConfig.dayWiseConfig.weekOccurrence);
+        if (fConfig.weeklyRunDay) setWRD(fConfig.weeklyRunDay);
+        if (fConfig.dateWiseConfig?.fortnightDate1) setFortnightDate1(fConfig.dateWiseConfig.fortnightDate1);
+        if (fConfig.dateWiseConfig?.fortnightDate2) setFortnightDate2(fConfig.dateWiseConfig.fortnightDate2);
+        if (fConfig.customRule?.fortnightDate1) setFortnightDate1(fConfig.customRule.fortnightDate1);
+        if (fConfig.customRule?.fortnightDate2) setFortnightDate2(fConfig.customRule.fortnightDate2);
+        if (fConfig.customRule?.dayWiseDay) setDayWiseDay(fConfig.customRule.dayWiseDay);
+        if (fConfig.customRule?.dayWiseWeek) setDayWiseWeek(fConfig.customRule.dayWiseWeek);
+      }
+
+      setIsEditDataReady(true);
+    };
+
+    fetchTaskDetails();
+    return () => { isMounted = false; };
+  }, [editTaskId, tasks]);
+
+  // Auto-correct time if selected time has passed for today (only in create mode)
+  useEffect(() => {
+    if (isEditMode) return;
     if (dueDate && isPastTime(dueDate, timeHour, timeMin, timeAmPm)) {
       const next = getNextFutureTime(dueDate);
       setTimeHour(next.hour);
       setTimeMin(next.min);
       setTimeAmPm(next.amPm);
     }
-  }, [dueDate, timeHour, timeMin, timeAmPm]);
+  }, [dueDate, timeHour, timeMin, timeAmPm, isEditMode]);
 
-  // Auto-select logged-in user as assigned employee whenever users/assignableUsers load
+  // Auto-select logged-in user as assigned employee whenever users/assignableUsers load (only in create mode)
   useEffect(() => {
+    if (isEditMode) return;
     if (currentUser && assignableUsers.length > 0) {
       const currentUid = currentUser.id || currentUser._id;
       const matched = assignableUsers.find(u => {
@@ -359,10 +492,11 @@ export const CreateTask = () => {
         }
       }
     }
-  }, [assignableUsers, currentUser]);
+  }, [assignableUsers, currentUser, isEditMode]);
 
   // Sync doerId only if selected user was removed from list
   useEffect(() => {
+    if (isEditMode) return;
     if (doerId && assignableUsers.length > 0) {
       const exists = assignableUsers.some(u => (u.id || u._id) === doerId);
       if (!exists) {
@@ -374,7 +508,7 @@ export const CreateTask = () => {
         setDoerId(matched ? (matched.id || matched._id) : (assignableUsers[0]?.id || assignableUsers[0]?._id || ''));
       }
     }
-  }, [assignableUsers, doerId, currentUser]);
+  }, [assignableUsers, doerId, currentUser, isEditMode]);
 
   // Step 3: Proof Rule (No pre-fill)
   const [attachmentRule, setAttRule] = useState('optional'); // Default to 'No' (optional)
@@ -746,6 +880,31 @@ export const CreateTask = () => {
         },
       };
 
+      // If editing existing task
+      if (isEditMode) {
+        const updatePayload = {
+          title: title.trim(),
+          description: description.trim(),
+          category,
+          taskType: category,
+          assignedTo: doerId,
+          doerId,
+          doerName: targetUser?.name || 'Assigned User',
+          priority: priority || 'Medium',
+          frequency: freqVal,
+          frequencyConfig: freqConfig,
+          dueDate: finalDate,
+          dueTime: dueTime24,
+          attachmentRule,
+          requiresAttachment: attachmentRule === 'compulsory',
+        };
+
+        await updateTask(editTaskId, updatePayload);
+        addToast?.('Task updated successfully!', 'success');
+        navigate(`/tasks/${editTaskId}`);
+        return;
+      }
+
       // Build task object
       const singleTask = {
         code: taskCode,
@@ -904,7 +1063,7 @@ export const CreateTask = () => {
           <ArrowLeft size={15} />
         </button>
         <h1 style={{ fontSize: 19, fontWeight: 700, color: '#0f172a', margin: 0, letterSpacing: '-0.02em' }}>
-          Create New Task
+          {isEditMode ? 'Edit Task' : 'Create New Task'}
         </h1>
         <span style={{
           fontSize: 10.5, color: '#64748b', fontFamily: 'monospace', fontWeight: 500,
@@ -934,10 +1093,10 @@ export const CreateTask = () => {
         >
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em' }}>
-              Task Creation & Assignment Form
+              {isEditMode ? 'Task Edit & Assignment Form' : 'Task Creation & Assignment Form'}
             </div>
             <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.65)', marginTop: 2 }}>
-              All fields visible at once
+              {isEditMode ? 'Modify task deliverables, schedule, or assigned employee' : 'All fields visible at once'}
             </div>
           </div>
           {/* Live summary pills */}
@@ -1628,7 +1787,7 @@ export const CreateTask = () => {
               onMouseLeave={e => { if (!submitting) e.currentTarget.style.background = BRAND; }}
             >
               <CheckCircle2 size={15} />
-              {submitting ? 'Creating Task...' : 'Create & Assign Task'}
+              {submitting ? (isEditMode ? 'Updating Task...' : 'Creating Task...') : (isEditMode ? 'Update Task' : 'Create & Assign Task')}
             </button>
           </div>
         </div>

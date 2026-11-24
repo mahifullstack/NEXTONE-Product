@@ -140,7 +140,7 @@ export const RoleMaster = ({ embedded = false }) => {
 
   const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin' || (currentUser?.roleName || '').toLowerCase() === 'super_admin';
   const canCompanyCreateDept = isSuperAdmin || Boolean(
-    currentUser?.allowCompanyDepartmentCreation ??
+    currentUser?.allowCompanyDepartmentCreation ||
     currentUser?.company?.allowCompanyDepartmentCreation
   );
 

@@ -148,39 +148,10 @@ const getManagedDepartmentIds = async (user) => {
 /**
  * Collect all user IDs an HOD is authorized to view in their company:
  * - Employees of their managed department(s)
- * - Other HODs in the company
- * - Themselves
+ * - Themselves (strictly their own department members, never other HODs or other departments)
  */
 const getAuthorizedUserIdsForHod = async (user, companyId) => {
-  const managedDeptIds = await getManagedDepartmentIds(user);
-  const userIdSet = new Set([user._id.toString()]);
-
-  try {
-    const compFilter = companyId ? { company: companyId } : {};
-
-    // 1. Find all employees in managed departments
-    if (managedDeptIds.length > 0) {
-      const deptMembers = await User.find({
-        ...compFilter,
-        $or: [
-          { department: { $in: managedDeptIds } },
-          { departmentIds: { $in: managedDeptIds } },
-        ],
-      }).select('_id');
-      deptMembers.forEach((u) => userIdSet.add(u._id.toString()));
-    }
-
-    // 2. Find other HODs in the company
-    const otherHods = await User.find({
-      ...compFilter,
-      isHod: true,
-    }).select('_id');
-    otherHods.forEach((u) => userIdSet.add(u._id.toString()));
-  } catch (e) {
-    console.warn('[rbacService] getAuthorizedUserIdsForHod error:', e.message);
-  }
-
-  return Array.from(userIdSet).map((id) => new mongoose.Types.ObjectId(id));
+  return await getDepartmentMemberUserIds(user, companyId);
 };
 
 /**
@@ -373,10 +344,9 @@ const canAccessUser = async (requester, targetUserOrId) => {
   // Company Owner & Company Admin: Can view all users in their company
   if (roleType === 'company_owner' || roleType === 'company_admin') return true;
 
-  // HOD: Can view self, other HODs, or employees in their department(s)
+  // HOD: Can view self or employees in their own managed department(s) only
   if (roleType === 'hod') {
     if (targetUser._id.toString() === requester._id.toString()) return true;
-    if (targetUser.isHod === true) return true;
 
     const managedDeptIds = (await getManagedDepartmentIds(requester)).map((d) => d.toString());
     const targetDeptIds = [];

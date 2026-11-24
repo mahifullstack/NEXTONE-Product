@@ -18,7 +18,7 @@ const Company = require('../models/Company');
  * Marks overdue tasks as Delayed and triggers notifications
  * Logic: If dueDate < now and status is 'pending' or 'in_progress' -> set status to 'delayed'
  */
-const markOverdueTasksDelayed = async () => {
+const markOverdueTasksDelayed = async (sendEmailAlerts = true) => {
   try {
     const now = new Date();
     const overdueTasks = await Task.find({
@@ -32,7 +32,7 @@ const markOverdueTasksDelayed = async () => {
       for (const task of overdueTasks) {
         task.status = 'delayed';
         if (!task.isDelayAlertSent) {
-          if (task.assignedTo && task.assignedTo.email) {
+          if (sendEmailAlerts && task.assignedTo && task.assignedTo.email) {
             await sendTaskOverdueEmail(task, task.assignedTo, task.assignedBy).catch(() => {});
             notifyTaskOverdue(task).catch(() => {});
           }
@@ -40,7 +40,7 @@ const markOverdueTasksDelayed = async () => {
         }
         await task.save();
       }
-      console.log(`[Cron:OverdueCheck] Automatically marked ${overdueTasks.length} task(s) as delayed with notifications dispatched`);
+      console.log(`[Cron:OverdueCheck] Automatically marked ${overdueTasks.length} task(s) as delayed (Email Alerts: ${sendEmailAlerts ? 'Enabled' : 'Suppressed for startup'})`);
     }
     return overdueTasks.length;
   } catch (error) {
@@ -54,7 +54,7 @@ const markOverdueTasksDelayed = async () => {
  * Example: Due Date 30-10-2026, 1 day before -> reminder sent on 29-10-2026
  * Enforces company data isolation, prevents duplicate reminders, and tracks history in MongoDB.
  */
-const checkDueSoonTasks = async () => {
+const checkDueSoonTasks = async (sendEmailAlerts = true) => {
   try {
     const now = new Date();
     // Default 24h window (1 day prior)
@@ -73,7 +73,7 @@ const checkDueSoonTasks = async () => {
       .populate('assignedBy', 'name email company');
 
     if (dueSoonTasks.length > 0) {
-      console.log(`[Cron:TaskReminder] Found ${dueSoonTasks.length} task(s) due within reminder window. Dispatching email reminders...`);
+      console.log(`[Cron:TaskReminder] Found ${dueSoonTasks.length} task(s) due within reminder window.`);
 
       for (const task of dueSoonTasks) {
         try {
@@ -89,8 +89,8 @@ const checkDueSoonTasks = async () => {
 
           let reminderMessageId = null;
 
-          // Dispatch real email reminder if assigned user has a registered email
-          if (task.assignedTo && task.assignedTo.email) {
+          // Dispatch real email reminder if assigned user has a registered email and alerts enabled
+          if (sendEmailAlerts && task.assignedTo && task.assignedTo.email) {
             try {
               const emailRes = await sendTaskReminderEmail({
                 task,
@@ -104,8 +104,6 @@ const checkDueSoonTasks = async () => {
 
             // In-app bell notification
             notifyTaskDueSoon(task).catch(() => {});
-          } else {
-            console.warn(`[Cron:TaskReminder] Task ${task._id} assigned user missing email. Skipping email dispatch safely.`);
           }
 
           // Mark reminder as sent to prevent duplicate reminders
@@ -211,10 +209,11 @@ const initCronJobs = () => {
   // Run initial scan only after MongoDB connection is ready
   const runStartupChecks = async () => {
     try {
-      await markOverdueTasksDelayed();
-      await checkDueSoonTasks();
+      // Do not flood emails on server startup/restart; only update DB states
+      await markOverdueTasksDelayed(false);
+      await checkDueSoonTasks(false);
       await expireOverdueQuotations();
-      await checkSubscriptionReminders();
+      await checkSubscriptionReminders(false);
       const recSummary = await generateRecurringTasks();
       if (recSummary?.generatedCount > 0) {
         console.log(`[Cron:Startup] Successfully caught up and generated ${recSummary.generatedCount} recurring task(s)`);
@@ -242,7 +241,7 @@ const initCronJobs = () => {
  * - 1 day before expiration
  * Automatically marks company status as 'expired' when endDate has passed.
  */
-const checkSubscriptionReminders = async () => {
+const checkSubscriptionReminders = async (sendEmailAlerts = true) => {
   try {
     const now = new Date();
     const companies = await Company.find({
@@ -292,7 +291,7 @@ const checkSubscriptionReminders = async () => {
 
       if (triggerReminder && milestoneKey) {
         const recipientEmail = comp.email || comp.adminUser?.email;
-        if (recipientEmail) {
+        if (recipientEmail && sendEmailAlerts) {
           try {
             await sendSubscriptionReminderEmail({
               to: recipientEmail,

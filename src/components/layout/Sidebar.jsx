@@ -49,7 +49,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
   );
   const isAdmin = isSuperAdmin || isCompanyOwner || roleName === 'admin' || currentUser?.backendRole === 'admin';
   const canCompanyCreateDept = isSuperAdmin || Boolean(
-    currentUser?.allowCompanyDepartmentCreation ??
+    currentUser?.allowCompanyDepartmentCreation ||
     currentUser?.company?.allowCompanyDepartmentCreation
   );
 
@@ -80,15 +80,39 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
 
   // 1. Task Items - All task management modules
   const taskMenuItems = useMemo(() => {
-    return [
-      { id: 'task-dash', to: '/tasks/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-      { id: 'task-all', to: '/tasks/all', label: 'Tasks', icon: Layers, badge: pendingCount },
-      { id: 'task-mine', to: '/tasks/my-tasks', label: 'My Tasks', icon: UserCheck, badge: myPendingCount },
-      { id: 'task-hol', to: '/tasks/holidays', label: 'Holiday / Weekly Off', icon: CalendarOff },
-      { id: 'task-score', to: '/tasks/doer-score', label: 'Doer Score', icon: TrendingDown },
-      { id: 'task-reports', to: '/tasks/reports', label: 'Task Reports', icon: BarChart3 }
+    const userPerms = Array.isArray(currentUser?.permissions) 
+      ? currentUser.permissions 
+      : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+
+    const canViewAllTasks = isAdmin || isCompanyOwner || userPerms.includes('view_task') || can('view_task') || can('task.tasks.view');
+    const canViewHolidays = isAdmin || isCompanyOwner || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off') || can('manage_holidays') || can('task.holidays.view');
+    const canViewScore = isAdmin || isCompanyOwner || userPerms.includes('view_doer_score') || can('view_doer_score') || can('task.doerscore.view');
+    const canViewReports = isAdmin || isCompanyOwner || userPerms.includes('view_task_reports') || can('view_task_reports') || can('task.reports.view');
+
+    const items = [
+      { id: 'task-dash', to: '/tasks/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true }
     ];
-  }, [pendingCount, myPendingCount]);
+
+    if (canViewAllTasks) {
+      items.push({ id: 'task-all', to: '/tasks/all', label: 'Tasks', icon: Layers, badge: pendingCount });
+    }
+
+    items.push({ id: 'task-mine', to: '/tasks/my-tasks', label: 'My Tasks', icon: UserCheck, badge: myPendingCount });
+
+    if (canViewHolidays) {
+      items.push({ id: 'task-hol', to: '/tasks/holidays', label: 'Holiday / Weekly Off', icon: CalendarOff });
+    }
+
+    if (canViewScore) {
+      items.push({ id: 'task-score', to: '/tasks/doer-score', label: 'Doer Score', icon: TrendingDown });
+    }
+
+    if (canViewReports) {
+      items.push({ id: 'task-reports', to: '/tasks/reports', label: 'Task Reports', icon: BarChart3 });
+    }
+
+    return items;
+  }, [pendingCount, myPendingCount, currentUser, isAdmin, isCompanyOwner]);
 
   // Available modules: Task Management only
   // Super Admin only sees Task Management when an activeCompanyContext is chosen!
@@ -511,7 +535,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   )}
                 </ul>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin || currentUser?.isHod) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || can('manage_users') || isAdmin || currentUser?.isHod || (Array.isArray(currentUser?.permissions) && currentUser.permissions.includes('manage_users'))) ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
                 <div style={{
                   padding: '6px 8px 2px',
@@ -622,7 +646,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   <Building size={18} />
                 </NavLink>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || isAdmin || currentUser?.isHod) ? (
+            ) : (can('admin.users.view') || can('canManageUsers') || can('manage_users') || isAdmin || currentUser?.isHod || (Array.isArray(currentUser?.permissions) && currentUser.permissions.includes('manage_users'))) ? (
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
                 <NavLink
                   to="/tasks/users"

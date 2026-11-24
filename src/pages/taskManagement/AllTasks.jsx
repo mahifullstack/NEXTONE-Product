@@ -32,12 +32,17 @@ export const AllTasks = () => {
     users = USERS,
     refreshData,
     isLoadingData,
-    addToast
+    addToast,
+    checkPermission
   } = useTaskContext();
 
   const role = currentUser?.role || currentUser?.backendRole || 'user';
   const isAdmin = role === 'admin' || role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
   const isManager = role === 'manager' || role === 'sales_manager' || isAdmin;
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const canCreate = isAdmin || isManager || userPerms.includes('create_task') || (typeof checkPermission === 'function' && checkPermission('create_task'));
 
   // Filters State matching documentation: [Employee ▼] [Status ▼] [Priority ▼] [Frequency ▼] [Date ▼]
   const [searchTerm, setSearchTerm] = useState('');
@@ -328,32 +333,34 @@ export const AllTasks = () => {
         </div>
 
         {/* Top Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button
-            type="button"
-            onClick={() => navigate('/tasks/create')}
-            style={{
-              padding: '9px 18px',
-              background: BRAND,
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 10,
-              fontSize: 12,
-              fontWeight: 800,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              boxShadow: '0 4px 14px rgba(46,111,160,0.3)',
-              transition: 'all 0.15s'
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = '#245a84'}
-            onMouseLeave={e => e.currentTarget.style.background = BRAND}
-          >
-            <Plus size={16} />
-            <span>Create Task</span>
-          </button>
-        </div>
+        {canCreate && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => navigate('/tasks/create')}
+              style={{
+                padding: '9px 18px',
+                background: BRAND,
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 10,
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                boxShadow: '0 4px 14px rgba(46,111,160,0.3)',
+                transition: 'all 0.15s'
+              }}
+              onMouseEnter={e => e.currentTarget.style.background = '#245a84'}
+              onMouseLeave={e => e.currentTarget.style.background = BRAND}
+            >
+              <Plus size={16} />
+              <span>Create Task</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ── Interactive Status Filter Cards (Sync with Dashboard & Table) ── */}
@@ -675,7 +682,27 @@ export const AllTasks = () => {
         boxShadow: '0 2px 10px rgba(46,111,160,0.06)',
         overflow: 'hidden'
       }}>
-        {filteredTasks.length === 0 ? (
+        {isLoadingData && tasks.length === 0 ? (
+          <div style={{ padding: '60px 24px', textAlign: 'center' }}>
+            <div style={{
+              width: 56,
+              height: 56,
+              borderRadius: 16,
+              background: '#f0f6fb',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px',
+              border: '1.5px solid #deeaf4'
+            }}>
+              <RefreshCw size={26} color={BRAND} style={{ animation: 'spin 1s linear infinite' }} />
+            </div>
+            <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0d2137', margin: 0 }}>Loading Tasks...</h3>
+            <p style={{ fontSize: 12.5, color: '#5a7d96', marginTop: 6 }}>
+              Fetching latest tasks from the system...
+            </p>
+          </div>
+        ) : filteredTasks.length === 0 ? (
           <div style={{ padding: '60px 24px', textAlign: 'center' }}>
             <div style={{
               width: 56,
@@ -797,9 +824,9 @@ export const AllTasks = () => {
 
                       const currentUid = currentUser?.id || currentUser?._id;
                       const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
-                      const canComplete = !isDone && (isAdmin || isManager || isMyTask);
-                      const canDelete = isSuperOrAdmin || isManager || (task.assignedBy === currentUid || task.assignedBy?._id === currentUid || task.assignedTo === currentUid || task.assignedTo?._id === currentUid);
-                      const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid));
+                      const canComplete = !isDone && (isAdmin || isManager || (isMyTask && (userPerms.length === 0 || userPerms.includes('complete_task'))));
+                      const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
+                      const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('edit_task');
 
                       return (
                         <tr
@@ -986,6 +1013,37 @@ export const AllTasks = () => {
                                 <span>View</span>
                               </button>
 
+                              {/* Edit Button (Unified Form) */}
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/tasks/${task._id || task.id}/edit`);
+                                  }}
+                                  title="Edit Task"
+                                  style={{
+                                    padding: '5px 10px',
+                                    background: '#f8fafc',
+                                    color: '#0f172a',
+                                    border: '1.5px solid #cbd5e1',
+                                    borderRadius: 7,
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    transition: 'all 0.15s'
+                                  }}
+                                  onMouseEnter={e => { e.currentTarget.style.background = '#f1f5f9'; e.currentTarget.style.borderColor = BRAND; }}
+                                  onMouseLeave={e => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                                >
+                                  <Edit3 size={13} color={BRAND} />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+
                               {/* Delete Button */}
                               <button
                                 type="button"
@@ -1081,8 +1139,9 @@ export const AllTasks = () => {
 
                     const currentUid = currentUser?.id || currentUser?._id;
                     const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
-                    const canComplete = !isDone && (isAdmin || isManager || isMyTask);
-                    const canDelete = isSuperOrAdmin || isManager || (task.assignedBy === currentUid || task.assignedBy?._id === currentUid || task.assignedTo === currentUid || task.assignedTo?._id === currentUid);
+                    const canComplete = !isDone && (isAdmin || isManager || (isMyTask && (userPerms.length === 0 || userPerms.includes('complete_task'))));
+                    const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
+                    const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('edit_task');
 
                     const statusBorderColor = isDone ? '#10b981' : isDelayed ? '#ef4444' : (task.status === 'In Progress' ? '#0284c7' : BRAND);
 
@@ -1300,6 +1359,30 @@ export const AllTasks = () => {
                               </button>
                             );
                           })()}
+
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/tasks/${task._id || task.id}/edit`);
+                              }}
+                              style={{
+                                padding: '8px 12px',
+                                background: '#f8fafc',
+                                color: '#0f172a',
+                                border: '1.5px solid #cbd5e1',
+                                borderRadius: 8,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                              }}
+                              title="Edit Task"
+                            >
+                              <Edit3 size={13} color={BRAND} />
+                            </button>
+                          )}
 
                           {canDelete && (
                             <button

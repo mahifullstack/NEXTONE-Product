@@ -12,22 +12,19 @@ const BRAND = '#2E6FA0';
 const BRAND_HOVER = '#245a84';
 const BRAND_LIGHT = '#eef5fa';
 
-// Available Task & Admin action permissions for fine-grained delegation
+// Task Management Granular Permissions (strictly aligned with actual Task Management modules)
 const AVAILABLE_PERMISSIONS = [
-  { key: 'view_task', label: 'View Tasks', category: 'Task Operations' },
-  { key: 'create_task', label: 'Create Tasks', category: 'Task Operations' },
-  { key: 'assign_task', label: 'Assign Tasks to Others', category: 'Task Operations' },
-  { key: 'edit_task', label: 'Edit Task Deliverables', category: 'Task Operations' },
-  { key: 'change_status', label: 'Change Task Status', category: 'Task Operations' },
-  { key: 'complete_task', label: 'Mark Task Completed', category: 'Task Operations' },
-  { key: 'cancel_task', label: 'Cancel Tasks', category: 'Task Operations' },
-  { key: 'view_doer_score', label: 'View Doer Scores', category: 'Analytics' },
-  { key: 'view_task_reports', label: 'View Task Reports', category: 'Analytics' },
-  { key: 'manage_task_settings', label: 'Manage Task Settings', category: 'Administration' },
-  { key: 'manage_frequency', label: 'Manage Frequencies', category: 'Administration' },
-  { key: 'manage_holidays', label: 'Manage Holiday Calendar', category: 'Administration' },
-  { key: 'manage_weekly_off', label: 'Manage Weekly Offs', category: 'Administration' },
-  { key: 'manage_users', label: 'Manage User Directory', category: 'Administration' },
+  { key: 'view_task', label: 'View Tasks', description: 'Access master task register and company task views' },
+  { key: 'create_task', label: 'Create Tasks', description: 'Create and schedule new tasks' },
+  { key: 'assign_task', label: 'Assign Tasks to Others', description: 'Delegate tasks to team members across departments' },
+  { key: 'edit_task', label: 'Edit Tasks', description: 'Modify task details, deadlines, and deliverables' },
+  { key: 'change_status', label: 'Change Task Status', description: 'Start tasks and transition status to In Progress' },
+  { key: 'complete_task', label: 'Mark Task Completed', description: 'Mark deliverables and tasks as Completed' },
+  { key: 'delete_task', label: 'Delete Tasks', description: 'Permanently remove tasks from master register' },
+  { key: 'view_doer_score', label: 'View Doer Scores', description: 'Access performance leaderboard & SLA scores' },
+  { key: 'view_task_reports', label: 'View Task Reports', description: 'Access compliance reports and completion analytics' },
+  { key: 'manage_holidays', label: 'Manage Holiday & Weekly Off', description: 'Configure corporate holidays and weekly off schedule' },
+  { key: 'manage_users', label: 'Manage User Directory', description: 'Create and manage employee accounts & departments' },
 ];
 
 export const UserManagement = () => {
@@ -84,15 +81,36 @@ export const UserManagement = () => {
       const meRes = await authApi.getMe();
       if (meRes?.success && meRes.data) {
         const comp = meRes.data.company;
-        const allowed = Boolean(comp?.allowCompanyUserCreation);
-        const allowedDept = Boolean(comp?.allowCompanyDepartmentCreation);
+        let allowed = Boolean(comp?.allowCompanyUserCreation ?? meRes.data.allowCompanyUserCreation ?? currentUser?.allowCompanyUserCreation ?? currentUser?.company?.allowCompanyUserCreation);
+        let allowedDept = Boolean(comp?.allowCompanyDepartmentCreation ?? meRes.data.allowCompanyDepartmentCreation ?? currentUser?.allowCompanyDepartmentCreation ?? currentUser?.company?.allowCompanyDepartmentCreation);
+
+        const compId = (typeof comp === 'object' && comp?._id)
+          ? comp._id
+          : (typeof comp === 'string' ? comp : currentUser?.companyId || currentUser?.company?._id || (typeof currentUser?.company === 'string' ? currentUser.company : null));
+
+        if (compId && (!allowed || !allowedDept)) {
+          try {
+            const compRes = await companyApi.getCompanyById(compId);
+            if (compRes?.success && compRes.data) {
+              if (compRes.data.allowCompanyUserCreation !== undefined) {
+                allowed = Boolean(compRes.data.allowCompanyUserCreation);
+              }
+              if (compRes.data.allowCompanyDepartmentCreation !== undefined) {
+                allowedDept = Boolean(compRes.data.allowCompanyDepartmentCreation);
+              }
+            }
+          } catch (cErr) {
+            // ignore
+          }
+        }
+
         setLiveCompanyPermission(allowed);
         setLiveCompanyDeptPermission(allowedDept);
       }
     } catch (e) {
       // ignore
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     checkCompanyPermission();
@@ -101,16 +119,20 @@ export const UserManagement = () => {
   // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can create users or departments
   const canCompanyCreateUser = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
     isSuperAdmin || 
-    (liveCompanyPermission !== null
-      ? liveCompanyPermission
-      : Boolean(currentUser?.company?.allowCompanyUserCreation || currentUser?.allowCompanyUserCreation))
+    Boolean(
+      liveCompanyPermission ||
+      currentUser?.allowCompanyUserCreation ||
+      currentUser?.company?.allowCompanyUserCreation
+    )
   );
 
   const canCompanyCreateDepartment = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
     isSuperAdmin || 
-    (liveCompanyDeptPermission !== null
-      ? liveCompanyDeptPermission
-      : Boolean(currentUser?.company?.allowCompanyDepartmentCreation || currentUser?.allowCompanyDepartmentCreation))
+    Boolean(
+      liveCompanyDeptPermission ||
+      currentUser?.allowCompanyDepartmentCreation ||
+      currentUser?.company?.allowCompanyDepartmentCreation
+    )
   );
 
   // Local state
@@ -463,9 +485,25 @@ export const UserManagement = () => {
   }, [departments, localDepartments]);
 
   const filteredDepartments = useMemo(() => {
-    if (!deptSearchQuery.trim()) return effectiveDepartments;
+    let list = effectiveDepartments;
+    // Strict HOD scoping: HOD can only see their own assigned/managed department(s)
+    if (isHod) {
+      const myId = (currentUser?._id || currentUser?.id || '').toString();
+      const myDeptIds = (
+        Array.isArray(currentUser?.departmentIds) && currentUser.departmentIds.length > 0
+          ? currentUser.departmentIds.map(d => (d?._id || d?.id || d).toString())
+          : (currentUser?.department ? [(currentUser.department?._id || currentUser.department?.id || currentUser.department).toString()] : [])
+      );
+      list = list.filter(d => {
+        const dId = (d._id || d.id || '').toString();
+        const hodId = (d.hodId || d.hod?._id || d.hod || '').toString();
+        return myDeptIds.includes(dId) || hodId === myId;
+      });
+    }
+
+    if (!deptSearchQuery.trim()) return list;
     const q = deptSearchQuery.toLowerCase().trim();
-    return effectiveDepartments.filter(d => {
+    return list.filter(d => {
       const name = (d.departmentName || d.name || '').toLowerCase();
       const code = (d.departmentCode || d.code || '').toLowerCase();
       const desc = (d.description || '').toLowerCase();
@@ -473,7 +511,7 @@ export const UserManagement = () => {
       const hodName = typeof hod === 'object' ? (hod?.name || '').toLowerCase() : (userList.find(u => (u._id || u.id) === hod)?.name || '').toLowerCase();
       return name.includes(q) || code.includes(q) || desc.includes(q) || hodName.includes(q);
     });
-  }, [effectiveDepartments, deptSearchQuery, userList]);
+  }, [effectiveDepartments, deptSearchQuery, userList, isHod, currentUser]);
 
   // Helper to extract department name
   const getDepartmentName = useCallback((dept) => {
@@ -501,9 +539,46 @@ export const UserManagement = () => {
       if (compAdminId && uId === compAdminId) return false;
       const uEmail = (u.email || '').toLowerCase().trim();
       if (compEmail && uEmail === compEmail) return false;
+
+      // STRICT HOD RBAC: HOD can ONLY see users in their own managed department(s) and themselves
+      if (isHod) {
+        const myId = (currentUser?._id || currentUser?.id || '').toString();
+        if (uId === myId) return true;
+
+        // Get HOD's assigned department IDs
+        const myDeptIds = (
+          Array.isArray(currentUser?.departmentIds) && currentUser.departmentIds.length > 0
+            ? currentUser.departmentIds.map(d => (d?._id || d?.id || d).toString())
+            : (currentUser?.department ? [(currentUser.department?._id || currentUser.department?.id || currentUser.department).toString()] : [])
+        );
+
+        const managedDeptIds = new Set(myDeptIds);
+        effectiveDepartments.forEach(dept => {
+          const hodId = (dept.hodId || dept.hod?._id || dept.hod || '').toString();
+          if (hodId === myId) {
+            managedDeptIds.add((dept._id || dept.id).toString());
+          }
+        });
+
+        // Check target user's department IDs
+        const uDeptIds = (
+          Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+            ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
+            : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : [])
+        );
+
+        const inDept = uDeptIds.some(id => managedDeptIds.has(id));
+        const inDeptUsers = effectiveDepartments.some(dept => {
+          if (!managedDeptIds.has((dept._id || dept.id).toString())) return false;
+          return Array.isArray(dept.users) && dept.users.some(du => (du?._id || du?.id || du).toString() === uId);
+        });
+
+        return inDept || inDeptUsers;
+      }
+
       return true;
     });
-  }, [userList, users, currentUser, activeCompanyContext]);
+  }, [userList, users, currentUser, activeCompanyContext, isHod, effectiveDepartments]);
 
   // Stats
   const stats = useMemo(() => {
@@ -564,15 +639,15 @@ export const UserManagement = () => {
 
   const getDefaultPermissionsForRole = (roleKey) => {
     const r = (roleKey || '').toLowerCase();
-    if (r === 'admin' || r === 'super_admin') {
+    if (r === 'admin' || r === 'super_admin' || r === 'owner') {
       return AVAILABLE_PERMISSIONS.map(p => p.key);
     }
     if (r === 'manager' || r === 'sales_manager') {
       return [
         'view_task', 'create_task', 'assign_task', 'edit_task',
-        'change_status', 'complete_task', 'cancel_task',
+        'change_status', 'complete_task', 'delete_task',
         'view_doer_score', 'view_task_reports',
-        'manage_frequency', 'manage_holidays', 'manage_weekly_off'
+        'manage_holidays'
       ];
     }
     return [
@@ -622,6 +697,16 @@ export const UserManagement = () => {
       ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
       : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
 
+    const rawPerms = Array.isArray(u.permissions) && u.permissions.length > 0
+      ? u.permissions
+      : getDefaultPermissionsForRole(normalizedRole);
+
+    const normalizedPerms = Array.from(new Set(rawPerms.map(p => {
+      if (p === 'cancel_task') return 'delete_task';
+      if (p === 'manage_weekly_off') return 'manage_holidays';
+      return p;
+    }))).filter(p => AVAILABLE_PERMISSIONS.some(ap => ap.key === p));
+
     setFormData({
       name: u.name || '',
       email: u.email || '',
@@ -633,7 +718,7 @@ export const UserManagement = () => {
       mobile: u.mobile || '',
       isActive: u.isActive !== false,
       validUntil: u.validUntil ? (typeof u.validUntil === 'string' && u.validUntil.includes('T') ? u.validUntil.split('T')[0] : new Date(u.validUntil).toISOString().split('T')[0]) : '',
-      permissions: Array.isArray(u.permissions) ? u.permissions : []
+      permissions: normalizedPerms
     });
     setIsEditModalOpen(true);
   };
@@ -1067,7 +1152,7 @@ export const UserManagement = () => {
                 {isEmployee
                   ? 'View your personal profile details, credentials, and assigned permissions'
                   : isHod
-                  ? 'Employees in your assigned department(s) and company HODs'
+                  ? 'Employees in your assigned department(s)'
                   : activeViewTab === 'departments'
                   ? 'Organize company departments, assigned HODs, and team members'
                   : 'Management of employees, credentials, roles, and modular permissions'}
@@ -3007,6 +3092,15 @@ export const UserManagement = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <button
                         type="button"
+                        onClick={() => setFormData(p => ({ ...p, permissions: getDefaultPermissionsForRole(formData.role) }))}
+                        style={{ border: 'none', background: 'none', color: '#0284c7', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                        title="Reset permissions to recommended defaults for this role"
+                      >
+                        Reset Defaults
+                      </button>
+                      <span style={{ color: '#cbd5e1', fontSize: 12 }}>|</span>
+                      <button
+                        type="button"
                         onClick={handleSelectAllPermissions}
                         style={{ border: 'none', background: 'none', color: BRAND, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
                       >
@@ -3232,7 +3326,14 @@ export const UserManagement = () => {
                   </label>
                   <select
                     value={formData.role}
-                    onChange={e => setFormData({ ...formData, role: e.target.value })}
+                    onChange={e => {
+                      const newRole = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        role: newRole,
+                        permissions: getDefaultPermissionsForRole(newRole)
+                      }));
+                    }}
                     disabled={activeUser.role === 'super_admin' && !isSuperAdmin}
                     style={{
                       width: '100%',
@@ -3396,6 +3497,15 @@ export const UserManagement = () => {
                     Delegated Modular Permissions
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => setFormData(p => ({ ...p, permissions: getDefaultPermissionsForRole(formData.role) }))}
+                      style={{ border: 'none', background: 'none', color: '#0284c7', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      title="Reset permissions to recommended defaults for this role"
+                    >
+                      Reset Defaults
+                    </button>
+                    <span style={{ color: '#cbd5e1', fontSize: 12 }}>|</span>
                     <button
                       type="button"
                       onClick={handleSelectAllPermissions}
