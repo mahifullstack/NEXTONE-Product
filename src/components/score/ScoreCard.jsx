@@ -12,7 +12,7 @@ export const ScoreCard = ({ user, score = 0, stats = {} }) => {
   const isNegative = score < 0;
   const initials = user?.name ? user.name.split(' ').map(n => n[0]).join('').slice(0, 2) : 'U';
   const avatarBg = (user?.role === 'super_admin' || user?.backendRole === 'super_admin') ? '#7c3aed' : (user?.role === 'admin' || user?.backendRole === 'admin') ? '#c2410c' : user?.role === 'manager' ? BRAND : '#059669';
-  const roleDisplay = user?.roleLabel || ((user?.role === 'super_admin' || user?.backendRole === 'super_admin') ? 'Super Admin' : (user?.role === 'admin' || user?.backendRole === 'admin') ? 'Admin' : user?.role === 'manager' ? 'Sales Manager' : 'Sales Executive');
+  const roleDisplay = user?.roleLabel || ((user?.role === 'super_admin' || user?.backendRole === 'super_admin') ? 'Super Admin' : (user?.role === 'admin' || user?.backendRole === 'admin') ? 'Admin' : user?.role === 'hod' ? 'HOD' : user?.role === 'manager' ? 'Manager' : 'Employee');
   const tier = getTier(score);
 
   const metrics = [

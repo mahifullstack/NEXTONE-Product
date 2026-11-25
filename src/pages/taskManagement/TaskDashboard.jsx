@@ -258,7 +258,8 @@ export const TaskDashboard = () => {
     updateTask,
     completeTask: contextCompleteTask,
     pendingRegistrations = [],
-    departments = []
+    departments = [],
+    checkPermission
   } = useTaskContext();
 
   // Role resolution
@@ -304,6 +305,40 @@ export const TaskDashboard = () => {
     )
   );
   const isAdmin = isSuperAdmin || isCompanyOwner || isCompanyAdmin;
+
+  const isUnrestrictedAdmin = isSuperAdmin || isCompanyOwner;
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const hasCustomPerms = userPerms.length > 0;
+
+  const canCreateTask = Boolean(
+    isUnrestrictedAdmin ||
+    (hasCustomPerms
+      ? userPerms.includes('create_task')
+      : (isAdmin || currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
+
+  const canViewTasks = Boolean(
+    isUnrestrictedAdmin ||
+    (hasCustomPerms
+      ? userPerms.includes('view_task')
+      : true)
+  );
+
+  const canViewScore = Boolean(
+    isUnrestrictedAdmin ||
+    (hasCustomPerms
+      ? userPerms.includes('view_doer_score')
+      : true)
+  );
+
+  // If user only has Doer Score permission and no task view permission, smoothly direct to Doer Score
+  useEffect(() => {
+    if (currentUser && !canViewTasks && canViewScore) {
+      navigate('/tasks/doer-score', { replace: true });
+    }
+  }, [currentUser, canViewTasks, canViewScore, navigate]);
 
   const isExec = !isAdmin && !isManager && !isHod;
 
@@ -792,41 +827,42 @@ export const TaskDashboard = () => {
         </div>
 
         {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap' }}>
-
-          <button
-            type="button"
-            onClick={() => navigate('/tasks/create')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              padding: '8px 16px',
-              borderRadius: 9,
-              background: BRAND,
-              border: 'none',
-              color: '#ffffff',
-              fontSize: 12.5,
-              fontWeight: 500,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              boxShadow: '0 3px 10px rgba(46,111,160,0.22)',
-              transition: 'all 0.15s ease',
-              whiteSpace: 'nowrap'
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = '#245a84';
-              e.currentTarget.style.transform = 'translateY(-1px)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = BRAND;
-              e.currentTarget.style.transform = 'none';
-            }}
-          >
-            <Plus size={15} strokeWidth={2.5} />
-            <span>Create New Task</span>
-          </button>
-        </div>
+        {canCreateTask && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => navigate('/tasks/create')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '8px 16px',
+                borderRadius: 9,
+                background: BRAND,
+                border: 'none',
+                color: '#ffffff',
+                fontSize: 12.5,
+                fontWeight: 500,
+                cursor: 'pointer',
+                fontFamily: 'inherit',
+                boxShadow: '0 3px 10px rgba(46,111,160,0.22)',
+                transition: 'all 0.15s ease',
+                whiteSpace: 'nowrap'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = '#245a84';
+                e.currentTarget.style.transform = 'translateY(-1px)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = BRAND;
+                e.currentTarget.style.transform = 'none';
+              }}
+            >
+              <Plus size={15} strokeWidth={2.5} />
+              <span>Create New Task</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ── TOP SUMMARY CARDS (Role Specific) ── */}

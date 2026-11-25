@@ -423,7 +423,8 @@ export const MyTasks = () => {
     deleteTask,
     refreshData,
     isLoadingData,
-    addToast
+    addToast,
+    checkPermission
   } = useTaskContext();
 
   const [activeTab, setActiveTab] = useState('all'); // all, pending, in_progress, completed, delayed, cancelled
@@ -454,6 +455,16 @@ export const MyTasks = () => {
   const isManager = role === 'manager' || role === 'sales_manager' || isAdmin;
   const currentUid = currentUser?.id || currentUser?._id;
   const currentEmail = currentUser?.email?.toLowerCase();
+
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const canCreateTask = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('create_task')
+      : (isManager || currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
 
   const now = new Date();
   const todayStr = getLocalDateStr(now);
@@ -676,7 +687,7 @@ export const MyTasks = () => {
             <span>Today</span>
           </button>
 
-          {(isAdmin || isManager) && (
+          {canCreateTask && (
             <button
               type="button"
               onClick={() => navigate('/tasks/create')}

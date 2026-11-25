@@ -9,7 +9,7 @@ import { taskApi, BACKEND_URL } from '../../utils/api.js';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 
 export const CompleteTaskModal = ({ isOpen, onClose, task, onComplete }) => {
-  const { completeTask } = useTaskContext?.() || {};
+  const { completeTask, currentUser, addToast } = useTaskContext?.() || {};
 
   // Automatic completion date (today's actual date - no manual selection allowed)
   const getTodayDateString = () => {
@@ -388,6 +388,23 @@ export const CompleteTaskModal = ({ isOpen, onClose, task, onComplete }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    const userPerms = Array.isArray(currentUser?.permissions)
+      ? currentUser.permissions
+      : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+    const hasCustomPerms = userPerms.length > 0;
+    const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+    const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || currentUser?.role === 'owner';
+    const isUnrestrictedAdmin = isSuperAdmin || isOwner;
+    const canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : true);
+
+    if (!canCompleteTask) {
+      setError('Access Denied: You do not have permission to complete tasks. Please contact your administrator.');
+      if (typeof addToast === 'function') {
+        addToast('Access Denied: You do not have permission to complete tasks. Please contact your administrator.', 'error');
+      }
+      return;
+    }
 
     if (!completionNotes.trim()) {
       setError('Please provide completion remarks.');

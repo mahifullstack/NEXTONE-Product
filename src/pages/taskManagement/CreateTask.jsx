@@ -206,7 +206,7 @@ export const CreateTask = () => {
   const {
     currentUser, addTask, updateTask, tasks = [], addTasksBatch, saveFrequencyConfig,
     triggerRecurringTasks, holidays = [], weeklyOffs = {}, users = USERS, addToast,
-    designations = [], departments = []
+    designations = [], departments = [], checkPermission
   } = useTaskContext();
 
   const role = currentUser?.role || currentUser?.backendRole || 'user';
@@ -217,6 +217,40 @@ export const CreateTask = () => {
   const isManager = role === 'manager' || role === 'sales_manager' || isAdmin || isHod;
   const isExec = !isManager;
   const currentId = currentUser?.id || currentUser?._id;
+
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+
+  const canCreateTask = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('create_task')
+      : (currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
+
+  const canEditTask = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('edit_task')
+      : (currentUser?.permissions?.canEditTask || (typeof checkPermission === 'function' && checkPermission('edit_task'))))
+  );
+
+  // Guard: If user doesn't have create/edit task permission, notify and redirect
+  useEffect(() => {
+    if (!currentUser) return;
+    if (isEditMode && !canEditTask) {
+      if (typeof addToast === 'function') {
+        addToast('Access Denied: You do not have permission to edit tasks. Please contact your administrator.', 'error');
+      }
+      navigate('/tasks/dashboard', { replace: true });
+    } else if (!isEditMode && !canCreateTask) {
+      if (typeof addToast === 'function') {
+        addToast('Access Denied: You do not have permission to create tasks. Please contact your administrator.', 'error');
+      }
+      navigate('/tasks/dashboard', { replace: true });
+    }
+  }, [currentUser, isEditMode, canCreateTask, canEditTask, navigate, addToast]);
 
   const assignableUsers = useMemo(() => {
     let all = (users && users.length > 0) ? [...users] : [];
@@ -551,9 +585,11 @@ export const CreateTask = () => {
     if (!u) return '';
     const r = (u.backendRole || u.role || '').toLowerCase();
     if (r === 'super_admin' || r === 'superadmin' || r === 'super admin') return 'Super Admin';
-    if (r === 'admin') return 'Company Owner';
-    if (r === 'sales_manager' || r === 'manager') return 'Sales Manager';
-    if (r === 'sales_executive' || r === 'executive') return 'Sales Executive';
+    if (r === 'admin' || r === 'company_admin') return 'Admin';
+    if (r === 'owner' || r === 'company_owner') return 'Company Owner';
+    if (r === 'hod') return 'HOD';
+    if (r === 'sales_manager' || r === 'manager') return 'Manager';
+    if (r === 'sales_executive' || r === 'executive' || r === 'employee' || r === 'user') return 'Employee';
     return u.roleLabel || 'Employee';
   }, []);
 

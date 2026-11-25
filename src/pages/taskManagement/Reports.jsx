@@ -776,7 +776,7 @@ export const Reports = () => {
                         <td style={{ padding: '14px 20px' }}>
                           <div style={{ fontWeight: 800, color: '#0d2137', fontSize: 13.5 }}>{row.name}</div>
                           <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                            {row.role === 'super_admin' ? 'Super Admin' : row.role === 'admin' ? 'Administrator' : row.role === 'manager' ? 'Sales Manager' : 'Sales Executive'} • {row.department}
+                            {row.role === 'super_admin' ? 'Super Admin' : row.role === 'admin' ? 'Administrator' : row.role === 'hod' ? 'HOD' : row.role === 'manager' ? 'Manager' : 'Employee'} • {row.department}
                           </div>
                         </td>
                         <td style={{ padding: '14px 18px', textAlign: 'center', fontWeight: 800, color: '#0d2137' }}>

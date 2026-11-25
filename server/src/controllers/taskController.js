@@ -410,6 +410,19 @@ const createTask = async (req, res, next) => {
       remarks,
     } = req.body;
 
+    // Strict RBAC Permission Check: Non-admins with configured permissions must have 'create_task'
+    const userRole = (req.user.role || '').toLowerCase();
+    const isAdmin = userRole === 'super_admin' || userRole === 'admin' || userRole === 'owner' || req.user.isCompanyOwner === true || req.user.isCompanyAccount === true;
+    if (!isAdmin) {
+      const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+      if (perms.length > 0 && !perms.includes('create_task')) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access Denied: You do not have permission to create tasks. Please contact your administrator.',
+        });
+      }
+    }
+
     const mongoose = require('mongoose');
     let targetAssigneeId = assignedTo;
 
@@ -843,6 +856,33 @@ const updateTaskStatus = async (req, res, next) => {
       });
     }
 
+    // Strict Permission Check: Check required permission based on status change
+    const userRole = (req.user.role || '').toLowerCase();
+    const isUnrestricted = userRole === 'super_admin' || userRole === 'owner' || req.user.isCompanyOwner === true || req.user.isCompanyAccount === true;
+    if (!isUnrestricted) {
+      const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+      if (perms.length > 0) {
+        if (newStatus === 'completed' && !perms.includes('complete_task')) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access Denied: You do not have permission to complete tasks. Please contact your administrator.',
+          });
+        }
+        if (newStatus === 'in_progress' && !perms.includes('change_status')) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access Denied: You do not have permission to change task status. Please contact your administrator.',
+          });
+        }
+        if (newStatus === 'cancelled' && !perms.includes('cancel_task') && !perms.includes('delete_task')) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access Denied: You do not have permission to cancel tasks. Please contact your administrator.',
+          });
+        }
+      }
+    }
+
     // Sales Executive cannot cancel tasks
     if (newStatus === 'cancelled' && req.user.role === 'sales_executive') {
       return res.status(403).json({
@@ -911,6 +951,19 @@ const completeTask = async (req, res, next) => {
         success: false,
         message: 'Task not found',
       });
+    }
+
+    // Strict Permission Check: Non-unrestricted users must have 'complete_task' permission if configured
+    const userRole = (req.user.role || '').toLowerCase();
+    const isUnrestricted = userRole === 'super_admin' || userRole === 'owner' || req.user.isCompanyOwner === true || req.user.isCompanyAccount === true;
+    if (!isUnrestricted) {
+      const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+      if (perms.length > 0 && !perms.includes('complete_task')) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access Denied: You do not have permission to complete tasks. Please contact your administrator.',
+        });
+      }
     }
 
     const hasAccess = await hasTaskAccess(req.user, task);

@@ -6,7 +6,19 @@ import { TaskCalendarView } from '../../components/calendar/TaskCalendarView.jsx
 
 export const TaskCalendar = () => {
   const navigate = useNavigate();
-  const { tasks, holidays, weeklyOffs } = useTaskContext();
+  const { tasks, holidays, weeklyOffs, currentUser, checkPermission } = useTaskContext();
+
+  const role = currentUser?.role || currentUser?.backendRole || 'user';
+  const isAdmin = role === 'admin' || role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const canCreateTask = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('create_task')
+      : (currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
 
   const handleSelectTask = (task) => {
     navigate(`/tasks/${task.id}`);
@@ -26,13 +38,15 @@ export const TaskCalendar = () => {
           </div>
         </div>
 
-        <button
-          onClick={() => navigate('/tasks/create')}
-          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-2 transition-colors"
-        >
-          <Plus size={16} />
-          Schedule Task
-        </button>
+        {canCreateTask && (
+          <button
+            onClick={() => navigate('/tasks/create')}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm flex items-center gap-2 transition-colors"
+          >
+            <Plus size={16} />
+            Schedule Task
+          </button>
+        )}
       </div>
 
       {/* Legend Banner */}

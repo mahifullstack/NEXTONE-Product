@@ -42,7 +42,12 @@ export const AllTasks = () => {
   const userPerms = Array.isArray(currentUser?.permissions)
     ? currentUser.permissions
     : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
-  const canCreate = isAdmin || isManager || userPerms.includes('create_task') || (typeof checkPermission === 'function' && checkPermission('create_task'));
+  const canCreate = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('create_task')
+      : (isManager || currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
 
   // Filters State matching documentation: [Employee ▼] [Status ▼] [Priority ▼] [Frequency ▼] [Date ▼]
   const [searchTerm, setSearchTerm] = useState('');
@@ -823,10 +828,13 @@ export const AllTasks = () => {
                       );
 
                       const currentUid = currentUser?.id || currentUser?._id;
-                      const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
-                      const canComplete = !isDone && (isAdmin || isManager || (isMyTask && (userPerms.length === 0 || userPerms.includes('complete_task'))));
-                      const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
-                      const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('edit_task');
+                      const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+                      const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || role === 'owner';
+                      const isUnrestricted = isSuperAdmin || isOwner;
+                      const hasCustomPerms = userPerms.length > 0;
+                      const canComplete = !isDone && (isUnrestricted || (hasCustomPerms ? userPerms.includes('complete_task') : (isAdmin || isManager || isMyTask)));
+                      const canDelete = isUnrestricted || (hasCustomPerms ? (userPerms.includes('delete_task') || userPerms.includes('cancel_task')) : (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid))));
+                      const canEdit = isUnrestricted || (hasCustomPerms ? userPerms.includes('edit_task') : (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid))));
 
                       return (
                         <tr
@@ -916,7 +924,20 @@ export const AllTasks = () => {
                                   {doerName}
                                 </div>
                                 <div style={{ fontSize: 10, color: '#8bafc4' }}>
-                                  {doerUser?.role === 'manager' ? 'Sales Manager' : 'Sales Executive'}
+                                  {(() => {
+                                    const desig = doerUser?.designation?.designationName || doerUser?.designationName || (typeof doerUser?.designation === 'string' && doerUser?.designation !== 'Sales Executive' ? doerUser.designation : null) || task.assignedTo?.designation?.designationName;
+                                    if (desig) return desig;
+                                    const dept = doerUser?.department?.departmentName || doerUser?.departmentName || (typeof doerUser?.department === 'string' && doerUser?.department !== 'Management' ? doerUser.department : null) || task.assignedTo?.department?.departmentName;
+                                    if (dept) return dept;
+                                    const r = (doerUser?.role || task.assignedTo?.role || '').toLowerCase();
+                                    if (r === 'super_admin' || r === 'superadmin') return 'Super Admin';
+                                    if (r === 'admin' || r === 'company_admin') return 'Admin';
+                                    if (r === 'owner' || r === 'company_owner') return 'Company Owner';
+                                    if (r === 'hod') return 'HOD';
+                                    if (r === 'manager' || r === 'sales_manager') return 'Manager';
+                                    if (r === 'employee' || r === 'user' || r === 'sales_executive' || r === 'executive') return 'Employee';
+                                    return doerUser?.roleLabel || 'Employee';
+                                  })()}
                                 </div>
                               </div>
                             </div>
@@ -1138,10 +1159,13 @@ export const AllTasks = () => {
                     );
 
                     const currentUid = currentUser?.id || currentUser?._id;
-                    const isSuperOrAdmin = isAdmin || role === 'superadmin' || currentUser?.backendRole === 'admin';
-                    const canComplete = !isDone && (isAdmin || isManager || (isMyTask && (userPerms.length === 0 || userPerms.includes('complete_task'))));
-                    const canDelete = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
-                    const canEdit = isSuperOrAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)) || userPerms.includes('edit_task');
+                    const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+                    const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || role === 'owner';
+                    const isUnrestricted = isSuperAdmin || isOwner;
+                    const hasCustomPerms = userPerms.length > 0;
+                    const canComplete = !isDone && (isUnrestricted || (hasCustomPerms ? userPerms.includes('complete_task') : (isAdmin || isManager || isMyTask)));
+                    const canDelete = isUnrestricted || (hasCustomPerms ? (userPerms.includes('delete_task') || userPerms.includes('cancel_task')) : (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid))));
+                    const canEdit = isUnrestricted || (hasCustomPerms ? userPerms.includes('edit_task') : (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid))));
 
                     const statusBorderColor = isDone ? '#10b981' : isDelayed ? '#ef4444' : (task.status === 'In Progress' ? '#0284c7' : BRAND);
 

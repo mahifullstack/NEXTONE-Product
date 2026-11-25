@@ -538,10 +538,17 @@ export function checkUserPermission(
   if (!user) return false;
 
   const roleName = (user.roleName || user.role || user.backendRole || '').toLowerCase();
-  const isAdmin = roleName === 'admin' || roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || user.backendRole === 'admin' || user.backendRole === 'super_admin';
+  const isSuperAdmin = roleName === 'super_admin' || roleName === 'super admin' || roleName === 'superadmin' || user.backendRole === 'super_admin';
+  const isCompanyOwner = Boolean(
+    user.isCompanyOwner === true ||
+    user.isCompanyAccount === true ||
+    roleName === 'owner' ||
+    user.backendRole === 'owner' ||
+    user.companyRole === 'owner'
+  );
 
-  // Super Admin always has full access
-  if (isAdmin) return true;
+  // Super Admin and Company Owner always have full unrestricted access
+  if (isSuperAdmin || isCompanyOwner) return true;
 
   const rolesMap = rolePermissions || getSavedRolePermissions();
   const userOverrides = userPermissions || getSavedUserPermissions();
@@ -649,6 +656,17 @@ export function checkUserPermission(
       if (typeof rawPerms === 'object' && rawPerms !== null && rawPerms[ck] !== undefined) {
         if (Boolean(rawPerms[ck])) return true;
       }
+    }
+
+    // If explicit user permissions are defined, actions not granted above must be strictly denied
+    const isStrictOperation = candidateKeys.some(k =>
+      k.startsWith('task.') ||
+      k.startsWith('admin.users') ||
+      ['create_task', 'view_task', 'edit_task', 'change_status', 'complete_task', 'cancel_task', 'delete_task', 'view_doer_score', 'view_task_reports', 'manage_holidays', 'manage_weekly_off', 'manage_users'].includes(k) ||
+      ['canCreateTask', 'canViewAllTasks', 'canViewMyTasks', 'canEditTask', 'canChangeStatus', 'canCompleteTask', 'canCancelTask', 'canDeleteTask', 'canViewDoerScore', 'canViewReports', 'canManageHolidays', 'canManageWeeklyOff', 'canManageUsers'].includes(k)
+    );
+    if (userPermsArray.length > 0 && isStrictOperation) {
+      return false;
     }
   }
 

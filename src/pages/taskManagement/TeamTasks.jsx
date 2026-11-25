@@ -24,7 +24,7 @@ const FONT         = "'Poppins', system-ui, -apple-system, BlinkMacSystemFont, '
 
 export const TeamTasks = () => {
   const navigate = useNavigate();
-  const { tasks, currentUser, completeTask, reviseTask, deleteTask, users = USERS, addToast } = useTaskContext();
+  const { tasks, currentUser, completeTask, reviseTask, deleteTask, users = USERS, addToast, checkPermission } = useTaskContext();
 
   const [filterMember, setFilterMember] = useState('all');
   const [viewMode, setViewMode] = useState('hierarchy'); // 'hierarchy' | 'table'
@@ -33,6 +33,16 @@ export const TeamTasks = () => {
 
   const currentId = currentUser?.id || currentUser?._id;
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || currentUser?.backendRole === 'admin' || currentUser?.backendRole === 'super_admin';
+
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const canCreateTask = Boolean(
+    isAdmin ||
+    (userPerms.length > 0
+      ? userPerms.includes('create_task')
+      : (currentUser?.permissions?.canCreateTask || (typeof checkPermission === 'function' && checkPermission('create_task'))))
+  );
 
   // Subordinates of current user, or all if admin
   const teamMembers = useMemo(() => {
@@ -292,32 +302,34 @@ export const TeamTasks = () => {
           </div>
 
           {/* Assign Task Button */}
-          <button
-            type="button"
-            onClick={() => navigate('/tasks/create')}
-            style={{
-              padding: '9px 18px',
-              background: BRAND,
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 10,
-              fontSize: 13,
-              fontWeight: 800,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              boxShadow: '0 3px 12px rgba(46,111,160,0.28)',
-              transition: 'all 0.15s ease',
-              whiteSpace: 'nowrap',
-              fontFamily: FONT,
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = BRAND_HOVER}
-            onMouseLeave={e => e.currentTarget.style.background = BRAND}
-          >
-            <Plus size={16} strokeWidth={2.5} />
-            <span>Assign Task</span>
-          </button>
+          {canCreateTask && (
+            <button
+              type="button"
+              onClick={() => navigate('/tasks/create')}
+              style={{
+                padding: '9px 18px',
+                background: BRAND,
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 10,
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                boxShadow: '0 3px 12px rgba(46,111,160,0.28)',
+                transition: 'all 0.15s ease',
+                whiteSpace: 'nowrap',
+                fontFamily: FONT,
+              }}
+              onMouseEnter={e => e.currentTarget.style.background = BRAND_HOVER}
+              onMouseLeave={e => e.currentTarget.style.background = BRAND}
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>Assign Task</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -477,7 +489,7 @@ export const TeamTasks = () => {
                           color: member.role === 'manager' ? '#7c3aed' : BRAND,
                           border: `1px solid ${member.role === 'manager' ? '#ddd6fe' : '#c8dded'}`,
                         }}>
-                          {member.designation || (member.role === 'manager' ? 'Sales Manager' : 'Sales Executive')}
+                          {member.designation || member.department || (member.role === 'manager' ? 'Manager' : member.role === 'admin' ? 'Admin' : member.role === 'hod' ? 'HOD' : 'Employee')}
                         </span>
                       </div>
                       <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
@@ -750,7 +762,13 @@ export const TeamTasks = () => {
           <TaskTable
             tasks={teamTasks}
             onViewTask={(task) => navigate(`/tasks/${task.id || task._id}`)}
-            onCompleteTask={(task) => setSelectedTaskForCompletion(task)}
+            onCompleteTask={(task) => {
+              if (!canCompleteTask) {
+                addToast('Access Denied: You do not have permission to complete tasks. Please contact your administrator.', 'error');
+                return;
+              }
+              setSelectedTaskForCompletion(task);
+            }}
             onReviseTask={(task) => setSelectedTaskForRevision(task)}
             onDeleteTask={(taskId) => deleteTask(taskId)}
           />

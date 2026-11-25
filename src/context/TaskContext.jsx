@@ -697,26 +697,35 @@ export function TaskProvider({ children }) {
           ) {
             return prev;
           }
-          const isAdm = liveUser.role === 'admin' || liveUser.role === 'super_admin' || liveUser.backendRole === 'admin' || liveUser.backendRole === 'super_admin';
+          const isOwner = Boolean(
+            liveUser.isCompanyOwner === true ||
+            liveUser.isCompanyAccount === true ||
+            liveUser.role === 'owner' ||
+            liveUser.companyRole === 'owner'
+          );
+          const isSuperAdm = liveUser.role === 'super_admin' || liveUser.backendRole === 'super_admin';
+          const isUnrestrictedAdmin = isSuperAdm || isOwner;
+          const isAdm = isUnrestrictedAdmin || liveUser.role === 'admin' || liveUser.backendRole === 'admin';
           const isMgr = isAdm || liveUser.role === 'manager';
           const userPerms = Array.isArray(liveUser.permissions) ? liveUser.permissions : [];
+          const hasCustomPerms = userPerms.length > 0;
           const userPermsArray = [...userPerms];
           userPermsArray.hasTaskAccess = true;
-          userPermsArray.hasCrmAccess = isAdm || userPerms.includes('crm');
-          userPermsArray.canAccessCRM = isAdm || userPerms.includes('crm');
-          userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task') || userPerms.includes('tasks_view_all');
-          userPermsArray.canViewTeamTasks = isMgr || userPerms.includes('view_task');
-          userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
-          userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
-          userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
-          userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
-          userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
-          userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
-          userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
-          userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
-          userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
-          userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
-          userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+          userPermsArray.hasCrmAccess = isUnrestrictedAdmin;
+          userPermsArray.canAccessCRM = isUnrestrictedAdmin;
+          userPermsArray.canViewAllTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isAdm);
+          userPermsArray.canViewTeamTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isMgr);
+          userPermsArray.canCreateTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('create_task') : isAdm);
+          userPermsArray.canEditTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('edit_task') : isAdm);
+          userPermsArray.canDeleteTask = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('delete_task') || userPerms.includes('cancel_task')) : isAdm);
+          userPermsArray.canAssignTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
+          userPermsArray.canChangeStatus = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('change_status') : isAdm);
+          userPermsArray.canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : isAdm);
+          userPermsArray.canViewDoerScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : isAdm);
+          userPermsArray.canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : isAdm);
+          userPermsArray.canManageHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : isAdm);
+          userPermsArray.canManageUsers = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('manage_users') : isAdm);
+          userPermsArray.canAssignToEveryone = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
 
           return {
             ...prev,
@@ -887,26 +896,35 @@ export function TaskProvider({ children }) {
           const compObj = backendUser?.company || mappedUser.company || null;
           const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation ?? backendUser?.allowCompanyUserCreation);
           const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation ?? backendUser?.allowCompanyDepartmentCreation);
-          const isAdm = mappedUser.role === 'admin' || mappedUser.role === 'super_admin' || mappedUser.backendRole === 'admin' || mappedUser.backendRole === 'super_admin';
+          const isOwner = Boolean(
+            mappedUser.isCompanyOwner === true ||
+            mappedUser.isCompanyAccount === true ||
+            mappedUser.role === 'owner' ||
+            mappedUser.companyRole === 'owner'
+          );
+          const isSuperAdm = mappedUser.role === 'super_admin' || mappedUser.backendRole === 'super_admin';
+          const isUnrestrictedAdmin = isSuperAdm || isOwner;
+          const isAdm = isUnrestrictedAdmin || mappedUser.role === 'admin' || mappedUser.backendRole === 'admin';
           const isMgr = isAdm || mappedUser.role === 'manager';
           const userPerms = Array.isArray(mappedUser.permissions) ? mappedUser.permissions : [];
+          const hasCustomPerms = userPerms.length > 0;
           const userPermsArray = [...userPerms];
           userPermsArray.hasTaskAccess = true;
-          userPermsArray.hasCrmAccess = isAdm || userPerms.includes('crm');
-          userPermsArray.canAccessCRM = isAdm || userPerms.includes('crm');
-          userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task') || userPerms.includes('tasks_view_all');
-          userPermsArray.canViewTeamTasks = isMgr || userPerms.includes('view_task');
-          userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
-          userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
-          userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
-          userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
-          userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
-          userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
-          userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
-          userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
-          userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
-          userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
-          userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+          userPermsArray.hasCrmAccess = isUnrestrictedAdmin;
+          userPermsArray.canAccessCRM = isUnrestrictedAdmin;
+          userPermsArray.canViewAllTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isAdm);
+          userPermsArray.canViewTeamTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isMgr);
+          userPermsArray.canCreateTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('create_task') : isAdm);
+          userPermsArray.canEditTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('edit_task') : isAdm);
+          userPermsArray.canDeleteTask = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('delete_task') || userPerms.includes('cancel_task')) : isAdm);
+          userPermsArray.canAssignTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
+          userPermsArray.canChangeStatus = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('change_status') : isAdm);
+          userPermsArray.canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : isAdm);
+          userPermsArray.canViewDoerScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : isAdm);
+          userPermsArray.canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : isAdm);
+          userPermsArray.canManageHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : isAdm);
+          userPermsArray.canManageUsers = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('manage_users') : isAdm);
+          userPermsArray.canAssignToEveryone = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
 
           const authenticatedUser = {
             ...mappedUser,
@@ -1192,6 +1210,44 @@ export function TaskProvider({ children }) {
   };
 
   const updateTask = async (taskId, updateFields) => {
+    const userPerms = Array.isArray(currentUser?.permissions)
+      ? currentUser.permissions
+      : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+    const hasCustomPerms = userPerms.length > 0;
+    const isSuperAdm = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+    const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || currentUser?.role === 'owner';
+    const isUnrestrictedAdmin = isSuperAdm || isOwner;
+
+    if (updateFields?.status) {
+      const st = String(updateFields.status).toLowerCase();
+      if ((st === 'completed') && !(isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : true))) {
+        if (typeof addToast === 'function') {
+          addToast('Access Denied: You do not have permission to complete tasks. Please contact your administrator.', 'error');
+        }
+        return false;
+      }
+      if ((st === 'in progress' || st === 'in_progress') && !(isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('change_status') : true))) {
+        if (typeof addToast === 'function') {
+          addToast('Access Denied: You do not have permission to change task status. Please contact your administrator.', 'error');
+        }
+        return false;
+      }
+      if ((st === 'cancelled') && !(isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('cancel_task') || userPerms.includes('delete_task')) : true))) {
+        if (typeof addToast === 'function') {
+          addToast('Access Denied: You do not have permission to cancel tasks. Please contact your administrator.', 'error');
+        }
+        return false;
+      }
+    } else {
+      const canEditTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('edit_task') : true);
+      if (!canEditTask) {
+        if (typeof addToast === 'function') {
+          addToast('Access Denied: You do not have permission to edit tasks. Please contact your administrator.', 'error');
+        }
+        return false;
+      }
+    }
+
     // 1. Resolve the actual task and its backend MongoDB _id
     const target = tasks.find(t => t.id === taskId || t._id === taskId || t.code === taskId);
     const backendId = getBackendTaskId(taskId);
@@ -1456,6 +1512,22 @@ export function TaskProvider({ children }) {
   };
 
   const completeTask = async (arg1, arg2, arg3) => {
+    const userPerms = Array.isArray(currentUser?.permissions)
+      ? currentUser.permissions
+      : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+    const hasCustomPerms = userPerms.length > 0;
+    const isSuperAdm = currentUser?.role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+    const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || currentUser?.role === 'owner';
+    const isUnrestrictedAdmin = isSuperAdm || isOwner;
+    const canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : true);
+
+    if (!canCompleteTask) {
+      if (typeof addToast === 'function') {
+        addToast('Access Denied: You do not have permission to complete tasks. Please contact your administrator.', 'error');
+      }
+      return false;
+    }
+
     let taskId, completionNotes, attachments, scoreDelta, scoreStatus, completionDate, proofFile, proofFileName;
 
     if (typeof arg1 === 'object' && arg1 !== null) {

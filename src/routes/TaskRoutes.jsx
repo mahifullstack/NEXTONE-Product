@@ -113,7 +113,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/my-tasks"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="view_task">
             <TaskLayout>
               <MyTasks />
             </TaskLayout>
@@ -133,7 +133,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/all"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="view_task">
             <TaskLayout>
               <AllTasks />
             </TaskLayout>
@@ -154,7 +154,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/:id/edit"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="edit_task">
             <TaskLayout>
               <CreateTask />
             </TaskLayout>
@@ -164,7 +164,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/edit/:id"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="edit_task">
             <TaskLayout>
               <CreateTask />
             </TaskLayout>
@@ -174,7 +174,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/calendar"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="view_task">
             <TaskLayout>
               <TaskCalendar />
             </TaskLayout>
@@ -194,7 +194,7 @@ export const TaskRoutes = () => {
       <Route
         path="/tasks/holidays"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute requiredPermission="manage_holidays">
             <TaskLayout>
               <Holidays />
             </TaskLayout>

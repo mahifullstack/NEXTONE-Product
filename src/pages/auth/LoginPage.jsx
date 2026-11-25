@@ -150,25 +150,34 @@ export const LoginPage = () => {
         const canCreateUsers = Boolean(compObj?.allowCompanyUserCreation ?? mappedUser.allowCompanyUserCreation);
         const canCreateDepartments = Boolean(compObj?.allowCompanyDepartmentCreation ?? mappedUser.allowCompanyDepartmentCreation);
 
+        const isOwner = Boolean(
+          mappedUser.isCompanyOwner === true ||
+          mappedUser.isCompanyAccount === true ||
+          mappedUser.role === 'owner' ||
+          mappedUser.companyRole === 'owner'
+        );
+        const isUnrestrictedAdmin = isSuperAdmin || isOwner;
         const userPerms = Array.isArray(backendUser.permissions) ? backendUser.permissions : (Array.isArray(mappedUser.permissions) ? mappedUser.permissions : []);
+        const hasCustomPerms = userPerms.length > 0;
+
         const userPermsArray = [...userPerms];
         userPermsArray.hasTaskAccess = true;
-        userPermsArray.hasCrmAccess = isAdm;
-        userPermsArray.canAccessCRM = isAdm;
-        userPermsArray.canViewAllTasks = isAdm || userPerms.includes('view_task');
-        userPermsArray.canViewTeamTasks = isMgr;
-        userPermsArray.canCreateTask = isAdm || userPerms.includes('create_task');
-        userPermsArray.canEditTask = isAdm || userPerms.includes('edit_task');
-        userPermsArray.canDeleteTask = isAdm || userPerms.includes('delete_task') || userPerms.includes('cancel_task');
-        userPermsArray.canAssignTask = isAdm || isMgr || userPerms.includes('assign_task');
-        userPermsArray.canChangeStatus = isAdm || userPerms.includes('change_status');
-        userPermsArray.canCompleteTask = isAdm || userPerms.includes('complete_task');
-        userPermsArray.canViewDoerScore = isAdm || userPerms.includes('view_doer_score');
-        userPermsArray.canViewReports = isAdm || userPerms.includes('view_task_reports');
-        userPermsArray.canManageHolidays = isAdm || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off');
-        userPermsArray.canManageUsers = isAdm || userPerms.includes('manage_users');
+        userPermsArray.hasCrmAccess = isUnrestrictedAdmin;
+        userPermsArray.canAccessCRM = isUnrestrictedAdmin;
+        userPermsArray.canViewAllTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isAdm);
+        userPermsArray.canViewTeamTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : isMgr);
+        userPermsArray.canCreateTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('create_task') : isAdm);
+        userPermsArray.canEditTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('edit_task') : isAdm);
+        userPermsArray.canDeleteTask = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('delete_task') || userPerms.includes('cancel_task')) : isAdm);
+        userPermsArray.canAssignTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
+        userPermsArray.canChangeStatus = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('change_status') : isAdm);
+        userPermsArray.canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : isAdm);
+        userPermsArray.canViewDoerScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : isAdm);
+        userPermsArray.canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : isAdm);
+        userPermsArray.canManageHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : isAdm);
+        userPermsArray.canManageUsers = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('manage_users') : isAdm);
         userPermsArray.canManageCompanies = isSuperAdmin;
-        userPermsArray.canAssignToEveryone = isAdm || isMgr || userPerms.includes('assign_task');
+        userPermsArray.canAssignToEveryone = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
 
         const authenticatedUser = {
           ...mappedUser,
@@ -180,7 +189,10 @@ export const LoginPage = () => {
         };
 
         loginUser(authenticatedUser, backendUser.token);
-        const destination = isSuperAdmin ? '/tasks/companies' : '/tasks/dashboard';
+        let destination = isSuperAdmin ? '/tasks/companies' : '/tasks/dashboard';
+        if (!isSuperAdmin && hasCustomPerms && !userPerms.includes('view_task') && userPerms.includes('view_doer_score')) {
+          destination = '/tasks/doer-score';
+        }
         navigate(destination, { replace: true });
         return;
       }

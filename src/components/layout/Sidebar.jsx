@@ -83,21 +83,29 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     const userPerms = Array.isArray(currentUser?.permissions) 
       ? currentUser.permissions 
       : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+    const hasCustomPerms = userPerms.length > 0;
+    const isUnrestrictedAdmin = isSuperAdmin || isCompanyOwner;
 
-    const canViewAllTasks = isAdmin || isCompanyOwner || userPerms.includes('view_task') || can('view_task') || can('task.tasks.view');
-    const canViewHolidays = isAdmin || isCompanyOwner || userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off') || can('manage_holidays') || can('task.holidays.view');
-    const canViewScore = isAdmin || isCompanyOwner || userPerms.includes('view_doer_score') || can('view_doer_score') || can('task.doerscore.view');
-    const canViewReports = isAdmin || isCompanyOwner || userPerms.includes('view_task_reports') || can('view_task_reports') || can('task.reports.view');
+    const canViewAllTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : (isAdmin || can('view_task') || can('task.tasks.view')));
+    const canViewMyTasks = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task') : true);
+    const canViewHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : (isAdmin || can('manage_holidays') || can('task.holidays.view')));
+    const canViewScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : (isAdmin || can('view_doer_score') || can('task.doerscore.view')));
+    const canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : (isAdmin || can('view_task_reports') || can('task.reports.view')));
+    const canViewDashboard = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('view_task') || userPerms.includes('view_doer_score') || userPerms.includes('view_task_reports')) : true);
 
-    const items = [
-      { id: 'task-dash', to: '/tasks/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true }
-    ];
+    const items = [];
+
+    if (canViewDashboard) {
+      items.push({ id: 'task-dash', to: '/tasks/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true });
+    }
 
     if (canViewAllTasks) {
       items.push({ id: 'task-all', to: '/tasks/all', label: 'Tasks', icon: Layers, badge: pendingCount });
     }
 
-    items.push({ id: 'task-mine', to: '/tasks/my-tasks', label: 'My Tasks', icon: UserCheck, badge: myPendingCount });
+    if (canViewMyTasks) {
+      items.push({ id: 'task-mine', to: '/tasks/my-tasks', label: 'My Tasks', icon: UserCheck, badge: myPendingCount });
+    }
 
     if (canViewHolidays) {
       items.push({ id: 'task-hol', to: '/tasks/holidays', label: 'Holiday / Weekly Off', icon: CalendarOff });
@@ -535,7 +543,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   )}
                 </ul>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || can('manage_users') || isAdmin || currentUser?.isHod || (Array.isArray(currentUser?.permissions) && currentUser.permissions.includes('manage_users'))) ? (
+            ) : (isSuperAdmin || isCompanyOwner || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (isAdmin || currentUser?.isHod || can('manage_users')))) ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
                 <div style={{
                   padding: '6px 8px 2px',
@@ -646,7 +654,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   <Building size={18} />
                 </NavLink>
               </div>
-            ) : (can('admin.users.view') || can('canManageUsers') || can('manage_users') || isAdmin || currentUser?.isHod || (Array.isArray(currentUser?.permissions) && currentUser.permissions.includes('manage_users'))) ? (
+            ) : (isSuperAdmin || isCompanyOwner || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (isAdmin || currentUser?.isHod || can('manage_users')))) ? (
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
                 <NavLink
                   to="/tasks/users"

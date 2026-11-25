@@ -1,6 +1,15 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useTaskContext } from '../context/TaskContext.jsx';
+
+const PermissionDeniedRedirect = ({ addToast, message }) => {
+  useEffect(() => {
+    if (typeof addToast === 'function') {
+      addToast(message || 'Access Denied: You do not have permission to access this page.', 'error');
+    }
+  }, [addToast, message]);
+  return <Navigate to="/tasks/dashboard" replace />;
+};
 
 /**
  * ProtectedRoute
@@ -10,7 +19,7 @@ import { useTaskContext } from '../context/TaskContext.jsx';
  *   'any'       → any authenticated user (default)
  */
 export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) => {
-  const { currentUser, isAuthChecking, checkPermission, activeCompanyContext } = useTaskContext();
+  const { currentUser, isAuthChecking, checkPermission, activeCompanyContext, addToast } = useTaskContext();
   const location = useLocation();
 
   if (isAuthChecking) {
@@ -55,7 +64,8 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
     currentUser.backendRole === 'owner' ||
     currentUser.companyRole === 'owner'
   );
-  const isAdmin = isSuperAdmin || isCompanyOwner || roleName === 'admin' || currentUser.backendRole === 'admin';
+  const isUnrestrictedAdmin = isSuperAdmin || isCompanyOwner;
+  const isAdmin = isUnrestrictedAdmin || roleName === 'admin' || currentUser.backendRole === 'admin';
   const isManager = roleName.includes('manager') || roleName === 'sales_manager' || isAdmin;
 
   // Super Admin governance: When no company workspace is active, Super Admin must stay in Company Directory
@@ -65,18 +75,25 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
     }
   }
 
-  if (!isAdmin) {
-    if (requiredRole === 'admin') {
-      return <Navigate to="/tasks/dashboard" replace />;
+  if (!isUnrestrictedAdmin) {
+    if (requiredRole === 'admin' && !isAdmin) {
+      return <PermissionDeniedRedirect addToast={addToast} message="Access Denied: Administrator role is required to access this page." />;
     }
     if (requiredRole === 'manager' && !isManager) {
-      return <Navigate to="/tasks/dashboard" replace />;
+      return <PermissionDeniedRedirect addToast={addToast} message="Access Denied: Manager role is required to access this page." />;
     }
     if (requiredPermission && checkPermission && !checkPermission(requiredPermission)) {
-      if (requiredPermission === 'manage_users' && currentUser?.isHod) {
-        return children;
-      }
-      return <Navigate to="/tasks/dashboard" replace />;
+      const permLabels = {
+        'view_task': 'view tasks',
+        'create_task': 'create tasks',
+        'edit_task': 'edit tasks',
+        'view_doer_score': 'view doer scores',
+        'view_task_reports': 'view reports',
+        'manage_holidays': 'manage holidays and weekly off',
+        'manage_users': 'manage users'
+      };
+      const permLabel = permLabels[requiredPermission] || 'access this page';
+      return <PermissionDeniedRedirect addToast={addToast} message={`Access Denied: You do not have permission to ${permLabel}. Please contact your administrator.`} />;
     }
   }
 

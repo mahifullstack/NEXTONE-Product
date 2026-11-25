@@ -179,12 +179,26 @@ export const TaskDetails = () => {
     (currentUser?.email && task.assignedTo?.email && task.assignedTo.email.toLowerCase() === currentUser.email.toLowerCase())
   );
 
-  const canComplete = !isDone && (isAdmin || isManager || isMyTask);
-  const canRevise = !isDone;
-  const canStartWorking = !isDone && !isInProgress;
-  const canCancel = !isDone && (isAdmin || isManager);
-  const canDelete = isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid));
-  const canEdit = !isDone && (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)));
+  const userPerms = Array.isArray(currentUser?.permissions)
+    ? currentUser.permissions
+    : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
+  const hasCustomPerms = userPerms.length > 0;
+  const isSuperAdmin = role === 'super_admin' || currentUser?.backendRole === 'super_admin';
+  const isOwner = currentUser?.isCompanyOwner || currentUser?.isCompanyAccount || role === 'owner';
+  const isUnrestrictedAdmin = isSuperAdmin || isOwner;
+
+  // Strict check: If custom permissions are set, complete_task MUST be in userPerms!
+  const canCompleteTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('complete_task') : (isAdmin || isManager || isMyTask));
+  const canChangeStatus = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('change_status') || userPerms.includes('complete_task')) : true);
+  const canEditTask = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('edit_task') : (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid))));
+  const canCancelTask = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('cancel_task') || userPerms.includes('delete_task')) : (isAdmin || isManager));
+
+  const canComplete = !isDone && canCompleteTask;
+  const canRevise = !isDone && canEditTask;
+  const canStartWorking = !isDone && !isInProgress && canChangeStatus;
+  const canCancel = !isDone && canCancelTask;
+  const canDelete = canCancelTask && (isAdmin || (isManager && (task.assignedBy === currentUid || task.assignedBy?._id === currentUid)));
+  const canEdit = !isDone && canEditTask;
   // Extract all revision history items and remarks
   const revisionItems = useMemo(() => {
     if (!task) return [];
@@ -336,6 +350,11 @@ export const TaskDetails = () => {
   }, [latestRevision, task]);
 
   const handleCompleteSubmit = async (completionData) => {
+    if (!canCompleteTask) {
+      addToast('Access Denied: You do not have permission to complete tasks. Please contact your administrator.', 'error');
+      setIsCompleteModalOpen(false);
+      return;
+    }
     try {
       await completeTask(completionData);
       addToast('Task successfully completed!', 'success');
@@ -404,6 +423,10 @@ export const TaskDetails = () => {
   };
 
   const handleStartWorking = async () => {
+    if (!canChangeStatus) {
+      addToast('Access Denied: You do not have permission to change task status. Please contact your administrator.', 'error');
+      return;
+    }
     try {
       setIsProcessing(true);
       await updateTask(task.id || task._id, { status: 'In Progress' });
@@ -419,6 +442,10 @@ export const TaskDetails = () => {
   };
 
   const handleCancelTask = async () => {
+    if (!canCancelTask) {
+      addToast('Access Denied: You do not have permission to cancel tasks. Please contact your administrator.', 'error');
+      return;
+    }
     if (!window.confirm('Are you sure you want to cancel this task?')) return;
     try {
       setIsProcessing(true);
@@ -501,41 +528,34 @@ export const TaskDetails = () => {
         </button>
 
         <div className="task-details-actions">
-          {/* Complete Task (Primary Action) - Disabled until task is started / In Progress */}
+          {/* Complete Task (Primary Action) - Visible and enabled only if user has complete_task permission */}
           {canComplete && (
             <button
               type="button"
               className="btn-complete-task"
-              disabled={!isInProgress || isProcessing}
-              onClick={() => {
-                if (!isInProgress) {
-                  addToast('Please click "Start Working" first to start the task before completing.', 'warning');
-                  return;
-                }
-                setIsCompleteModalOpen(true);
-              }}
-              title={!isInProgress ? 'Please click "Start Working" first to start this task' : 'Complete Task'}
+              disabled={isProcessing}
+              onClick={() => setIsCompleteModalOpen(true)}
+              title="Complete Task"
               style={{
-                background: !isInProgress ? '#94a3b8' : '#16a34a',
+                background: '#16a34a',
                 color: '#ffffff',
                 border: 'none',
                 borderRadius: 8,
                 padding: '7px 15px',
                 fontSize: 12,
                 fontWeight: 700,
-                cursor: !isInProgress ? 'not-allowed' : 'pointer',
-                opacity: !isInProgress ? 0.65 : 1,
+                cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                boxShadow: !isInProgress ? 'none' : '0 2px 6px rgba(22, 163, 74, 0.25)',
+                boxShadow: '0 2px 6px rgba(22, 163, 74, 0.25)',
                 transition: 'all 0.15s ease'
               }}
               onMouseEnter={e => {
-                if (isInProgress) e.currentTarget.style.background = '#15803d';
+                e.currentTarget.style.background = '#15803d';
               }}
               onMouseLeave={e => {
-                if (isInProgress) e.currentTarget.style.background = '#16a34a';
+                e.currentTarget.style.background = '#16a34a';
               }}
             >
               <CheckCircle2 size={14} />
