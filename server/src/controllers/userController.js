@@ -947,7 +947,23 @@ const deleteUser = async (req, res, next) => {
     }
 
     // 4. If user was set as company adminUser, unlink them
+    const mongoose = require('mongoose');
+    const masterDb = mongoose.connection.db;
     await Company.updateMany({ adminUser: user._id }, { $set: { adminUser: null } });
+
+    // Remove from department users arrays
+    try {
+      const Department = require('../models/Department');
+      await Department.updateMany({ users: user._id }, { $pull: { users: user._id } });
+    } catch (_) {}
+
+    // Remove any pending registration requests for this email so it can be re-created cleanly
+    if (user.email) {
+      try {
+        const RegistrationRequest = require('../models/RegistrationRequest');
+        await RegistrationRequest.deleteMany({ email: user.email.toLowerCase().trim() });
+      } catch (_) {}
+    }
 
     // 5. Delete from tenant DB if company has dedicated mongoDbUri
     if (user.company) {
@@ -955,14 +971,21 @@ const deleteUser = async (req, res, next) => {
         const { deleteUserFromTenantDb } = require('../config/tenantManager');
         const companyRec = await Company.findById(user.company);
         if (companyRec && companyRec.mongoDbUri) {
-          await deleteUserFromTenantDb(user._id, companyRec);
+          await deleteUserFromTenantDb(user._id, companyRec, user.email);
         }
       } catch (tErr) {
         console.error('Error deleting user from tenant DB:', tErr.message);
       }
     }
 
+    // 6. Delete from current context AND explicitly from Master DB so email is freed everywhere
     await user.deleteOne();
+    if (masterDb) {
+      const masterDeleteFilter = user.email
+        ? { $or: [{ _id: user._id }, { email: user.email.toLowerCase().trim() }] }
+        : { _id: user._id };
+      await masterDb.collection('users').deleteMany(masterDeleteFilter);
+    }
 
     res.json({
       success: true,

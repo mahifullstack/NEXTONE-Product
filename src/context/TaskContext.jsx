@@ -705,7 +705,7 @@ export function TaskProvider({ children }) {
           );
           const isSuperAdm = liveUser.role === 'super_admin' || liveUser.backendRole === 'super_admin';
           const isUnrestrictedAdmin = isSuperAdm || isOwner;
-          const isAdm = isUnrestrictedAdmin || liveUser.role === 'admin' || liveUser.backendRole === 'admin';
+          const isAdm = isUnrestrictedAdmin || liveUser.role === 'admin' || liveUser.role === 'company_admin' || liveUser.backendRole === 'admin';
           const isMgr = isAdm || liveUser.role === 'manager';
           const userPerms = Array.isArray(liveUser.permissions) ? liveUser.permissions : [];
           const hasCustomPerms = userPerms.length > 0;
@@ -724,7 +724,7 @@ export function TaskProvider({ children }) {
           userPermsArray.canViewDoerScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : isAdm);
           userPermsArray.canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : isAdm);
           userPermsArray.canManageHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : isAdm);
-          userPermsArray.canManageUsers = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('manage_users') : isAdm);
+          userPermsArray.canManageUsers = isAdm || (hasCustomPerms ? userPerms.includes('manage_users') : false);
           userPermsArray.canAssignToEveryone = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
 
           return {
@@ -904,7 +904,7 @@ export function TaskProvider({ children }) {
           );
           const isSuperAdm = mappedUser.role === 'super_admin' || mappedUser.backendRole === 'super_admin';
           const isUnrestrictedAdmin = isSuperAdm || isOwner;
-          const isAdm = isUnrestrictedAdmin || mappedUser.role === 'admin' || mappedUser.backendRole === 'admin';
+          const isAdm = isUnrestrictedAdmin || mappedUser.role === 'admin' || mappedUser.role === 'company_admin' || mappedUser.backendRole === 'admin';
           const isMgr = isAdm || mappedUser.role === 'manager';
           const userPerms = Array.isArray(mappedUser.permissions) ? mappedUser.permissions : [];
           const hasCustomPerms = userPerms.length > 0;
@@ -923,7 +923,7 @@ export function TaskProvider({ children }) {
           userPermsArray.canViewDoerScore = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_doer_score') : isAdm);
           userPermsArray.canViewReports = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('view_task_reports') : isAdm);
           userPermsArray.canManageHolidays = isUnrestrictedAdmin || (hasCustomPerms ? (userPerms.includes('manage_holidays') || userPerms.includes('manage_weekly_off')) : isAdm);
-          userPermsArray.canManageUsers = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('manage_users') : isAdm);
+          userPermsArray.canManageUsers = isAdm || (hasCustomPerms ? userPerms.includes('manage_users') : false);
           userPermsArray.canAssignToEveryone = isUnrestrictedAdmin || (hasCustomPerms ? userPerms.includes('assign_task') : isMgr);
 
           const authenticatedUser = {

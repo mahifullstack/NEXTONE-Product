@@ -47,7 +47,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     currentUser?.backendRole === 'owner' ||
     currentUser?.companyRole === 'owner'
   );
-  const isAdmin = isSuperAdmin || isCompanyOwner || roleName === 'admin' || currentUser?.backendRole === 'admin';
+  const isAdmin = isSuperAdmin || isCompanyOwner || roleName === 'admin' || roleName === 'company_admin' || currentUser?.backendRole === 'admin';
   const canCompanyCreateDept = isSuperAdmin || Boolean(
     currentUser?.allowCompanyDepartmentCreation ||
     currentUser?.company?.allowCompanyDepartmentCreation
@@ -543,7 +543,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   )}
                 </ul>
               </div>
-            ) : (isSuperAdmin || isCompanyOwner || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (isAdmin || currentUser?.isHod || can('manage_users')))) ? (
+            ) : (isSuperAdmin || isCompanyOwner || isAdmin || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (currentUser?.isHod || can('manage_users')))) ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
                 <div style={{
                   padding: '6px 8px 2px',
@@ -654,7 +654,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
                   <Building size={18} />
                 </NavLink>
               </div>
-            ) : (isSuperAdmin || isCompanyOwner || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (isAdmin || currentUser?.isHod || can('manage_users')))) ? (
+            ) : (isSuperAdmin || isCompanyOwner || isAdmin || (Array.isArray(currentUser?.permissions) && currentUser.permissions.length > 0 ? currentUser.permissions.includes('manage_users') : (currentUser?.isHod || can('manage_users')))) ? (
               <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, width: '100%', display: 'flex', justifyContent: 'center' }}>
                 <NavLink
                   to="/tasks/users"

@@ -550,6 +550,12 @@ export function checkUserPermission(
   // Super Admin and Company Owner always have full unrestricted access
   if (isSuperAdmin || isCompanyOwner) return true;
 
+  // Company Admin compulsorily has User Management access
+  const isCompanyAdmin = roleName === 'admin' || roleName === 'company_admin' || user.backendRole === 'admin';
+  if (isCompanyAdmin && ['manage_users', 'canManageUsers', 'admin.users.view', 'admin.users.create', 'admin.users.edit', 'admin.users.delete'].includes(permissionKey)) {
+    return true;
+  }
+
   const rolesMap = rolePermissions || getSavedRolePermissions();
   const userOverrides = userPermissions || getSavedUserPermissions();
   const desigPerms = designationPermissions || getSavedDesignationPermissions();

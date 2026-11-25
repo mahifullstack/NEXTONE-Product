@@ -1347,31 +1347,21 @@ export const AllTasks = () => {
                             <span>View Details</span>
                           </button>
 
-                          {canComplete && (() => {
-                            const isTaskStarted = task.status === 'In Progress' || task.status === 'in_progress';
-                            return (
+                          {canComplete && (
                               <button
                                 type="button"
-                                disabled={!isTaskStarted}
-                                onClick={() => {
-                                  if (!isTaskStarted) {
-                                    addToast('Please start the task first before completing.', 'warning');
-                                    return;
-                                  }
-                                  setSelectedTaskForCompletion(task);
-                                }}
-                                title={!isTaskStarted ? 'Task must be started before it can be completed' : 'Complete Task'}
+                                onClick={() => setSelectedTaskForCompletion(task)}
+                                title="Complete Task"
                                 style={{
                                   flex: 1,
                                   padding: '8px 12px',
-                                  background: !isTaskStarted ? '#94a3b8' : '#16a34a',
+                                  background: '#16a34a',
                                   color: '#ffffff',
                                   border: 'none',
                                   borderRadius: 8,
                                   fontSize: 12,
                                   fontWeight: 700,
-                                  cursor: !isTaskStarted ? 'not-allowed' : 'pointer',
-                                  opacity: !isTaskStarted ? 0.65 : 1,
+                                  cursor: 'pointer',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
@@ -1381,8 +1371,7 @@ export const AllTasks = () => {
                                 <CheckCircle2 size={13} />
                                 <span>Complete</span>
                               </button>
-                            );
-                          })()}
+                          )}
 
                           {canEdit && (
                             <button

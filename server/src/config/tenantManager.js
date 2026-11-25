@@ -358,7 +358,7 @@ const syncUserToTenantDb = async (userDoc, rawPassword = null, companyOrUri = nu
 /**
  * Remove a user from the tenant database
  */
-const deleteUserFromTenantDb = async (userId, companyOrUri) => {
+const deleteUserFromTenantDb = async (userId, companyOrUri, userEmail = null) => {
   try {
     let uri = '';
     if (typeof companyOrUri === 'string') {
@@ -375,8 +375,11 @@ const deleteUserFromTenantDb = async (userId, companyOrUri) => {
     const userSchema = registeredSchemas.get('User') || User.schema;
     const TenantUser = tenantConn.models['User'] || tenantConn.model('User', userSchema);
 
-    await TenantUser.deleteOne({ _id: userId });
-    console.log(`[TenantManager] Deleted user ${userId} from tenant database: ${tenantConn.name}`);
+    const deleteQuery = userEmail
+      ? { $or: [{ _id: userId }, { email: userEmail.toLowerCase().trim() }] }
+      : { _id: userId };
+    await TenantUser.deleteMany(deleteQuery);
+    console.log(`[TenantManager] Deleted user ${userId} (${userEmail || 'no-email'}) from tenant database: ${tenantConn.name}`);
     return true;
   } catch (err) {
     console.error(`[TenantManager] Failed to delete user from tenant DB:`, err.message);

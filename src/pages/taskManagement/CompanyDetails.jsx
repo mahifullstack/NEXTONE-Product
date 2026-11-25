@@ -3861,6 +3861,45 @@ export const CompanyDetails = () => {
                 If set, this user's login access will be blocked after this date, even if company subscription is active.
               </span>
             </div>
+
+            {/* Module Permissions Checklist */}
+            <div>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#475569', marginBottom: 6 }}>
+                Module Permissions
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, background: '#f8fafc', padding: 10, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                {[
+                  { key: 'view_task', label: 'View Tasks' },
+                  { key: 'create_task', label: 'Create Tasks' },
+                  { key: 'edit_task', label: 'Edit Tasks' },
+                  { key: 'change_status', label: 'Change Status' },
+                  { key: 'complete_task', label: 'Complete Tasks' },
+                  { key: 'cancel_task', label: 'Cancel Tasks' },
+                  { key: 'view_doer_score', label: 'View Doer Scores' },
+                  { key: 'view_task_reports', label: 'View Reports' },
+                  { key: 'manage_users', label: 'User Management' },
+                ].map((p) => {
+                  const isChecked = (userFormData.permissions || []).includes(p.key);
+                  return (
+                    <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12px', color: '#334155', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          const cur = userFormData.permissions || [];
+                          if (e.target.checked) {
+                            setUserFormData({ ...userFormData, permissions: [...cur, p.key] });
+                          } else {
+                            setUserFormData({ ...userFormData, permissions: cur.filter(k => k !== p.key) });
+                          }
+                        }}
+                      />
+                      <span>{p.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Sticky Modal Footer */}
@@ -4157,6 +4196,7 @@ export const CompanyDetails = () => {
                 { key: 'cancel_task', label: 'Cancel Tasks' },
                 { key: 'view_doer_score', label: 'View Doer Scores' },
                 { key: 'view_task_reports', label: 'View Reports' },
+                { key: 'manage_users', label: 'User Management' },
               ].map((p) => {
                 const isChecked = (editUserFormData.permissions || []).includes(p.key);
                 return (

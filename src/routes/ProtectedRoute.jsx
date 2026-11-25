@@ -65,7 +65,7 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
     currentUser.companyRole === 'owner'
   );
   const isUnrestrictedAdmin = isSuperAdmin || isCompanyOwner;
-  const isAdmin = isUnrestrictedAdmin || roleName === 'admin' || currentUser.backendRole === 'admin';
+  const isAdmin = isUnrestrictedAdmin || roleName === 'admin' || roleName === 'company_admin' || currentUser.backendRole === 'admin';
   const isManager = roleName.includes('manager') || roleName === 'sales_manager' || isAdmin;
 
   // Super Admin governance: When no company workspace is active, Super Admin must stay in Company Directory
@@ -82,7 +82,7 @@ export const ProtectedRoute = ({ children, requiredRole, requiredPermission }) =
     if (requiredRole === 'manager' && !isManager) {
       return <PermissionDeniedRedirect addToast={addToast} message="Access Denied: Manager role is required to access this page." />;
     }
-    if (requiredPermission && checkPermission && !checkPermission(requiredPermission)) {
+    if (requiredPermission && !(requiredPermission === 'manage_users' && isAdmin) && checkPermission && !checkPermission(requiredPermission)) {
       const permLabels = {
         'view_task': 'view tasks',
         'create_task': 'create tasks',
