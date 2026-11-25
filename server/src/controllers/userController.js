@@ -326,8 +326,9 @@ const createUser = async (req, res, next) => {
           message: 'Company not found for your account.',
         });
       }
-      // Strictly enforce: If Super Admin has NOT ticked allowCompanyUserCreation, company CANNOT create users!
-      if (!comp.allowCompanyUserCreation) {
+      // Strictly enforce: If Super Admin has NOT ticked allowCompanyUserCreation AND user lacks explicit create_user permission, block
+      const hasUserCreatePerm = Array.isArray(req.user?.permissions) && req.user.permissions.includes('create_user');
+      if (!comp.allowCompanyUserCreation && !hasUserCreatePerm) {
         return res.status(403).json({
           success: false,
           message: 'Permission Restricted: Your company is not allowed to create users. Please contact Super Administrator to add users.',

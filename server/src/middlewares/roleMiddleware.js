@@ -81,8 +81,19 @@ const scopeTasksByRole = async (req, res, next) => {
   }
 };
 
+const authorizeWithPermission = (roles = [], requiredPerms = []) => {
+  return (req, res, next) => {
+    const userPerms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    if (requiredPerms.some((p) => userPerms.includes(p))) {
+      return next();
+    }
+    return authorize(...roles)(req, res, next);
+  };
+};
+
 module.exports = {
   authorize,
+  authorizeWithPermission,
   scopeTasksByRole,
   checkPermission: authorize, // alias for compatibility
 };

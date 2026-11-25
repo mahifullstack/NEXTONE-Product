@@ -211,7 +211,8 @@ const createDepartment = async (req, res, next) => {
         ? Boolean(compDoc.allowCompanyDepartmentCreation)
         : Boolean(req.user?.allowCompanyDepartmentCreation || req.user?.company?.allowCompanyDepartmentCreation);
 
-      if (!isAllowed) {
+      const hasDeptCreatePerm = Array.isArray(req.user?.permissions) && req.user.permissions.includes('create_department');
+      if (!isAllowed && !hasDeptCreatePerm) {
         return res.status(403).json({
           success: false,
           message: 'Department creation is restricted for this company. Please contact Super Admin.',

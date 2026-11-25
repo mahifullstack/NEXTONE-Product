@@ -13,7 +13,7 @@ const {
   rejectUser,
 } = require('../controllers/userController');
 const { authenticate } = require('../middlewares/authMiddleware');
-const { authorize } = require('../middlewares/roleMiddleware');
+const { authorize, authorizeWithPermission } = require('../middlewares/roleMiddleware');
 const { validateRequest } = require('../middlewares/validateRequest');
 
 const router = express.Router();
@@ -24,7 +24,7 @@ router
   .route('/')
   .get(getUsers)
   .post(
-    authorize('admin'),
+    authorizeWithPermission(['admin'], ['create_user']),
     [
       body('name').trim().notEmpty().withMessage('Name is required'),
       body('email').isEmail().withMessage('Valid email address is required'),

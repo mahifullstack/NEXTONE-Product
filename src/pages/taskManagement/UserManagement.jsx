@@ -25,6 +25,8 @@ const AVAILABLE_PERMISSIONS = [
   { key: 'view_task_reports', label: 'View Task Reports', description: 'Access compliance reports and completion analytics' },
   { key: 'manage_holidays', label: 'Manage Holiday & Weekly Off', description: 'Configure corporate holidays and weekly off schedule' },
   { key: 'manage_users', label: 'Manage User Directory', description: 'Create and manage employee accounts & departments' },
+  { key: 'create_user', label: 'Create User', description: 'Allow user to create new company users' },
+  { key: 'create_department', label: 'Create Department', description: 'Allow user to create new departments' },
 ];
 
 export const UserManagement = () => {
@@ -116,9 +118,13 @@ export const UserManagement = () => {
     checkCompanyPermission();
   }, [checkCompanyPermission]);
 
-  // Strict RBAC: Only Super Admin, Company Owner, or Company Admin can create users or departments
-  const canCompanyCreateUser = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
-    isSuperAdmin || 
+  const userPerms = Array.isArray(currentUser?.permissions) ? currentUser.permissions : [];
+  const hasCreateUserPerm = userPerms.includes('create_user');
+  const hasCreateDeptPerm = userPerms.includes('create_department');
+
+  // Strict RBAC: Super Admin, Company Owner, users with explicit create_user/create_department permission, or permitted Company Admin
+  const canCompanyCreateUser = isSuperAdmin || isCompanyOwner || hasCreateUserPerm || (
+    (isCompanyAdmin || isAdmin) &&
     Boolean(
       liveCompanyPermission ||
       currentUser?.allowCompanyUserCreation ||
@@ -126,8 +132,8 @@ export const UserManagement = () => {
     )
   );
 
-  const canCompanyCreateDepartment = (isSuperAdmin || isCompanyOwner || isCompanyAdmin || isAdmin) && (
-    isSuperAdmin || 
+  const canCompanyCreateDepartment = isSuperAdmin || isCompanyOwner || hasCreateDeptPerm || (
+    (isCompanyAdmin || isAdmin) &&
     Boolean(
       liveCompanyDeptPermission ||
       currentUser?.allowCompanyDepartmentCreation ||
@@ -211,11 +217,11 @@ export const UserManagement = () => {
     const assignedUserIds = Array.isArray(dept.users)
       ? dept.users.map(u => (u?._id || u?.id || u).toString())
       : userList.filter(u => {
-          const uDepts = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
-            ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
-            : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
-          return uDepts.includes((dept._id || dept.id).toString());
-        }).map(u => (u._id || u.id).toString());
+        const uDepts = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+          ? u.departmentIds.map(d => (d?._id || d?.id || d).toString())
+          : (u.department ? [(u.department?._id || u.department?.id || u.department).toString()] : []);
+        return uDepts.includes((dept._id || dept.id).toString());
+      }).map(u => (u._id || u.id).toString());
 
     const hod = dept.hodId?._id || dept.hodId?.id || dept.hod?._id || dept.hod?.id || (typeof dept.hodId === 'string' ? dept.hodId : (typeof dept.hod === 'string' ? dept.hod : ''));
 
@@ -474,7 +480,7 @@ export const UserManagement = () => {
           setCompaniesList(res.data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Effective departments list fallback
@@ -1109,7 +1115,7 @@ export const UserManagement = () => {
 
   return (
     <div style={{ maxWidth: 1380, margin: '0 auto', padding: '24px 20px 60px' }}>
-      
+
       {/* ── Top Header Banner ── */}
       <div style={{
         display: 'flex',
@@ -1143,19 +1149,19 @@ export const UserManagement = () => {
                 {isEmployee
                   ? 'My User Profile'
                   : isHod
-                  ? 'Department User Directory'
-                  : activeViewTab === 'departments'
-                  ? 'Department Management'
-                  : 'User Directory & Access Control'}
+                    ? 'Department User Directory'
+                    : activeViewTab === 'departments'
+                      ? 'Department Management'
+                      : 'User Directory & Access Control'}
               </h1>
               <p style={{ fontSize: 13, color: '#64748b', margin: '3px 0 0', fontWeight: 500 }}>
                 {isEmployee
                   ? 'View your personal profile details, credentials, and assigned permissions'
                   : isHod
-                  ? 'Employees in your assigned department(s)'
-                  : activeViewTab === 'departments'
-                  ? 'Organize company departments, assigned HODs, and team members'
-                  : 'Management of employees, credentials, roles, and modular permissions'}
+                    ? 'Employees in your assigned department(s)'
+                    : activeViewTab === 'departments'
+                      ? 'Organize company departments, assigned HODs, and team members'
+                      : 'Management of employees, credentials, roles, and modular permissions'}
               </p>
             </div>
           </div>
@@ -1218,7 +1224,7 @@ export const UserManagement = () => {
                 <UserPlus size={16} />
                 <span>Create New User</span>
               </button>
-            ) : (!isEmployee && canCompanyCreateUser) ? (
+            ) : (canCompanyCreateUser) ? (
               <button
                 type="button"
                 onClick={handleOpenCreateModal}
@@ -1395,839 +1401,839 @@ export const UserManagement = () => {
       {activeViewTab === 'users' && (
         <>
 
-      {/* ── COMPANY USER LIMIT & RENEWAL STATUS BAR ── */}
-      {companyRenewalData && (isAdmin || isCompanyOwner || isSuperAdmin) && (
-        <div style={{
-          background: companyRenewalData.isLimitExhausted ? '#fff1f2' : '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          border: `1px solid ${companyRenewalData.isLimitExhausted ? '#fecdd3' : '#e2e8f0'}`,
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          marginBottom: 20,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 16
-        }}>
-          {/* Left stats */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          {/* ── COMPANY USER LIMIT & RENEWAL STATUS BAR ── */}
+          {companyRenewalData && (isAdmin || isCompanyOwner || isSuperAdmin) && (
             <div style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: companyRenewalData.isLimitExhausted ? '#fee2e2' : '#eef5fa',
-              color: companyRenewalData.isLimitExhausted ? '#e11d48' : BRAND,
+              background: companyRenewalData.isLimitExhausted ? '#fff1f2' : '#ffffff',
+              borderRadius: 14,
+              padding: '16px 20px',
+              border: `1px solid ${companyRenewalData.isLimitExhausted ? '#fecdd3' : '#e2e8f0'}`,
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              marginBottom: 20,
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 16
             }}>
-              {companyRenewalData.isLimitExhausted ? <AlertTriangle size={24} /> : <ShieldCheck size={24} />}
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>
-                  Company User Capacity:
-                </span>
-                <span style={{
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 800,
-                  backgroundColor: companyRenewalData.isLimitExhausted ? '#e11d48' : BRAND,
-                  color: '#ffffff'
+              {/* Left stats */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                <div style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  backgroundColor: companyRenewalData.isLimitExhausted ? '#fee2e2' : '#eef5fa',
+                  color: companyRenewalData.isLimitExhausted ? '#e11d48' : BRAND,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
                 }}>
-                  {companyRenewalData.activeUsersCount} / {companyRenewalData.userLimit} Users
-                </span>
-                {companyRenewalData.isLimitExhausted ? (
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#e11d48' }}>
-                    (Limit Exhausted)
-                  </span>
-                ) : (
-                  <span style={{ fontSize: 12, fontWeight: 600, color: '#059669' }}>
-                    ({companyRenewalData.availableSlots} slots available)
-                  </span>
-                )}
+                  {companyRenewalData.isLimitExhausted ? <AlertTriangle size={24} /> : <ShieldCheck size={24} />}
+                </div>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>
+                      Company User Capacity:
+                    </span>
+                    <span style={{
+                      padding: '2px 8px',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      fontWeight: 800,
+                      backgroundColor: companyRenewalData.isLimitExhausted ? '#e11d48' : BRAND,
+                      color: '#ffffff'
+                    }}>
+                      {companyRenewalData.activeUsersCount} / {companyRenewalData.userLimit} Users
+                    </span>
+                    {companyRenewalData.isLimitExhausted ? (
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#e11d48' }}>
+                        (Limit Exhausted)
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#059669' }}>
+                        ({companyRenewalData.availableSlots} slots available)
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 4, fontSize: 12, color: '#64748b', flexWrap: 'wrap' }}>
+                    {companyRenewalData.userSubscriptionEndDate ? (
+                      <span>
+                        User Subscription: <strong>{new Date(companyRenewalData.userSubscriptionStartDate || Date.now()).toLocaleDateString()}</strong> to <strong>{new Date(companyRenewalData.userSubscriptionEndDate).toLocaleDateString()}</strong>
+                      </span>
+                    ) : (
+                      <span>Subscription: <strong>Full Platform Active</strong></span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 4, fontSize: 12, color: '#64748b', flexWrap: 'wrap' }}>
-                {companyRenewalData.userSubscriptionEndDate ? (
-                  <span>
-                    User Subscription: <strong>{new Date(companyRenewalData.userSubscriptionStartDate || Date.now()).toLocaleDateString()}</strong> to <strong>{new Date(companyRenewalData.userSubscriptionEndDate).toLocaleDateString()}</strong>
-                  </span>
-                ) : (
-                  <span>Subscription: <strong>Full Platform Active</strong></span>
-                )}
+
+              {/* Right actions & pending notice */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {companyRenewalData.pendingRequest ? (
+                  <div style={{
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    backgroundColor: '#fef3c7',
+                    border: '1px solid #fde68a',
+                    color: '#92400e',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}>
+                    <Clock size={14} />
+                    <span>Renewal Pending: +{companyRenewalData.pendingRequest.requestedSlots} slots requested</span>
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => setIsRenewalModalOpen(true)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 14px',
+                    borderRadius: 8,
+                    border: 'none',
+                    backgroundColor: companyRenewalData.isLimitExhausted ? '#e11d48' : '#059669',
+                    color: '#ffffff',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>{companyRenewalData.isLimitExhausted ? 'Request Renewal (Limit Exhausted)' : 'Request More Slots'}</span>
+                </button>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Right actions & pending notice */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {companyRenewalData.pendingRequest ? (
+          {/* ── LIMIT EXHAUSTED WARNING BANNER ── */}
+          {companyRenewalData?.isLimitExhausted && !isSuperAdmin && (
+            <div style={{
+              padding: '12px 18px',
+              borderRadius: 10,
+              backgroundColor: '#fff1f2',
+              border: '1px solid #fecdd3',
+              color: '#be123c',
+              marginBottom: 20,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700 }}>
+                <AlertTriangle size={18} color="#e11d48" />
+                <span>Your user limit is exhausted. Please request renewal from Super Admin.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRenewalModalOpen(true)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  backgroundColor: '#e11d48',
+                  color: '#ffffff',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Request Renewal Now
+              </button>
+            </div>
+          )}
+
+          {/* ── Key Metrics Cards ── */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 16,
+            marginBottom: 24
+          }}>
+            <div style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              padding: '16px 20px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14
+            }}>
               <div style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                backgroundColor: '#fef3c7',
-                border: '1px solid #fde68a',
-                color: '#92400e',
-                fontSize: 12,
-                fontWeight: 700,
-                display: 'inline-flex',
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                backgroundColor: '#eef5fa',
+                color: BRAND,
+                display: 'flex',
                 alignItems: 'center',
-                gap: 6
+                justifyContent: 'center',
+                flexShrink: 0
               }}>
-                <Clock size={14} />
-                <span>Renewal Pending: +{companyRenewalData.pendingRequest.requestedSlots} slots requested</span>
+                <Users size={22} />
               </div>
-            ) : null}
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Total Users
+                </div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                  {stats.total}
+                </div>
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setIsRenewalModalOpen(true)}
-              style={{
-                display: 'inline-flex',
+            <div style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              padding: '16px 20px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14
+            }}>
+              <div style={{
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                backgroundColor: '#ecfdf5',
+                color: '#10b981',
+                display: 'flex',
                 alignItems: 'center',
-                gap: 6,
-                padding: '8px 14px',
-                borderRadius: 8,
-                border: 'none',
-                backgroundColor: companyRenewalData.isLimitExhausted ? '#e11d48' : '#059669',
-                color: '#ffffff',
-                fontSize: 12.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-              }}
-            >
-              <RefreshCw size={14} />
-              <span>{companyRenewalData.isLimitExhausted ? 'Request Renewal (Limit Exhausted)' : 'Request More Slots'}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── LIMIT EXHAUSTED WARNING BANNER ── */}
-      {companyRenewalData?.isLimitExhausted && !isSuperAdmin && (
-        <div style={{
-          padding: '12px 18px',
-          borderRadius: 10,
-          backgroundColor: '#fff1f2',
-          border: '1px solid #fecdd3',
-          color: '#be123c',
-          marginBottom: 20,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          flexWrap: 'wrap'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700 }}>
-            <AlertTriangle size={18} color="#e11d48" />
-            <span>Your user limit is exhausted. Please request renewal from Super Admin.</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsRenewalModalOpen(true)}
-            style={{
-              padding: '6px 12px',
-              borderRadius: 6,
-              border: 'none',
-              backgroundColor: '#e11d48',
-              color: '#ffffff',
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            Request Renewal Now
-          </button>
-        </div>
-      )}
-
-      {/* ── Key Metrics Cards ── */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-        gap: 16,
-        marginBottom: 24
-      }}>
-        <div style={{
-          background: '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 14
-        }}>
-          <div style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            backgroundColor: '#eef5fa',
-            color: BRAND,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <Users size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Total Users
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <UserCheck size={22} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Active Accounts
+                </div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                  {stats.active}
+                </div>
+              </div>
             </div>
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-              {stats.total}
-            </div>
-          </div>
-        </div>
 
-        <div style={{
-          background: '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 14
-        }}>
-          <div style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            backgroundColor: '#ecfdf5',
-            color: '#10b981',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <UserCheck size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Active Accounts
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-              {stats.active}
-            </div>
-          </div>
-        </div>
-
-        <div style={{
-          background: '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 14
-        }}>
-          <div style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            backgroundColor: '#fff1f2',
-            color: '#f43f5e',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <UserX size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Suspended / Inactive
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-              {stats.inactive}
-            </div>
-          </div>
-        </div>
-
-        <div style={{
-          background: '#ffffff',
-          borderRadius: 14,
-          padding: '16px 20px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 14
-        }}>
-          <div style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
-            backgroundColor: '#f5f3ff',
-            color: '#7c3aed',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <ShieldAlert size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Admins & Leadership
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-              {stats.superAdmins + stats.admins} <span style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>({stats.superAdmins} SA)</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Filters & Search Toolbar (Single Clean Line) ── */}
-      <div style={{
-        background: '#ffffff',
-        padding: '10px 16px',
-        borderRadius: 12,
-        border: '1px solid #e2e8f0',
-        marginBottom: 20,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-        flexWrap: 'nowrap',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
-      }}>
-        {/* Search */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          background: '#f8fafc',
-          border: '1px solid #cbd5e1',
-          borderRadius: 8,
-          padding: '0 12px',
-          height: 38,
-          flex: 1,
-          minWidth: 220,
-          boxSizing: 'border-box'
-        }}>
-          <Search size={16} color="#64748b" style={{ flexShrink: 0 }} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search by name, email or code..."
-            style={{
-              border: 'none',
-              background: 'transparent',
-              outline: 'none',
-              fontSize: 13,
-              width: '100%',
-              color: '#0f172a'
-            }}
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}
-            >
-              <X size={14} color="#94a3b8" />
-            </button>
-          )}
-        </div>
-
-        {/* Filters Group - strictly 1 horizontal line */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'nowrap' }}>
-          {/* Department Filter */}
-          <select
-            value={deptFilter}
-            onChange={e => setDeptFilter(e.target.value)}
-            style={{
-              height: 38,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#ffffff',
-              fontSize: 13,
-              fontWeight: 500,
-              color: '#334155',
-              cursor: 'pointer',
-              outline: 'none'
-            }}
-          >
-            <option value="all">All Departments</option>
-            {effectiveDepartments.map(d => (
-              <option key={d._id || d.id} value={d._id || d.id}>
-                {d.departmentName || d.name}
-              </option>
-            ))}
-          </select>
-
-          {/* Role Filter */}
-          <select
-            value={roleFilter}
-            onChange={e => setRoleFilter(e.target.value)}
-            style={{
-              height: 38,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#ffffff',
-              fontSize: 13,
-              fontWeight: 500,
-              color: '#334155',
-              cursor: 'pointer',
-              outline: 'none'
-            }}
-          >
-            <option value="all">All Roles</option>
-            <option value="super_admin">Super Admin</option>
-            <option value="admin">Admin</option>
-            <option value="manager">Manager</option>
-            <option value="employee">Employee</option>
-          </select>
-
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value)}
-            style={{
-              height: 38,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#ffffff',
-              fontSize: 13,
-              fontWeight: 500,
-              color: '#334155',
-              cursor: 'pointer',
-              outline: 'none'
-            }}
-          >
-            <option value="all">All Status</option>
-            <option value="active">Active Only</option>
-            <option value="inactive">Inactive Only</option>
-          </select>
-
-          {/* Reset Filters Button (only shows when filters are active) */}
-          {(searchQuery || deptFilter !== 'all' || roleFilter !== 'all' || statusFilter !== 'all') && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setDeptFilter('all');
-                setRoleFilter('all');
-                setStatusFilter('all');
-              }}
-              style={{
-                height: 38,
-                padding: '0 12px',
-                borderRadius: 8,
-                border: '1px solid #e2e8f0',
-                background: '#f8fafc',
-                color: '#64748b',
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'inline-flex',
+            <div style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              padding: '16px 20px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14
+            }}>
+              <div style={{
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                backgroundColor: '#fff1f2',
+                color: '#f43f5e',
+                display: 'flex',
                 alignItems: 'center',
-                gap: 5
-              }}
-              title="Reset all filters"
-            >
-              <X size={14} color="#64748b" /> Reset
-            </button>
-          )}
-        </div>
-      </div>
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <UserX size={22} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Suspended / Inactive
+                </div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                  {stats.inactive}
+                </div>
+              </div>
+            </div>
 
-      {/* ── Users Data Table ── */}
-      <div style={{
-        background: '#ffffff',
-        borderRadius: 16,
-        border: '1px solid #e2e8f0',
-        overflow: 'hidden',
-        boxShadow: '0 2px 10px rgba(0,0,0,0.02)'
-      }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>User / Employee</th>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Role</th>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Department</th>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Account Validity</th>
-                <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredUsers.length === 0 ? (
-                <tr>
-                  <td colSpan={6} style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8' }}>
-                    <Users size={36} color="#cbd5e1" style={{ margin: '0 auto 12px' }} />
-                    <div style={{ fontSize: 15, fontWeight: 600, color: '#475569' }}>No users found matching your filters</div>
-                    <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>Try clearing search keywords or role filters</div>
-                  </td>
-                </tr>
-              ) : (
-                filteredUsers.map((u, idx) => {
-                  const uId = u._id || u.id;
-                  const isCurrent = uId === currentUser?._id || uId === currentUser?.id;
-                  const isUserSuperAdmin = (u.role || '').toLowerCase() === 'super_admin';
-                  const isActive = u.isActive !== false;
+            <div style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              padding: '16px 20px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14
+            }}>
+              <div style={{
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                backgroundColor: '#f5f3ff',
+                color: '#7c3aed',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <ShieldAlert size={22} />
+              </div>
+              <div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Admins & Leadership
+                </div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                  {stats.superAdmins + stats.admins} <span style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>({stats.superAdmins} SA)</span>
+                </div>
+              </div>
+            </div>
+          </div>
 
-                  return (
-                    <tr
-                      key={uId || idx}
-                      style={{
-                        borderBottom: '1px solid #f1f5f9',
-                        transition: 'background-color 0.12s ease'
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fbfcfe'}
-                      onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                    >
-                      {/* Name & Email */}
-                      <td style={{ padding: '14px 18px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                          <div style={{
-                            width: 36,
-                            height: 36,
-                            borderRadius: '50%',
-                            backgroundColor: isUserSuperAdmin ? '#7c3aed' : BRAND,
-                            color: '#ffffff',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 13,
-                            fontWeight: 800,
-                            flexShrink: 0
-                          }}>
-                            {u.name ? u.name[0].toUpperCase() : 'U'}
-                          </div>
-                          <div>
-                            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span>{u.name}</span>
-                              {(() => {
-                                const uId = (u._id || u.id || '').toString();
-                                const isUserHod = Boolean(u.isHod) || effectiveDepartments.some(d => {
-                                  const hodId = (d.hodId?._id || d.hodId || d.hod?._id || d.hod || '').toString();
-                                  return hodId && hodId === uId;
-                                });
-                                return isUserHod ? (
-                                  <span style={{
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    backgroundColor: '#fef3c7',
-                                    color: '#b45309',
-                                    border: '1px solid #fde68a',
-                                    padding: '1px 6px',
-                                    borderRadius: 4
-                                  }} title="Head of Department">
-                                    HOD
-                                  </span>
-                                ) : null;
-                              })()}
-                              {isCurrent && (
-                                <span style={{
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  backgroundColor: '#dbeafe',
-                                  color: '#1d4ed8',
-                                  padding: '1px 6px',
-                                  borderRadius: 4
-                                }}>
-                                  You
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                              <Mail size={11} color="#94a3b8" />
-                              <span>{u.email}</span>
-                            </div>
-                          </div>
-                        </div>
-                      </td>
+          {/* ── Filters & Search Toolbar (Single Clean Line) ── */}
+          <div style={{
+            background: '#ffffff',
+            padding: '10px 16px',
+            borderRadius: 12,
+            border: '1px solid #e2e8f0',
+            marginBottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'nowrap',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
+          }}>
+            {/* Search */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              background: '#f8fafc',
+              border: '1px solid #cbd5e1',
+              borderRadius: 8,
+              padding: '0 12px',
+              height: 38,
+              flex: 1,
+              minWidth: 220,
+              boxSizing: 'border-box'
+            }}>
+              <Search size={16} color="#64748b" style={{ flexShrink: 0 }} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search by name, email or code..."
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  outline: 'none',
+                  fontSize: 13,
+                  width: '100%',
+                  color: '#0f172a'
+                }}
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}
+                >
+                  <X size={14} color="#94a3b8" />
+                </button>
+              )}
+            </div>
 
-                      {/* Role */}
-                      <td style={{ padding: '14px 18px' }}>
-                        {renderRoleBadge(u.role)}
-                      </td>
+            {/* Filters Group - strictly 1 horizontal line */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'nowrap' }}>
+              {/* Department Filter */}
+              <select
+                value={deptFilter}
+                onChange={e => setDeptFilter(e.target.value)}
+                style={{
+                  height: 38,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: '#334155',
+                  cursor: 'pointer',
+                  outline: 'none'
+                }}
+              >
+                <option value="all">All Departments</option>
+                {effectiveDepartments.map(d => (
+                  <option key={d._id || d.id} value={d._id || d.id}>
+                    {d.departmentName || d.name}
+                  </option>
+                ))}
+              </select>
 
-                      {/* Department */}
-                      <td style={{ padding: '14px 18px' }}>
-                        {(() => {
-                          const assignedDeptIds = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
-                            ? u.departmentIds
-                            : (u.department ? [u.department] : []);
+              {/* Role Filter */}
+              <select
+                value={roleFilter}
+                onChange={e => setRoleFilter(e.target.value)}
+                style={{
+                  height: 38,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: '#334155',
+                  cursor: 'pointer',
+                  outline: 'none'
+                }}
+              >
+                <option value="all">All Roles</option>
+                <option value="super_admin">Super Admin</option>
+                <option value="admin">Admin</option>
+                <option value="manager">Manager</option>
+                <option value="employee">Employee</option>
+              </select>
 
-                          if (assignedDeptIds.length === 0) {
-                            return <span style={{ fontSize: 12, color: '#94a3b8' }}>—</span>;
-                          }
+              {/* Status Filter */}
+              <select
+                value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value)}
+                style={{
+                  height: 38,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: '#334155',
+                  cursor: 'pointer',
+                  outline: 'none'
+                }}
+              >
+                <option value="all">All Status</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+              </select>
 
-                          return (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                              {assignedDeptIds.map((dept, dIdx) => {
-                                const dName = getDepartmentName(dept);
-                                return (
-                                  <span
-                                    key={dIdx}
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 4,
-                                      padding: '2px 8px',
-                                      borderRadius: 6,
-                                      backgroundColor: '#eff6ff',
-                                      border: '1px solid #dbeafe',
-                                      fontSize: 11.5,
-                                      fontWeight: 600,
-                                      color: '#1d4ed8'
-                                    }}
-                                  >
-                                    <Building size={11} color="#3b82f6" />
-                                    <span>{dName}</span>
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          );
-                        })()}
-                      </td>
+              {/* Reset Filters Button (only shows when filters are active) */}
+              {(searchQuery || deptFilter !== 'all' || roleFilter !== 'all' || statusFilter !== 'all') && (
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setDeptFilter('all');
+                    setRoleFilter('all');
+                    setStatusFilter('all');
+                  }}
+                  style={{
+                    height: 38,
+                    padding: '0 12px',
+                    borderRadius: 8,
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                    color: '#64748b',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5
+                  }}
+                  title="Reset all filters"
+                >
+                  <X size={14} color="#64748b" /> Reset
+                </button>
+              )}
+            </div>
+          </div>
 
-                      {/* Status */}
-                      <td style={{ padding: '14px 18px' }}>
-                        {u.approvalStatus === 'Pending Approval' ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                            <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '4px 10px',
-                              borderRadius: 99,
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              border: '1px solid #fde68a',
-                              backgroundColor: '#fffbeb',
-                              color: '#b45309',
-                            }}>
-                              <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#d97706' }} />
-                              <span>{isSuperAdmin ? 'Pending Approval' : 'Pending Super Admin Approval'}</span>
-                            </span>
-
-                            {isSuperAdmin && (
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveUser(u)}
-                                  title="Approve User (Super Admin only)"
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 3,
-                                    padding: '3px 8px',
-                                    borderRadius: 6,
-                                    border: '1px solid #86efac',
-                                    backgroundColor: '#dcfce7',
-                                    color: '#15803d',
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  <Check size={12} /> Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRejectUser(u)}
-                                  title="Reject User (Super Admin only)"
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 3,
-                                    padding: '3px 8px',
-                                    borderRadius: 6,
-                                    border: '1px solid #fca5a5',
-                                    backgroundColor: '#fee2e2',
-                                    color: '#b91c1c',
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  <X size={12} /> Reject
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ) : u.approvalStatus === 'Rejected' ? (
-                          <span style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            padding: '4px 10px',
-                            borderRadius: 99,
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            border: '1px solid #fecdd3',
-                            backgroundColor: '#fff1f2',
-                            color: '#e11d48',
-                          }}>
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#e11d48' }} />
-                            <span>Rejected</span>
-                          </span>
-                        ) : isSuperAdmin ? (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleStatus(u)}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '4px 10px',
-                              borderRadius: 99,
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
-                              backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
-                              color: isActive ? '#15803d' : '#64748b',
-                              cursor: 'pointer',
-                              transition: 'all 0.15s ease'
-                            }}
-                            title={`Click to ${isActive ? 'Deactivate' : 'Activate'}`}
-                          >
-                            <span style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: '50%',
-                              backgroundColor: isActive ? '#16a34a' : '#94a3b8'
-                            }} />
-                            <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
-                          </button>
-                        ) : (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '4px 10px',
-                              borderRadius: 99,
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
-                              backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
-                              color: isActive ? '#15803d' : '#64748b',
-                            }}
-                          >
-                            <span style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: '50%',
-                              backgroundColor: isActive ? '#16a34a' : '#94a3b8'
-                            }} />
-                            <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Account Validity */}
-                      <td style={{ padding: '14px 18px' }}>
-                        {u.validUntil ? (() => {
-                          const endOfDay = new Date(u.validUntil);
-                          endOfDay.setHours(23, 59, 59, 999);
-                          const isExp = new Date() > endOfDay;
-                          return (
-                            <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              padding: '3px 8px',
-                              borderRadius: 6,
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                              backgroundColor: isExp ? '#fff1f2' : '#ecfdf5',
-                              color: isExp ? '#e11d48' : '#059669',
-                              border: `1px solid ${isExp ? '#fecdd3' : '#a7f3d0'}`
-                            }}>
-                              {isExp ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-                              {isExp ? `Expired: ${new Date(u.validUntil).toLocaleDateString()}` : `Valid: ${new Date(u.validUntil).toLocaleDateString()}`}
-                            </span>
-                          );
-                        })() : (
-                          <span style={{ color: '#64748b', fontSize: 12 }}>Company Period</span>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          {/* View details */}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenViewModal(u)}
-                            style={{
-                              padding: '6px 8px',
-                              borderRadius: 6,
-                              border: '1px solid #e2e8f0',
-                              backgroundColor: '#ffffff',
-                              color: '#475569',
-                              cursor: 'pointer'
-                            }}
-                            title="View Profile Details"
-                          >
-                            <Eye size={14} />
-                          </button>
-
-                          {/* Edit user */}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(u)}
-                              disabled={isUserSuperAdmin && !isSuperAdmin}
-                              style={{
-                                padding: '6px 8px',
-                                borderRadius: 6,
-                                border: '1px solid #e2e8f0',
-                                backgroundColor: '#ffffff',
-                                color: (isUserSuperAdmin && !isSuperAdmin) ? '#cbd5e1' : BRAND,
-                                cursor: (isUserSuperAdmin && !isSuperAdmin) ? 'not-allowed' : 'pointer'
-                              }}
-                              title="Edit User"
-                            >
-                              <Edit3 size={14} />
-                            </button>
-                          )}
-
-                          {/* Delete user */}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDeleteModal(u)}
-                              disabled={isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)}
-                              style={{
-                                padding: '6px 8px',
-                                borderRadius: 6,
-                                border: '1px solid #fee2e2',
-                                backgroundColor: '#fff5f5',
-                                color: (isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)) ? '#cbd5e1' : '#dc2626',
-                                cursor: (isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)) ? 'not-allowed' : 'pointer'
-                              }}
-                              title={isUserSuperAdmin ? 'Cannot delete Super Admin' : isCurrent ? 'Cannot delete yourself' : 'Delete User'}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
+          {/* ── Users Data Table ── */}
+          <div style={{
+            background: '#ffffff',
+            borderRadius: 16,
+            border: '1px solid #e2e8f0',
+            overflow: 'hidden',
+            boxShadow: '0 2px 10px rgba(0,0,0,0.02)'
+          }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>User / Employee</th>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Role</th>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Department</th>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Status</th>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Account Validity</th>
+                    <th style={{ padding: '14px 18px', fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: '48px 20px', textAlign: 'center', color: '#94a3b8' }}>
+                        <Users size={36} color="#cbd5e1" style={{ margin: '0 auto 12px' }} />
+                        <div style={{ fontSize: 15, fontWeight: 600, color: '#475569' }}>No users found matching your filters</div>
+                        <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>Try clearing search keywords or role filters</div>
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      </>
+                  ) : (
+                    filteredUsers.map((u, idx) => {
+                      const uId = u._id || u.id;
+                      const isCurrent = uId === currentUser?._id || uId === currentUser?.id;
+                      const isUserSuperAdmin = (u.role || '').toLowerCase() === 'super_admin';
+                      const isActive = u.isActive !== false;
+
+                      return (
+                        <tr
+                          key={uId || idx}
+                          style={{
+                            borderBottom: '1px solid #f1f5f9',
+                            transition: 'background-color 0.12s ease'
+                          }}
+                          onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fbfcfe'}
+                          onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                        >
+                          {/* Name & Email */}
+                          <td style={{ padding: '14px 18px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                              <div style={{
+                                width: 36,
+                                height: 36,
+                                borderRadius: '50%',
+                                backgroundColor: isUserSuperAdmin ? '#7c3aed' : BRAND,
+                                color: '#ffffff',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 13,
+                                fontWeight: 800,
+                                flexShrink: 0
+                              }}>
+                                {u.name ? u.name[0].toUpperCase() : 'U'}
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span>{u.name}</span>
+                                  {(() => {
+                                    const uId = (u._id || u.id || '').toString();
+                                    const isUserHod = Boolean(u.isHod) || effectiveDepartments.some(d => {
+                                      const hodId = (d.hodId?._id || d.hodId || d.hod?._id || d.hod || '').toString();
+                                      return hodId && hodId === uId;
+                                    });
+                                    return isUserHod ? (
+                                      <span style={{
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        backgroundColor: '#fef3c7',
+                                        color: '#b45309',
+                                        border: '1px solid #fde68a',
+                                        padding: '1px 6px',
+                                        borderRadius: 4
+                                      }} title="Head of Department">
+                                        HOD
+                                      </span>
+                                    ) : null;
+                                  })()}
+                                  {isCurrent && (
+                                    <span style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      backgroundColor: '#dbeafe',
+                                      color: '#1d4ed8',
+                                      padding: '1px 6px',
+                                      borderRadius: 4
+                                    }}>
+                                      You
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                  <Mail size={11} color="#94a3b8" />
+                                  <span>{u.email}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Role */}
+                          <td style={{ padding: '14px 18px' }}>
+                            {renderRoleBadge(u.role)}
+                          </td>
+
+                          {/* Department */}
+                          <td style={{ padding: '14px 18px' }}>
+                            {(() => {
+                              const assignedDeptIds = Array.isArray(u.departmentIds) && u.departmentIds.length > 0
+                                ? u.departmentIds
+                                : (u.department ? [u.department] : []);
+
+                              if (assignedDeptIds.length === 0) {
+                                return <span style={{ fontSize: 12, color: '#94a3b8' }}>—</span>;
+                              }
+
+                              return (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                  {assignedDeptIds.map((dept, dIdx) => {
+                                    const dName = getDepartmentName(dept);
+                                    return (
+                                      <span
+                                        key={dIdx}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4,
+                                          padding: '2px 8px',
+                                          borderRadius: 6,
+                                          backgroundColor: '#eff6ff',
+                                          border: '1px solid #dbeafe',
+                                          fontSize: 11.5,
+                                          fontWeight: 600,
+                                          color: '#1d4ed8'
+                                        }}
+                                      >
+                                        <Building size={11} color="#3b82f6" />
+                                        <span>{dName}</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
+                          </td>
+
+                          {/* Status */}
+                          <td style={{ padding: '14px 18px' }}>
+                            {u.approvalStatus === 'Pending Approval' ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                                <span style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '4px 10px',
+                                  borderRadius: 99,
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  border: '1px solid #fde68a',
+                                  backgroundColor: '#fffbeb',
+                                  color: '#b45309',
+                                }}>
+                                  <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#d97706' }} />
+                                  <span>{isSuperAdmin ? 'Pending Approval' : 'Pending Super Admin Approval'}</span>
+                                </span>
+
+                                {isSuperAdmin && (
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveUser(u)}
+                                      title="Approve User (Super Admin only)"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3,
+                                        padding: '3px 8px',
+                                        borderRadius: 6,
+                                        border: '1px solid #86efac',
+                                        backgroundColor: '#dcfce7',
+                                        color: '#15803d',
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      <Check size={12} /> Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectUser(u)}
+                                      title="Reject User (Super Admin only)"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 3,
+                                        padding: '3px 8px',
+                                        borderRadius: 6,
+                                        border: '1px solid #fca5a5',
+                                        backgroundColor: '#fee2e2',
+                                        color: '#b91c1c',
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      <X size={12} /> Reject
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : u.approvalStatus === 'Rejected' ? (
+                              <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '4px 10px',
+                                borderRadius: 99,
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                border: '1px solid #fecdd3',
+                                backgroundColor: '#fff1f2',
+                                color: '#e11d48',
+                              }}>
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#e11d48' }} />
+                                <span>Rejected</span>
+                              </span>
+                            ) : isSuperAdmin ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStatus(u)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '4px 10px',
+                                  borderRadius: 99,
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
+                                  backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
+                                  color: isActive ? '#15803d' : '#64748b',
+                                  cursor: 'pointer',
+                                  transition: 'all 0.15s ease'
+                                }}
+                                title={`Click to ${isActive ? 'Deactivate' : 'Activate'}`}
+                              >
+                                <span style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: '50%',
+                                  backgroundColor: isActive ? '#16a34a' : '#94a3b8'
+                                }} />
+                                <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
+                              </button>
+                            ) : (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '4px 10px',
+                                  borderRadius: 99,
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  border: isActive ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
+                                  backgroundColor: isActive ? '#f0fdf4' : '#f8fafc',
+                                  color: isActive ? '#15803d' : '#64748b',
+                                }}
+                              >
+                                <span style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: '50%',
+                                  backgroundColor: isActive ? '#16a34a' : '#94a3b8'
+                                }} />
+                                <span>{isActive ? 'Active (Approved)' : 'Inactive'}</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Account Validity */}
+                          <td style={{ padding: '14px 18px' }}>
+                            {u.validUntil ? (() => {
+                              const endOfDay = new Date(u.validUntil);
+                              endOfDay.setHours(23, 59, 59, 999);
+                              const isExp = new Date() > endOfDay;
+                              return (
+                                <span style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  backgroundColor: isExp ? '#fff1f2' : '#ecfdf5',
+                                  color: isExp ? '#e11d48' : '#059669',
+                                  border: `1px solid ${isExp ? '#fecdd3' : '#a7f3d0'}`
+                                }}>
+                                  {isExp ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                                  {isExp ? `Expired: ${new Date(u.validUntil).toLocaleDateString()}` : `Valid: ${new Date(u.validUntil).toLocaleDateString()}`}
+                                </span>
+                              );
+                            })() : (
+                              <span style={{ color: '#64748b', fontSize: 12 }}>Company Period</span>
+                            )}
+                          </td>
+
+                          {/* Actions */}
+                          <td style={{ padding: '14px 18px', textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {/* View details */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenViewModal(u)}
+                                style={{
+                                  padding: '6px 8px',
+                                  borderRadius: 6,
+                                  border: '1px solid #e2e8f0',
+                                  backgroundColor: '#ffffff',
+                                  color: '#475569',
+                                  cursor: 'pointer'
+                                }}
+                                title="View Profile Details"
+                              >
+                                <Eye size={14} />
+                              </button>
+
+                              {/* Edit user */}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditModal(u)}
+                                  disabled={isUserSuperAdmin && !isSuperAdmin}
+                                  style={{
+                                    padding: '6px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #e2e8f0',
+                                    backgroundColor: '#ffffff',
+                                    color: (isUserSuperAdmin && !isSuperAdmin) ? '#cbd5e1' : BRAND,
+                                    cursor: (isUserSuperAdmin && !isSuperAdmin) ? 'not-allowed' : 'pointer'
+                                  }}
+                                  title="Edit User"
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                              )}
+
+                              {/* Delete user */}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDeleteModal(u)}
+                                  disabled={isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)}
+                                  style={{
+                                    padding: '6px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid #fee2e2',
+                                    backgroundColor: '#fff5f5',
+                                    color: (isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)) ? '#cbd5e1' : '#dc2626',
+                                    cursor: (isUserSuperAdmin || isCurrent || (u.role === 'admin' && !isSuperAdmin)) ? 'not-allowed' : 'pointer'
+                                  }}
+                                  title={isUserSuperAdmin ? 'Cannot delete Super Admin' : isCurrent ? 'Cannot delete yourself' : 'Delete User'}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
 
       {/* ── TAB: DEPARTMENTS VIEW ── */}

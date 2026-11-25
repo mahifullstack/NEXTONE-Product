@@ -10,12 +10,12 @@ const {
   createDepartmentDesignation,
 } = require('../controllers/departmentController');
 const { authenticate } = require('../middlewares/authMiddleware');
-const { authorize } = require('../middlewares/roleMiddleware');
+const { authorize, authorizeWithPermission } = require('../middlewares/roleMiddleware');
 
 // Root collection
 router.route('/')
   .get(authenticate, getDepartments)
-  .post(authenticate, authorize('admin'), createDepartment);
+  .post(authenticate, authorizeWithPermission(['admin'], ['create_department']), createDepartment);
 
 // Nested: Department -> Designations
 router.route('/:departmentId/designations')

@@ -3878,6 +3878,8 @@ export const CompanyDetails = () => {
                   { key: 'view_doer_score', label: 'View Doer Scores' },
                   { key: 'view_task_reports', label: 'View Reports' },
                   { key: 'manage_users', label: 'User Management' },
+                  { key: 'create_user', label: 'Create User' },
+                  { key: 'create_department', label: 'Create Department' },
                 ].map((p) => {
                   const isChecked = (userFormData.permissions || []).includes(p.key);
                   return (
@@ -4197,6 +4199,8 @@ export const CompanyDetails = () => {
                 { key: 'view_doer_score', label: 'View Doer Scores' },
                 { key: 'view_task_reports', label: 'View Reports' },
                 { key: 'manage_users', label: 'User Management' },
+                { key: 'create_user', label: 'Create User' },
+                { key: 'create_department', label: 'Create Department' },
               ].map((p) => {
                 const isChecked = (editUserFormData.permissions || []).includes(p.key);
                 return (
