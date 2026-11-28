@@ -4,13 +4,14 @@ import {
   Layers, Plus, Filter, Search, Download, RefreshCw,
   Calendar, User, Clock, AlertCircle, CheckCircle2,
   Eye, Trash2, Edit3, ArrowUpDown,
-  Paperclip, ShieldAlert, Sparkles, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, CalendarClock
+  Paperclip, ShieldAlert, Sparkles, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, CalendarClock, FileSpreadsheet
 } from 'lucide-react';
 import { useTaskContext } from '../../context/TaskContext.jsx';
 import { CompleteTaskModal } from '../../components/task/CompleteTaskModal.jsx';
 import { DeleteConfirmationModal } from '../../components/task/DeleteConfirmationModal.jsx';
 import { EditTaskModal } from '../../components/task/EditTaskModal.jsx';
 import { ReviseTaskModal } from '../../components/task/ReviseTaskModal.jsx';
+import { ImportTasksModal } from '../../components/task/ImportTasksModal.jsx';
 import { TaskStatusBadge } from '../../components/common/TaskStatusBadge.jsx';
 import { PriorityBadge } from '../../components/common/PriorityBadge.jsx';
 import { getLocalDateStr, isTaskOverdue } from '../../utils/dataMappers.js';
@@ -21,6 +22,7 @@ const BRAND = '#2E6FA0';
 export const AllTasks = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const {
     tasks = [],
     activeCompanyContext,
@@ -340,6 +342,29 @@ export const AllTasks = () => {
         {/* Top Actions */}
         {canCreate && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              style={{
+                padding: '9px 16px',
+                background: '#ffffff',
+                color: BRAND,
+                border: `1.5px solid ${BRAND}`,
+                borderRadius: 10,
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                transition: 'all 0.15s'
+              }}
+              onMouseEnter={e => e.currentTarget.style.background = '#eef5fa'}
+              onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
+            >
+              <FileSpreadsheet size={15} />
+              <span>Import Excel</span>
+            </button>
             <button
               type="button"
               onClick={() => navigate('/tasks/create')}
@@ -1691,6 +1716,12 @@ export const AllTasks = () => {
           }
           setTaskToRevise(null);
         }}
+      />
+
+      {/* Import Tasks from Excel Modal */}
+      <ImportTasksModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
       />
     </div>
   );

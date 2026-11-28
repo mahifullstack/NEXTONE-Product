@@ -11,7 +11,7 @@ const {
   sendTask24hReminderEmail,
   sendTaskOverdueEmail,
 } = require('../utils/taskEmailService');
-const { sendTaskReminderEmail, sendSubscriptionReminderEmail } = require('../services/emailService');
+const { sendTaskReminderEmail, sendSubscriptionReminderEmail, sendGroupedTaskDigestEmail, sendCombinedUserDigestEmail } = require('../services/emailService');
 const Company = require('../models/Company');
 
 /**
@@ -29,18 +29,35 @@ const markOverdueTasksDelayed = async (sendEmailAlerts = true) => {
       .populate('assignedBy', 'name email');
 
     if (overdueTasks.length > 0) {
+      const groupedOverdue = new Map();
+
       for (const task of overdueTasks) {
         task.status = 'delayed';
         if (!task.isDelayAlertSent) {
           if (sendEmailAlerts && task.assignedTo && task.assignedTo.email) {
-            await sendTaskOverdueEmail(task, task.assignedTo, task.assignedBy).catch(() => {});
+            const uid = task.assignedTo._id.toString();
+            if (!groupedOverdue.has(uid)) {
+              groupedOverdue.set(uid, { user: task.assignedTo, tasks: [] });
+            }
+            groupedOverdue.get(uid).tasks.push(task);
             notifyTaskOverdue(task).catch(() => {});
+            task.isDelayAlertSent = true;
           }
-          task.isDelayAlertSent = true;
         }
         await task.save();
       }
-      console.log(`[Cron:OverdueCheck] Automatically marked ${overdueTasks.length} task(s) as delayed (Email Alerts: ${sendEmailAlerts ? 'Enabled' : 'Suppressed for startup'})`);
+
+      if (sendEmailAlerts && groupedOverdue.size > 0) {
+        await Promise.allSettled(
+          Array.from(groupedOverdue.values()).map(({ user, tasks: userTasks }) =>
+            sendGroupedTaskDigestEmail({ user, tasks: userTasks, mode: 'overdue' }).catch((err) => {
+              console.error(`[Cron:OverdueCheck] Grouped email failed for ${user.email}:`, err.message);
+            })
+          )
+        );
+      }
+
+      console.log(`[Cron:OverdueCheck] Automatically marked ${overdueTasks.length} task(s) as delayed (Grouped Emails: ${groupedOverdue.size})`);
     }
     return overdueTasks.length;
   } catch (error) {
@@ -75,6 +92,8 @@ const checkDueSoonTasks = async (sendEmailAlerts = true) => {
     if (dueSoonTasks.length > 0) {
       console.log(`[Cron:TaskReminder] Found ${dueSoonTasks.length} task(s) due within reminder window.`);
 
+      const groupedDueSoon = new Map();
+
       for (const task of dueSoonTasks) {
         try {
           // Company Isolation Check: Task and assigned user must belong to the same company
@@ -87,53 +106,77 @@ const checkDueSoonTasks = async (sendEmailAlerts = true) => {
             }
           }
 
-          let reminderMessageId = null;
-
-          // Dispatch real email reminder if assigned user has a registered email and alerts enabled
           if (sendEmailAlerts && task.assignedTo && task.assignedTo.email) {
-            try {
-              const emailRes = await sendTaskReminderEmail({
-                task,
-                user: task.assignedTo,
-                assignedBy: task.assignedBy,
-              });
-              reminderMessageId = emailRes?.messageId || null;
-            } catch (mailErr) {
-              console.error(`[Cron:TaskReminder] Failed to send reminder email for task ${task._id}:`, mailErr.message);
+            const uid = task.assignedTo._id.toString();
+            if (!groupedDueSoon.has(uid)) {
+              groupedDueSoon.set(uid, { user: task.assignedTo, tasks: [] });
             }
+            groupedDueSoon.get(uid).tasks.push(task);
 
             // In-app bell notification
             notifyTaskDueSoon(task).catch(() => {});
+          } else {
+            task.is24hReminderSent = true;
+            if (!task.reminderConfig) task.reminderConfig = { enabled: true, daysBefore: 1 };
+            task.reminderConfig.isSent = true;
+            task.reminderConfig.sentAt = new Date();
+            if (!Array.isArray(task.reminderHistory)) task.reminderHistory = [];
+            task.reminderHistory.push({
+              sentAt: new Date(),
+              recipientEmail: null,
+              recipientName: task.assignedTo?.name || 'Assigned User',
+              reminderType: 'due_date_reminder',
+              status: 'skipped_no_email',
+              messageId: null,
+            });
+            await task.save();
           }
-
-          // Mark reminder as sent to prevent duplicate reminders
-          task.is24hReminderSent = true;
-          if (!task.reminderConfig) {
-            task.reminderConfig = { enabled: true, daysBefore: 1 };
-          }
-          task.reminderConfig.isSent = true;
-          task.reminderConfig.sentAt = new Date();
-
-          // Store reminder history in MongoDB
-          if (!Array.isArray(task.reminderHistory)) {
-            task.reminderHistory = [];
-          }
-          task.reminderHistory.push({
-            sentAt: new Date(),
-            recipientEmail: task.assignedTo?.email || null,
-            recipientName: task.assignedTo?.name || 'Assigned User',
-            reminderType: 'due_date_reminder',
-            status: task.assignedTo?.email ? 'sent' : 'skipped_no_email',
-            messageId: reminderMessageId,
-          });
-
-          await task.save();
         } catch (taskErr) {
-          console.error(`[Cron:TaskReminder] Error processing reminder for task ${task._id}:`, taskErr.message);
+          console.error(`[Cron:TaskReminder] Error grouping reminder for task ${task._id}:`, taskErr.message);
         }
       }
 
-      console.log(`[Cron:TaskReminder] Processed ${dueSoonTasks.length} task reminder(s) successfully`);
+      // Send 1 grouped digest email per user for all their due-soon tasks
+      for (const { user, tasks: userTasks } of groupedDueSoon.values()) {
+        let reminderMessageId = null;
+        try {
+          const emailRes = await sendGroupedTaskDigestEmail({
+            user,
+            tasks: userTasks,
+            mode: 'due_soon',
+          });
+          reminderMessageId = emailRes?.messageId || null;
+        } catch (mailErr) {
+          console.error(`[Cron:TaskReminder] Failed to send grouped reminder email to ${user.email}:`, mailErr.message);
+        }
+
+        for (const task of userTasks) {
+          try {
+            task.is24hReminderSent = true;
+            if (!task.reminderConfig) {
+              task.reminderConfig = { enabled: true, daysBefore: 1 };
+            }
+            task.reminderConfig.isSent = true;
+            task.reminderConfig.sentAt = new Date();
+            if (!Array.isArray(task.reminderHistory)) {
+              task.reminderHistory = [];
+            }
+            task.reminderHistory.push({
+              sentAt: new Date(),
+              recipientEmail: user.email,
+              recipientName: user.name || 'Assigned User',
+              reminderType: 'due_date_reminder_grouped',
+              status: 'sent',
+              messageId: reminderMessageId,
+            });
+            await task.save();
+          } catch (saveErr) {
+            console.error(`[Cron:TaskReminder] Error saving reminder status for task ${task._id}:`, saveErr.message);
+          }
+        }
+      }
+
+      console.log(`[Cron:TaskReminder] Processed ${dueSoonTasks.length} task reminder(s) via ${groupedDueSoon.size} grouped email(s)`);
     }
 
     return dueSoonTasks.length;
@@ -197,11 +240,10 @@ const initCronJobs = () => {
     }
   });
 
-  // 2. 24-Hour & Overdue task scanner, Quotation Expiry, and Company Subscription Expiry check - runs every hour
+  // 2. Hourly status maintenance (mark overdue tasks as delayed in DB) & combined digest for any newly due/delayed tasks
   cron.schedule('0 * * * *', async () => {
-    console.log('[Cron:HourlyCheck] Running check for 24h due tasks, overdue tasks, expired quotations, and subscription reminders...');
-    await markOverdueTasksDelayed();
-    await checkDueSoonTasks();
+    console.log('[Cron:HourlyCheck] Running hourly check for due/delayed tasks & subscription reminders...');
+    await sendCombinedUserDigests(true);
     await expireOverdueQuotations();
     await checkSubscriptionReminders();
   });
@@ -316,10 +358,162 @@ const checkSubscriptionReminders = async (sendEmailAlerts = true) => {
   }
 };
 
+/**
+ * Sends 1 combined email per user containing:
+ *  1) Newly / advance assigned tasks (isAssignmentEmailSent !== true)
+ *  2) Due soon tasks within 24h (is24hReminderSent !== true)
+ *  3) Delayed / overdue tasks (isDelayAlertSent !== true)
+ */
+const sendCombinedUserDigests = async (sendEmailAlerts = true, targetUserId = null) => {
+  try {
+    // First ensure any past-due tasks are marked as 'delayed' in DB
+    await markOverdueTasksDelayed(false);
+
+    const now = new Date();
+    const in24Hours = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const userFilter = targetUserId ? { assignedTo: targetUserId } : {};
+
+    const [newAssigned, dueSoon, overdue] = await Promise.all([
+      Task.find({
+        ...userFilter,
+        status: { $in: ['pending', 'in_progress'] },
+        isAssignmentEmailSent: { $ne: true },
+      })
+        .populate('assignedTo', 'name email company')
+        .populate('assignedBy', 'name email'),
+      Task.find({
+        ...userFilter,
+        dueDate: { $gt: now, $lte: in24Hours },
+        status: { $in: ['pending', 'in_progress'] },
+        is24hReminderSent: { $ne: true },
+      })
+        .populate('assignedTo', 'name email company')
+        .populate('assignedBy', 'name email'),
+      Task.find({
+        ...userFilter,
+        status: 'delayed',
+        isDelayAlertSent: { $ne: true },
+      })
+        .populate('assignedTo', 'name email company')
+        .populate('assignedBy', 'name email'),
+    ]);
+
+    const userMap = new Map();
+    const addToBucket = (task, bucketKey) => {
+      if (!task?.assignedTo?.email) return;
+      if (task.company && task.assignedTo?.company) {
+        const tComp = (task.company._id || task.company).toString();
+        const uComp = (task.assignedTo.company._id || task.assignedTo.company).toString();
+        if (tComp !== uComp) return;
+      }
+      const uid = task.assignedTo._id.toString();
+      if (!userMap.has(uid)) {
+        userMap.set(uid, {
+          user: task.assignedTo,
+          assignedTasks: [],
+          dueSoonTasks: [],
+          overdueTasks: [],
+        });
+      }
+      userMap.get(uid)[bucketKey].push(task);
+    };
+
+    newAssigned.forEach((t) => addToBucket(t, 'assignedTasks'));
+    dueSoon.forEach((t) => addToBucket(t, 'dueSoonTasks'));
+    overdue.forEach((t) => addToBucket(t, 'overdueTasks'));
+
+    let emailsSent = 0;
+    for (const entry of userMap.values()) {
+      const { user, assignedTasks, dueSoonTasks, overdueTasks } = entry;
+      let messageId = null;
+
+      if (sendEmailAlerts) {
+        try {
+          const mailRes = await sendCombinedUserDigestEmail({
+            user,
+            assignedTasks,
+            dueSoonTasks,
+            overdueTasks,
+          });
+          if (mailRes?.success) {
+            emailsSent++;
+            messageId = mailRes.messageId || null;
+          }
+        } catch (err) {
+          console.error(`[Cron:CombinedDigest] Failed for ${user.email}:`, err.message);
+          continue;
+        }
+      }
+
+      // Mark flags on processed tasks so they are not re-sent
+      const touched = new Map();
+      assignedTasks.forEach((t) => {
+        t.isAssignmentEmailSent = true;
+        touched.set(t._id.toString(), t);
+      });
+      dueSoonTasks.forEach((t) => {
+        t.is24hReminderSent = true;
+        if (!t.reminderConfig) t.reminderConfig = { enabled: true, daysBefore: 1 };
+        t.reminderConfig.isSent = true;
+        t.reminderConfig.sentAt = new Date();
+        if (!Array.isArray(t.reminderHistory)) t.reminderHistory = [];
+        t.reminderHistory.push({
+          sentAt: new Date(),
+          recipientEmail: user.email,
+          recipientName: user.name || 'Assigned User',
+          reminderType: 'combined_digest',
+          status: 'sent',
+          messageId,
+        });
+        notifyTaskDueSoon(t).catch(() => {});
+        touched.set(t._id.toString(), t);
+      });
+      overdueTasks.forEach((t) => {
+        t.isDelayAlertSent = true;
+        notifyTaskOverdue(t).catch(() => {});
+        touched.set(t._id.toString(), t);
+      });
+
+      await Promise.allSettled(Array.from(touched.values()).map((t) => t.save()));
+    }
+
+    console.log(`[Cron:CombinedDigest] Sent ${emailsSent} combined summary email(s) covering ${newAssigned.length} assigned, ${dueSoon.length} due soon, ${overdue.length} delayed.`);
+    return emailsSent;
+  } catch (err) {
+    console.error('[Cron:CombinedDigest] Error:', err.message);
+    return 0;
+  }
+};
+
+const pendingUserDigestTimers = new Map();
+
+/**
+ * Triggers a combined email (Assigned + Due Soon + Delayed) for a specific user
+ * after a short 10s debounce so rapid back-to-back task creations combine into 1 email.
+ */
+const scheduleCombinedDigestForUser = (userId, delayMs = 10000) => {
+  if (!userId) return;
+  const uid = userId.toString();
+  if (pendingUserDigestTimers.has(uid)) {
+    clearTimeout(pendingUserDigestTimers.get(uid));
+  }
+  const timer = setTimeout(async () => {
+    pendingUserDigestTimers.delete(uid);
+    try {
+      await sendCombinedUserDigests(true, uid);
+    } catch (err) {
+      console.error(`[CombinedDigest:User:${uid}] Error:`, err.message);
+    }
+  }, delayMs);
+  pendingUserDigestTimers.set(uid, timer);
+};
+
 module.exports = {
   initCronJobs,
   markOverdueTasksDelayed,
   checkDueSoonTasks,
+  sendCombinedUserDigests,
+  scheduleCombinedDigestForUser,
   expireOverdueQuotations,
   checkSubscriptionReminders,
 };

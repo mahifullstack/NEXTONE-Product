@@ -777,7 +777,7 @@ export function TaskProvider({ children }) {
         settingsResSettled,
         notifResSettled
       ] = await Promise.allSettled([
-        fetchHolidays({ year: new Date().getFullYear() }).then(() => checkHolidayReminder()).catch(() => {}),
+        fetchHolidays({ year: new Date().getFullYear() }).then(() => checkHolidayReminder()).catch(() => { }),
         holidayApi.getWeeklyOff(),
         settingsApi.getSettings(),
         notificationApi.getNotifications()
@@ -1050,7 +1050,7 @@ export function TaskProvider({ children }) {
     addToast(`Welcome, ${userObj.name}! Signed in successfully.`, 'success');
     // Pre-fetch live data in parallel right at login moment for zero perceived latency
     try {
-      fetchLiveBackendData({ silent: true }).catch(() => {});
+      fetchLiveBackendData({ silent: true }).catch(() => { });
     } catch (e) { }
   };
 
@@ -1145,7 +1145,7 @@ export function TaskProvider({ children }) {
     } catch { }
 
     // 2. Fire backend logout in background without blocking route transitions
-    authApi.logout().catch(() => {});
+    authApi.logout().catch(() => { });
     addToast('Signed out successfully.', 'info');
   };
 
@@ -1207,6 +1207,15 @@ export function TaskProvider({ children }) {
       }
     }
     return results;
+  };
+
+  const importTasksFromExcel = async (rows) => {
+    const companyId = activeCompanyContext?._id || activeCompanyContext?.id || currentUser?.company?._id || currentUser?.company || null;
+    const res = await taskApi.importTasks(rows, companyId);
+    if (res?.success) {
+      await fetchLiveBackendData();
+    }
+    return res;
   };
 
   const updateTask = async (taskId, updateFields) => {
@@ -2765,6 +2774,7 @@ export function TaskProvider({ children }) {
         addTask,
         createTask,
         addTasksBatch,
+        importTasksFromExcel,
         updateTask,
         updateTaskStatus,
         reviseTask,
@@ -2892,11 +2902,11 @@ export function useTaskContext() {
       return {
         currentUser,
         activeCompanyContext: null,
-        selectCompanyContext: async () => {},
-        clearCompanyContext: async () => {},
+        selectCompanyContext: async () => { },
+        clearCompanyContext: async () => { },
         isCompanySearchModalOpen: false,
-        openCompanySearchModal: () => {},
-        closeCompanySearchModal: () => {},
+        openCompanySearchModal: () => { },
+        closeCompanySearchModal: () => { },
         tasks: [],
         users: FALLBACK_USERS,
         scores: {},

@@ -573,8 +573,14 @@ const createTask = async (req, res, next) => {
       console.error('[createTask] notifyTaskCreated warning/error:', err.message);
     });
 
+    // Trigger combined digest email (Assigned + Due Soon + Delayed) for this assignee (10s debounce)
+    try {
+      const { scheduleCombinedDigestForUser } = require('../jobs/recurringTaskJob');
+      scheduleCombinedDigestForUser(targetAssigneeId, 10000);
+    } catch (_) {}
+
     // Sync to Master DB for global & enterprise visibility
-    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => { });
 
     res.status(201).json({
       success: true,
@@ -805,7 +811,7 @@ const updateTask = async (req, res, next) => {
     }
 
     await task.save();
-    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => { });
     await task.populate([
       { path: 'assignedTo', select: 'name email role' },
       { path: 'assignedBy', select: 'name email role' },
@@ -919,7 +925,7 @@ const updateTaskStatus = async (req, res, next) => {
     const oldStatus = task.status;
     task.status = newStatus;
     await task.save();
-    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => { });
 
     // Recalculate score asynchronously
     computeUserScore(task.assignedTo).catch(() => { });
@@ -1020,7 +1026,7 @@ const completeTask = async (req, res, next) => {
     task.isOnTime = isOnTime;
 
     await task.save();
-    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => { });
     await task.populate([
       { path: 'assignedTo', select: 'name email role' },
       { path: 'assignedBy', select: 'name email role' },
@@ -1084,7 +1090,7 @@ const cancelTask = async (req, res, next) => {
 
     task.status = 'cancelled';
     await task.save();
-    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => {});
+    syncTaskToMasterDb(task, task.company || req.companyId || req.user?.company).catch(() => { });
 
     // Trigger notification
     notifyTaskCancelled(task, req.user).catch(() => { });
@@ -1472,12 +1478,12 @@ const addCameraProofToTask = async (req, res, next) => {
  */
 const trigger24hRemindersNow = async (req, res, next) => {
   try {
-    const { checkDueSoonTasks } = require('../jobs/recurringTaskJob');
-    const processedCount = await checkDueSoonTasks();
+    const { sendCombinedUserDigests } = require('../jobs/recurringTaskJob');
+    const sentEmails = await sendCombinedUserDigests(true);
     return res.status(200).json({
       success: true,
-      message: `24-hour due date reminder scan executed successfully. Processed ${processedCount} task(s).`,
-      processedCount,
+      message: `Combined task summary digest executed successfully. Dispatched ${sentEmails} combined email(s).`,
+      processedCount: sentEmails,
     });
   } catch (error) {
     next(error);
@@ -1526,8 +1532,255 @@ const sendTaskEmailAlertNow = async (req, res, next) => {
   }
 };
 
+/**
+ * @desc    Bulk import tasks from Excel / JSON rows
+ * @route   POST /api/tasks/import
+ * @access  Private (Admin / Permitted Users)
+ */
+const importTasks = async (req, res, next) => {
+  try {
+    const userRole = (req.user.role || '').toLowerCase();
+    const isAdmin =
+      userRole === 'super_admin' ||
+      userRole === 'admin' ||
+      userRole === 'owner' ||
+      req.user.isCompanyOwner === true ||
+      req.user.isCompanyAccount === true;
+
+    if (!isAdmin) {
+      const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+      if (perms.length > 0 && !perms.includes('create_task')) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access Denied: You do not have permission to import or create tasks. Please contact your administrator.',
+        });
+      }
+    }
+
+    const rawTasks = Array.isArray(req.body?.tasks) ? req.body.tasks : [];
+    if (rawTasks.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No tasks provided for import.',
+      });
+    }
+
+    const mongoose = require('mongoose');
+    const { parseDueDateToEndOfDay } = require('../utils/dateHelper');
+
+    const companyId =
+      req.companyId ||
+      req.user?.company?._id ||
+      req.user?.company ||
+      req.body?.companyId ||
+      req.body?.company ||
+      null;
+
+    // Preload company users for fast email / ID lookup
+    const userFilter = companyId && mongoose.Types.ObjectId.isValid(companyId)
+      ? { company: companyId, isActive: { $ne: false } }
+      : { isActive: { $ne: false } };
+    const companyUsers = await User.find(userFilter).select('_id name email role company department departmentIds reportingManager');
+
+    const userById = new Map();
+    const userByEmail = new Map();
+    companyUsers.forEach((u) => {
+      userById.set(u._id.toString(), u);
+      if (u.email) userByEmail.set(u.email.toLowerCase().trim(), u);
+    });
+
+    const allowedPriorities = ['low', 'medium', 'high', 'urgent'];
+    const allowedFrequencies = [
+      'one_time',
+      'daily',
+      'weekly',
+      'fortnight',
+      'fortnightly',
+      'monthly',
+      'quarterly',
+      'yearly',
+      'fourth_quarterly',
+      'custom',
+    ];
+    const allowedAttachmentRules = ['compulsory', 'optional', 'not_required'];
+
+    const importedTasks = [];
+    const errors = [];
+    const groupedByAssignee = new Map();
+
+    for (let i = 0; i < rawTasks.length; i++) {
+      const row = rawTasks[i] || {};
+      const rowNum = row._rowNumber || i + 2;
+      const title = String(row.title || '').trim();
+      const description = String(row.description || '').trim();
+      const rawEmail = String(row.assignedToEmail || row.email || '').trim().toLowerCase();
+      const rawAssigneeId = row.assignedTo ? String(row.assignedTo).trim() : '';
+
+      if (!title) {
+        errors.push({ row: rowNum, title: '(Empty)', reason: 'Task title is required' });
+        continue;
+      }
+
+      // Resolve assignee strictly within company
+      let assignee = null;
+      if (rawAssigneeId && mongoose.Types.ObjectId.isValid(rawAssigneeId)) {
+        assignee = userById.get(rawAssigneeId) || (await User.findById(rawAssigneeId));
+      }
+      if (!assignee && rawEmail) {
+        assignee = userByEmail.get(rawEmail);
+      }
+
+      if (!assignee) {
+        errors.push({
+          row: rowNum,
+          title,
+          reason: rawEmail
+            ? `User not found in company for email "${rawEmail}"`
+            : 'Assigned To (Email) is required',
+        });
+        continue;
+      }
+
+      // Cross-company check
+      const assigneeCompanyId = (assignee.company?._id || assignee.company)?.toString();
+      if (req.user.role !== 'super_admin' && companyId && assigneeCompanyId && assigneeCompanyId !== companyId.toString()) {
+        errors.push({
+          row: rowNum,
+          title,
+          reason: `User "${assignee.email}" belongs to another company`,
+        });
+        continue;
+      }
+
+      // Sales Manager scope check
+      if (req.user.role === 'sales_manager' && assignee._id.toString() !== req.user._id.toString()) {
+        const isDirectReport = assignee.reportingManager && assignee.reportingManager.toString() === req.user._id.toString();
+        if (!isDirectReport) {
+          errors.push({
+            row: rowNum,
+            title,
+            reason: `You can only assign tasks to team members who report to you (${assignee.email})`,
+          });
+          continue;
+        }
+      }
+
+      // Parse due date + optional dueTime (HH:MM)
+      let parsedDue = parseDueDateToEndOfDay(row.dueDate);
+      if (!parsedDue && row.dueDate) {
+        const d = new Date(row.dueDate);
+        if (!isNaN(d.getTime())) parsedDue = d;
+      }
+      if (!parsedDue) {
+        errors.push({
+          row: rowNum,
+          title,
+          reason: `Invalid due date "${row.dueDate || ''}" (use YYYY-MM-DD)`,
+        });
+        continue;
+      }
+
+      const rawTime = String(row.dueTime || '').trim();
+      if (/^\d{1,2}:\d{2}$/.test(rawTime)) {
+        const [hh, mm] = rawTime.split(':').map(Number);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+          parsedDue = new Date(parsedDue);
+          parsedDue.setHours(hh, mm, 0, 0);
+        }
+      }
+
+      const pVal = String(row.priority || 'medium').toLowerCase().trim();
+      const fVal = String(row.frequency || 'one_time').toLowerCase().trim().replace(/\s+/g, '_');
+      const aVal = String(row.attachmentRule || 'optional').toLowerCase().trim().replace(/\s+/g, '_');
+
+      const created = await Task.create({
+        title,
+        description,
+        company: companyId || assignee.company || null,
+        assignedTo: assignee._id,
+        assignedBy: req.user._id,
+        dueDate: parsedDue,
+        priority: allowedPriorities.includes(pVal) ? pVal : 'medium',
+        frequency: allowedFrequencies.includes(fVal) ? fVal : 'one_time',
+        frequencyConfig: { offConfig: [], customRule: {} },
+        attachmentRule: allowedAttachmentRules.includes(aVal) ? aVal : 'optional',
+        status: 'pending',
+        isAssignmentEmailSent: true,
+      });
+
+      await created.populate([
+        { path: 'assignedTo', select: 'name email role reportingManager' },
+        { path: 'assignedBy', select: 'name email role' },
+      ]);
+
+      importedTasks.push(created);
+
+      // Sync to Master DB asynchronously
+      syncTaskToMasterDb(created, created.company || companyId).catch(() => { });
+
+      // Create in-app bell notification for assignee (email is sent grouped below)
+      try {
+        const Notification = require('../models/Notification');
+        await Notification.create({
+          recipient: assignee._id,
+          sender: req.user._id,
+          taskId: created._id,
+          type: 'task_assigned',
+          typeKey: 'TASK_ASSIGNED',
+          title: 'New Task Assigned',
+          message: `${req.user?.name || 'Admin'} assigned you a new task: "${created.title}".`,
+          renderedMessage: `${req.user?.name || 'Admin'} assigned you a new task: "${created.title}".`,
+          channel: 'IN_APP',
+          status: 'SENT',
+          meta: { priority: created.priority, dueDate: created.dueDate, company: created.company },
+        });
+      } catch (_) {}
+
+      const uid = assignee._id.toString();
+      if (!groupedByAssignee.has(uid)) {
+        groupedByAssignee.set(uid, { user: assignee, tasks: [] });
+      }
+      groupedByAssignee.get(uid).tasks.push(created);
+    }
+
+    // Send 1 grouped digest email per user (non-blocking)
+    if (groupedByAssignee.size > 0) {
+      try {
+        const { sendGroupedTaskDigestEmail } = require('../services/emailService');
+        if (typeof sendGroupedTaskDigestEmail === 'function') {
+          Promise.allSettled(
+            Array.from(groupedByAssignee.values()).map(({ user, tasks: userTasks }) =>
+              sendGroupedTaskDigestEmail({
+                user,
+                tasks: userTasks,
+                mode: 'assigned',
+                assignedBy: req.user,
+              })
+            )
+          ).catch(() => { });
+        }
+      } catch (_) { }
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: `Imported ${importedTasks.length} task(s)${errors.length > 0 ? `, ${errors.length} failed` : ''}`,
+      data: {
+        total: rawTasks.length,
+        importedCount: importedTasks.length,
+        failedCount: errors.length,
+        importedTasks,
+        errors,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createTask,
+  importTasks,
   getTasks,
   getMyTasks,
   getTaskById,

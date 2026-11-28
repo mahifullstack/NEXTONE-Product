@@ -570,6 +570,259 @@ const sendGenericEmail = async ({ to, subject, html, text }) => {
   return { success: true, messageId: info.messageId };
 };
 
+/**
+ * Grouped / Digest Email for multiple tasks belonging to a single user
+ * mode: 'assigned' | 'due_soon' | 'overdue'
+ */
+const sendGroupedTaskDigestEmail = async ({ user, tasks = [], mode = 'due_soon', assignedBy = null }) => {
+  if (!user?.email || !Array.isArray(tasks) || tasks.length === 0) {
+    return { success: false, skipped: true };
+  }
+
+  const count = tasks.length;
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+
+  const modeConfig = {
+    assigned: {
+      subject: `${count} New Task${count > 1 ? 's' : ''} Assigned to You — NEXTONE`,
+      badgeBg: '#2E6FA0',
+      heading: `${count} New Task${count > 1 ? 's' : ''} Assigned`,
+      intro: `${assignedBy?.name || 'Your administrator'} assigned ${count} task${count > 1 ? 's' : ''} to you.`,
+    },
+    due_soon: {
+      subject: `Reminder: ${count} Task${count > 1 ? 's' : ''} Due Soon — NEXTONE`,
+      badgeBg: '#d97706',
+      heading: `Task Due Reminder (${count} Task${count > 1 ? 's' : ''})`,
+      intro: `You have ${count} pending task${count > 1 ? 's' : ''} approaching due date within the next 24 hours.`,
+    },
+    overdue: {
+      subject: `Overdue Alert: ${count} Task${count > 1 ? 's' : ''} Delayed — NEXTONE`,
+      badgeBg: '#dc2626',
+      heading: `Overdue Tasks Alert (${count} Task${count > 1 ? 's' : ''})`,
+      intro: `The following ${count} task${count > 1 ? 's have' : ' has'} passed the scheduled due date and ${count > 1 ? 'are' : 'is'} now marked as Delayed.`,
+    },
+  }[mode] || {
+    subject: `${count} Task Notification${count > 1 ? 's' : ''} — NEXTONE`,
+    badgeBg: '#2E6FA0',
+    heading: `Task Summary (${count})`,
+    intro: `Here is a summary of your ${count} task(s).`,
+  };
+
+  const priorityColors = {
+    urgent: { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca' },
+    high: { bg: '#ffedd5', text: '#c2410c', border: '#fed7aa' },
+    medium: { bg: '#fef3c7', text: '#b45309', border: '#fde68a' },
+    low: { bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe' },
+  };
+
+  const rowsHtml = tasks
+    .map((t, idx) => {
+      const dueStr = t.dueDate
+        ? new Date(t.dueDate).toLocaleString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+        : '—';
+      const pKey = String(t.priority || 'medium').toLowerCase();
+      const pStyle = priorityColors[pKey] || priorityColors.medium;
+      const priorityLabel = pKey.charAt(0).toUpperCase() + pKey.slice(1);
+      const freqLabel = String(t.frequency || 'one_time').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      const attachRule = String(t.attachmentRule || 'optional').toLowerCase();
+      const attachLabel =
+        attachRule === 'compulsory' ? 'Proof Required' : attachRule === 'not_required' ? 'No Proof Needed' : 'Proof Optional';
+      const descText = String(t.description || '').trim();
+      const assignerName = t.assignedBy?.name || assignedBy?.name || 'Administrator';
+
+      return `
+        <tr style="background:${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+          <td style="padding:14px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-weight:700;vertical-align:top;width:32px;">${idx + 1}</td>
+          <td style="padding:14px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;">
+            <div style="color:#0f172a;font-weight:700;font-size:14px;margin-bottom:4px;">${t.title || 'Untitled Task'}</div>
+            ${descText ? `<div style="color:#475569;font-size:12.5px;line-height:1.45;margin-bottom:6px;">${descText}</div>` : ''}
+            <div style="font-size:11.5px;color:#64748b;">
+              <span><strong>Frequency:</strong> ${freqLabel}</span>
+              &nbsp;&bull;&nbsp;
+              <span><strong>Proof:</strong> ${attachLabel}</span>
+              &nbsp;&bull;&nbsp;
+              <span><strong>Assigned By:</strong> ${assignerName}</span>
+            </div>
+          </td>
+          <td style="padding:14px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;white-space:nowrap;">
+            <span style="display:inline-block;padding:3px 10px;border-radius:99px;font-size:11.5px;font-weight:700;background:${pStyle.bg};color:${pStyle.text};border:1px solid ${pStyle.border};">${priorityLabel}</span>
+          </td>
+          <td style="padding:14px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-weight:600;font-size:12.5px;vertical-align:top;white-space:nowrap;">${dueStr}</td>
+        </tr>`;
+    })
+    .join('');
+
+  const html = `
+    <div style="background:#f1f5f9;padding:24px 12px;font-family:'Segoe UI',Arial,sans-serif;">
+      <div style="max-width:720px;margin:0 auto;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;background:#ffffff;box-shadow:0 4px 20px rgba(15,23,42,0.06);">
+        <div style="background:${modeConfig.badgeBg};color:#ffffff;padding:22px 28px;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:4px;">NEXTONE Task Management</div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;">${modeConfig.heading}</h2>
+        </div>
+        <div style="padding:24px 28px;color:#334155;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 8px 0;">Hi <strong>${user.name || 'Team Member'}</strong>,</p>
+          <p style="margin:0 0 18px 0;color:#475569;">${modeConfig.intro}</p>
+          <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+            <thead>
+              <tr style="background:#f1f5f9;color:#334155;text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:0.04em;">
+                <th style="padding:11px 12px;border-bottom:2px solid #cbd5e1;">#</th>
+                <th style="padding:11px 12px;border-bottom:2px solid #cbd5e1;">Task Details</th>
+                <th style="padding:11px 12px;border-bottom:2px solid #cbd5e1;">Priority</th>
+                <th style="padding:11px 12px;border-bottom:2px solid #cbd5e1;">Due Date &amp; Time</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div style="margin-top:24px;text-align:left;">
+            <a href="${frontendUrl}/tasks/my-tasks" style="display:inline-block;padding:11px 24px;background:${modeConfig.badgeBg};color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:13.5px;">Open My Tasks &rarr;</a>
+          </div>
+        </div>
+        <div style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;text-align:center;">
+          This is an automated summary email from NEXTONE Task Management System.
+        </div>
+      </div>
+    </div>`;
+
+  const text = `Hi ${user.name || 'Team Member'},\n\n${modeConfig.intro}\n\n` +
+    tasks.map((t, idx) => `${idx + 1}. ${t.title} (Priority: ${t.priority || 'medium'})`).join('\n') +
+    `\n\nView tasks: ${frontendUrl}/tasks/my-tasks`;
+
+  return await sendGenericEmail({
+    to: user.email,
+    subject: modeConfig.subject,
+    html,
+    text,
+  });
+};
+
+/**
+ * Combined Task Summary Email per User (Newly Assigned + Due Soon + Delayed)
+ */
+const sendCombinedUserDigestEmail = async ({
+  user,
+  assignedTasks = [],
+  dueSoonTasks = [],
+  overdueTasks = [],
+}) => {
+  const totalCount = assignedTasks.length + dueSoonTasks.length + overdueTasks.length;
+  if (!user?.email || totalCount === 0) {
+    return { success: false, skipped: true };
+  }
+
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const priorityColors = {
+    urgent: { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca' },
+    high: { bg: '#ffedd5', text: '#c2410c', border: '#fed7aa' },
+    medium: { bg: '#fef3c7', text: '#b45309', border: '#fde68a' },
+    low: { bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe' },
+  };
+
+  const renderSection = (title, accentColor, bgTint, list) => {
+    if (!list || list.length === 0) return '';
+    const rowsHtml = list
+      .map((t, idx) => {
+        const dueStr = t.dueDate
+          ? new Date(t.dueDate).toLocaleString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '—';
+        const pKey = String(t.priority || 'medium').toLowerCase();
+        const pStyle = priorityColors[pKey] || priorityColors.medium;
+        const priorityLabel = pKey.charAt(0).toUpperCase() + pKey.slice(1);
+        const freqLabel = String(t.frequency || 'one_time').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        const attachRule = String(t.attachmentRule || 'optional').toLowerCase();
+        const attachLabel =
+          attachRule === 'compulsory' ? 'Proof Required' : attachRule === 'not_required' ? 'No Proof Needed' : 'Proof Optional';
+        const descText = String(t.description || '').trim();
+        const assignerName = t.assignedBy?.name || 'Administrator';
+
+        return `
+          <tr style="background:${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+            <td style="padding:12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-weight:700;vertical-align:top;width:30px;">${idx + 1}</td>
+            <td style="padding:12px;border-bottom:1px solid #e2e8f0;vertical-align:top;">
+              <div style="color:#0f172a;font-weight:700;font-size:13.5px;margin-bottom:3px;">${t.title || 'Untitled Task'}</div>
+              ${descText ? `<div style="color:#475569;font-size:12px;line-height:1.45;margin-bottom:5px;">${descText}</div>` : ''}
+              <div style="font-size:11px;color:#64748b;">
+                <strong>Frequency:</strong> ${freqLabel} &bull; <strong>Proof:</strong> ${attachLabel} &bull; <strong>Assigned By:</strong> ${assignerName}
+              </div>
+            </td>
+            <td style="padding:12px;border-bottom:1px solid #e2e8f0;vertical-align:top;white-space:nowrap;">
+              <span style="display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;background:${pStyle.bg};color:${pStyle.text};border:1px solid ${pStyle.border};">${priorityLabel}</span>
+            </td>
+            <td style="padding:12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-weight:600;font-size:12px;vertical-align:top;white-space:nowrap;">${dueStr}</td>
+          </tr>`;
+      })
+      .join('');
+
+    return `
+      <div style="margin-bottom:22px;">
+        <div style="padding:10px 14px;background:${bgTint};border-left:4px solid ${accentColor};border-radius:6px;margin-bottom:10px;font-weight:800;font-size:13.5px;color:${accentColor};">
+          ${title} (${list.length})
+        </div>
+        <table style="border-collapse:collapse;width:100%;font-size:12.5px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+          <thead>
+            <tr style="background:#f1f5f9;color:#334155;text-align:left;font-size:11px;text-transform:uppercase;">
+              <th style="padding:9px 12px;border-bottom:2px solid #cbd5e1;">#</th>
+              <th style="padding:9px 12px;border-bottom:2px solid #cbd5e1;">Task Details</th>
+              <th style="padding:9px 12px;border-bottom:2px solid #cbd5e1;">Priority</th>
+              <th style="padding:9px 12px;border-bottom:2px solid #cbd5e1;">Due Date &amp; Time</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>`;
+  };
+
+  const parts = [];
+  if (assignedTasks.length > 0) parts.push(`${assignedTasks.length} Assigned`);
+  if (dueSoonTasks.length > 0) parts.push(`${dueSoonTasks.length} Due Soon`);
+  if (overdueTasks.length > 0) parts.push(`${overdueTasks.length} Delayed`);
+
+  const subject = `NEXTONE Task Summary: ${parts.join(', ')}`;
+
+  const html = `
+    <div style="background:#f1f5f9;padding:24px 12px;font-family:'Segoe UI',Arial,sans-serif;">
+      <div style="max-width:740px;margin:0 auto;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;background:#ffffff;box-shadow:0 4px 20px rgba(15,23,42,0.06);">
+        <div style="background:#2E6FA0;color:#ffffff;padding:22px 28px;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:4px;">NEXTONE Task Management</div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;">Combined Task Summary (${totalCount} Task${totalCount > 1 ? 's' : ''})</h2>
+        </div>
+        <div style="padding:24px 28px;color:#334155;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 8px 0;">Hi <strong>${user.name || 'Team Member'}</strong>,</p>
+          <p style="margin:0 0 20px 0;color:#475569;">Here is your combined summary of <strong>${parts.join(' • ')}</strong>:</p>
+          ${renderSection('Newly Assigned Tasks', '#2E6FA0', '#eef5fa', assignedTasks)}
+          ${renderSection('Due Soon / Due Today Tasks', '#d97706', '#fef3c7', dueSoonTasks)}
+          ${renderSection('Delayed / Overdue Tasks', '#dc2626', '#fee2e2', overdueTasks)}
+          <div style="margin-top:20px;">
+            <a href="${frontendUrl}/tasks/my-tasks" style="display:inline-block;padding:11px 24px;background:#2E6FA0;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:13.5px;">Open My Tasks &rarr;</a>
+          </div>
+        </div>
+        <div style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;text-align:center;">
+          Automated Combined Task Digest from NEXTONE Task Management System.
+        </div>
+      </div>
+    </div>`;
+
+  const text = `Hi ${user.name || 'Team Member'},\n\nTask Summary (${parts.join(', ')}).\nOpen My Tasks: ${frontendUrl}/tasks/my-tasks`;
+
+  return await sendGenericEmail({
+    to: user.email,
+    subject,
+    html,
+    text,
+  });
+};
+
 module.exports = {
   getTransporter,
   verifySmtpConnection,
@@ -577,4 +830,6 @@ module.exports = {
   sendTaskReminderEmail,
   sendSubscriptionReminderEmail,
   sendGenericEmail,
+  sendGroupedTaskDigestEmail,
+  sendCombinedUserDigestEmail,
 };

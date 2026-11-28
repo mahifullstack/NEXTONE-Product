@@ -540,6 +540,25 @@ export const taskApi = {
     });
   },
 
+  importTasks: (tasks, companyId = null) => {
+    const payload = { tasks };
+    if (companyId) {
+      payload.companyId = companyId;
+    } else {
+      try {
+        const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+        if (rawComp) {
+          const parsed = JSON.parse(rawComp);
+          if (parsed._id || parsed.id) payload.companyId = parsed._id || parsed.id;
+        }
+      } catch (e) { }
+    }
+    return apiRequest('/tasks/import', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
   updateTask: (id, taskData) =>
     apiRequest(`/tasks/${id}`, {
       method: 'PUT',

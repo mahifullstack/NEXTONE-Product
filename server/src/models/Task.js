@@ -164,6 +164,11 @@ const taskSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    isAssignmentEmailSent: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     reminderConfig: {
       enabled: { type: Boolean, default: true },
       daysBefore: { type: Number, default: 1 },

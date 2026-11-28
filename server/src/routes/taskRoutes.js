@@ -2,6 +2,7 @@ const express = require('express');
 const { body } = require('express-validator');
 const {
   createTask,
+  importTasks,
   getTasks,
   getMyTasks,
   getTaskById,
@@ -53,6 +54,13 @@ router.get('/dashboard', scopeTasksByRole, getTaskDashboard);
 
 // My tasks (logged-in user's assigned tasks)
 router.get('/my-tasks', getMyTasks);
+
+// Bulk import tasks from Excel
+router.post(
+  '/import',
+  authorize('admin', 'sales_manager', 'manager', 'sales_executive', 'employee', 'user'),
+  importTasks
+);
 
 // Main tasks collection routes
 router

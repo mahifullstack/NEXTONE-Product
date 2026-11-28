@@ -20,6 +20,7 @@ const createNotification = async ({
   title,
   message,
   meta = {},
+  sendEmail = true,
 }) => {
   try {
     if (!recipient) return null;
@@ -41,8 +42,8 @@ const createNotification = async ({
       meta,
     });
 
-    // Asynchronously dispatch real email notification to recipient
-    (async () => {
+    // Asynchronously dispatch real email notification to recipient (when enabled)
+    if (sendEmail) (async () => {
       try {
         let recipientEmail = recipient.email;
         let recipientName = recipient.name;
@@ -584,6 +585,7 @@ const notifyTaskCreated = async (task, creator = null) => {
       title: 'New Task Assigned to You',
       message: `You created and assigned yourself task: "${task.title}"${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
       meta: { priority: task.priority, dueDate: task.dueDate, assignedTo: task.assignedTo, company: task.company },
+      sendEmail: false,
     });
     if (selfNotif) notifications.push(selfNotif);
   } else {
@@ -596,6 +598,7 @@ const notifyTaskCreated = async (task, creator = null) => {
         title: 'Task Created Successfully',
         message: `Task "${task.title}" created successfully and assigned to ${assigneeName}${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
         meta: { priority: task.priority, dueDate: task.dueDate, assignedTo: task.assignedTo, company: task.company },
+        sendEmail: false,
       });
       if (creatorNotif) notifications.push(creatorNotif);
     }
@@ -609,6 +612,7 @@ const notifyTaskCreated = async (task, creator = null) => {
         title: 'New Task Assigned',
         message: `${creatorName} assigned you a new task: "${task.title}"${formattedDue ? ` (Due: ${formattedDue})` : ''}.`,
         meta: { priority: task.priority, dueDate: task.dueDate, company: task.company },
+        sendEmail: false,
       });
       if (assigneeNotif) notifications.push(assigneeNotif);
     }
