@@ -171,7 +171,7 @@ export async function apiRequest(endpoint, options = {}, isRetry = false) {
   const primaryUrl = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${cleanEndpoint}`;
 
   const controller = new AbortController();
-  const timeoutMs = options.timeout || 8000;
+  const timeoutMs = options.timeout || 25000;
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {

@@ -1,30 +1,24 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "npm install && npm --prefix server install",
   "buildCommand": "npm run build",
   "outputDirectory": "server/public",
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "server/node_modules/pdfkit/js/data/**"
-    }
-  },
   "rewrites": [
     {
       "source": "/api",
-      "destination": "/api/index.js"
+      "destination": "https://nextone-product-cwyy.vercel.app/api"
     },
     {
       "source": "/api/:path*",
-      "destination": "/api/index.js?__vercel_path=:path*"
+      "destination": "https://nextone-product-cwyy.vercel.app/api/:path*"
     },
     {
       "source": "/auth/:path*",
-      "destination": "/api/index.js?__vercel_prefix=auth&__vercel_path=:path*"
+      "destination": "https://nextone-product-cwyy.vercel.app/auth/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "/api/index.js?__vercel_prefix=uploads&__vercel_path=:path*"
+      "destination": "https://nextone-product-cwyy.vercel.app/uploads/:path*"
     },
     {
       "source": "/((?!api(?:/|$)|auth(?:/|$)|uploads(?:/|$)).*)",

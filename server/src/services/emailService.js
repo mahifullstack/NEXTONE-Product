@@ -274,7 +274,7 @@ const sendTaskReminderEmail = async ({ task, user, assignedBy, reminderNote }) =
 
   const userEmail = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
   const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton" <${userEmail}>`;
-  const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://nextone-product-ydyq.vercel.app';
   const taskUrl = `${frontendUrl}/tasks/${task._id || task.id}`;
 
   const taskTitle = task.title || 'Untitled Task';
@@ -413,7 +413,7 @@ ${taskUrl}
 const sendSubscriptionReminderEmail = async ({ to, companyName, endDate, daysRemaining }) => {
   const userEmail = (process.env.SMTP_USER || 'ceo@nextonbiz.com').trim();
   const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton" <${userEmail}>`;
-  const frontendUrl = process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
+  const frontendUrl = process.env.FRONTEND_URL || 'https://nextone-product-ydyq.vercel.app';
   const endFormatted = formatDateTime(endDate);
 
   const isCritical = daysRemaining <= 1;

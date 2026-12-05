@@ -73,7 +73,7 @@ const createNotification = async ({
 
         if (recipientEmail) {
           const { dispatchEmail } = require('./taskEmailService');
-          const clientUrl = process.env.CLIENT_URL || process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com';
+          const clientUrl = process.env.CLIENT_URL || process.env.FRONTEND_URL || 'https://nextone-product-ydyq.vercel.app';
           const taskUrl = taskId ? `${clientUrl}/tasks` : clientUrl;
 
           const emailHtml = `

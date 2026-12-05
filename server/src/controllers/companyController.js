@@ -615,7 +615,7 @@ const updateCompany = async (req, res, next) => {
         company.customDomain = req.body.customDomain ? req.body.customDomain.trim().toLowerCase() : '';
         company.companyLink = company.customDomain
           ? `https://${company.customDomain}`
-          : `${process.env.FRONTEND_URL || 'https://nexton.nexallianceit.com'}/?company=${company.companyCode || company._id}`;
+          : `${process.env.FRONTEND_URL || 'https://nextone-product-ydyq.vercel.app'}/?company=${company.companyCode || company._id}`;
       }
       if (req.body.cloudflareDnsRecordId !== undefined) {
         company.cloudflareDnsRecordId = req.body.cloudflareDnsRecordId?.trim() || '';
