@@ -1,4 +1,3 @@
-const { app } = require('../server');
+const { handleVercelRequest } = require('../server');
 
-module.exports = app;
-
+module.exports = handleVercelRequest;

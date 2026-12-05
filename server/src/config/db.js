@@ -1,40 +1,42 @@
 const mongoose = require('mongoose');
 const dns = require('dns');
 
-// 1. Configure reliable public DNS servers for Atlas SRV resolution
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
-  if (dns.setDefaultResultOrder) {
-    dns.setDefaultResultOrder('ipv4first');
-  }
-} catch (e) { }
+// 1. Configure reliable public DNS servers for Atlas SRV resolution (local/Windows only; serverless Linux handles DNS natively)
+if (!process.env.VERCEL) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+    if (dns.setDefaultResultOrder) {
+      dns.setDefaultResultOrder('ipv4first');
+    }
+  } catch (e) { }
 
-// 2. Hook dns.lookup to resolve mongodb.net hostnames using 8.8.8.8 (bypasses Windows OS getaddrinfo failures)
-const originalLookup = dns.lookup;
-const atlasResolver = new dns.Resolver();
-try {
-  atlasResolver.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
-} catch (e) { }
+  // 2. Hook dns.lookup to resolve mongodb.net hostnames using 8.8.8.8 (bypasses Windows OS getaddrinfo failures)
+  const originalLookup = dns.lookup;
+  const atlasResolver = new dns.Resolver();
+  try {
+    atlasResolver.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+  } catch (e) { }
 
-dns.lookup = function (hostname, options, callback) {
-  if (typeof options === 'function') {
-    callback = options;
-    options = {};
-  }
-  if (hostname && typeof hostname === 'string' && (hostname.includes('mongodb.net') || hostname.includes('cwpvxt8'))) {
-    atlasResolver.resolve4(hostname, (err, addresses) => {
-      if (!err && addresses && addresses.length > 0) {
-        if (options && options.all) {
-          return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+  dns.lookup = function (hostname, options, callback) {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    if (hostname && typeof hostname === 'string' && (hostname.includes('mongodb.net') || hostname.includes('cwpvxt8'))) {
+      atlasResolver.resolve4(hostname, (err, addresses) => {
+        if (!err && addresses && addresses.length > 0) {
+          if (options && options.all) {
+            return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+          }
+          return callback(null, addresses[0], 4);
         }
-        return callback(null, addresses[0], 4);
-      }
+        return originalLookup.call(dns, hostname, options, callback);
+      });
+    } else {
       return originalLookup.call(dns, hostname, options, callback);
-    });
-  } else {
-    return originalLookup.call(dns, hostname, options, callback);
-  }
-};
+    }
+  };
+}
 
 const path = require('path');
 const dotenv = require('dotenv');
@@ -84,13 +86,18 @@ const connectDB = async () => {
     return isConnecting;
   }
 
+  if (!process.env.MONGO_URI || typeof process.env.MONGO_URI !== 'string' || !process.env.MONGO_URI.trim()) {
+    console.error('[MongoDB] MONGO_URI environment variable is missing. Database connection skipped.');
+    return null;
+  }
+
   const primaryUri = getTargetMongoUri(process.env.MONGO_URI);
   const maskedUri = primaryUri.replace(/:([^:@]{3})[^:@]*@/, ':***@');
   console.log(`[MongoDB] Connecting to database from .env: ${maskedUri}`);
 
   const isTls = primaryUri.includes('ssl=true') || primaryUri.includes('+srv') || primaryUri.includes('tls=true');
   const options = {
-    serverSelectionTimeoutMS: 15000,
+    serverSelectionTimeoutMS: process.env.VERCEL ? 8000 : 15000,
     socketTimeoutMS: 45000,
     family: 4,
     maxPoolSize: 10,
@@ -116,11 +123,13 @@ const connectDB = async () => {
         }
       }
       console.error(`[MongoDB] Database connection error: ${primaryErr.message}`);
-      // Retry in background after 5s without crashing server
-      setTimeout(() => {
-        isConnecting = null;
-        connectDB().catch(() => {});
-      }, 5000);
+      // Retry in background only in persistent server mode (not Vercel serverless)
+      if (!process.env.VERCEL) {
+        setTimeout(() => {
+          isConnecting = null;
+          connectDB().catch(() => {});
+        }, 5000);
+      }
       return null;
     } finally {
       isConnecting = null;

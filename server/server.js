@@ -1,39 +1,41 @@
 const dns = require('dns');
 
-// Fix for Windows / ISP DNS blocking MongoDB Atlas SRV and host resolution
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
-  if (dns.setDefaultResultOrder) {
-    dns.setDefaultResultOrder('ipv4first');
-  }
-} catch (e) { }
+// Fix for Windows / ISP DNS blocking MongoDB Atlas SRV and host resolution (skip on Vercel serverless)
+if (!process.env.VERCEL) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+    if (dns.setDefaultResultOrder) {
+      dns.setDefaultResultOrder('ipv4first');
+    }
+  } catch (e) { }
 
-// Hook dns.lookup so that MongoDB Atlas shard connections resolve through 8.8.8.8 even when Windows getaddrinfo fails
-const originalLookup = dns.lookup;
-const atlasResolver = new dns.Resolver();
-try {
-  atlasResolver.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
-} catch (e) { }
+  // Hook dns.lookup so that MongoDB Atlas shard connections resolve through 8.8.8.8 even when Windows getaddrinfo fails
+  const originalLookup = dns.lookup;
+  const atlasResolver = new dns.Resolver();
+  try {
+    atlasResolver.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+  } catch (e) { }
 
-dns.lookup = function (hostname, options, callback) {
-  if (typeof options === 'function') {
-    callback = options;
-    options = {};
-  }
-  if (hostname && typeof hostname === 'string' && (hostname.includes('mongodb.net') || hostname.includes('cwpvxt8'))) {
-    atlasResolver.resolve4(hostname, (err, addresses) => {
-      if (!err && addresses && addresses.length > 0) {
-        if (options && options.all) {
-          return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+  dns.lookup = function (hostname, options, callback) {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    if (hostname && typeof hostname === 'string' && (hostname.includes('mongodb.net') || hostname.includes('cwpvxt8'))) {
+      atlasResolver.resolve4(hostname, (err, addresses) => {
+        if (!err && addresses && addresses.length > 0) {
+          if (options && options.all) {
+            return callback(null, addresses.map((a) => ({ address: a, family: 4 })));
+          }
+          return callback(null, addresses[0], 4);
         }
-        return callback(null, addresses[0], 4);
-      }
+        return originalLookup.call(dns, hostname, options, callback);
+      });
+    } else {
       return originalLookup.call(dns, hostname, options, callback);
-    });
-  } else {
-    return originalLookup.call(dns, hostname, options, callback);
-  }
-};
+    }
+  };
+}
 
 const express = require('express');
 const path = require('path');
@@ -90,19 +92,40 @@ const {
   migrationRoutes,
 } = require('./src/routes/crm');
 
-// Connect to MongoDB
+// Process safety handlers - prevent crash on unhandled async/tenant connection drops
+process.on('unhandledRejection', (reason) => {
+  console.warn('[Process] Caught unhandled rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (err) => {
+  console.warn('[Process] Caught uncaught exception:', err.message);
+});
+
+// Connect to MongoDB (non-blocking at startup; serverless middleware also awaits connection per request)
 const mongoose = require('mongoose');
-connectDB();
+connectDB().catch((err) => {
+  console.error('[DB Init] Initial MongoDB connection error:', err.message);
+});
 
 const app = express();
 
 // Ensure MongoDB connection is established on serverless request invocations
 app.use(async (req, res, next) => {
+  if (req.path === '/api' || req.path === '/api/health' || req.path.startsWith('/api/docs')) {
+    return next();
+  }
   if (mongoose.connection.readyState !== 1) {
     try {
       await connectDB();
     } catch (e) {
       console.error('[DB Middleware] MongoDB connection error:', e.message);
+    }
+    if (mongoose.connection.readyState !== 1 && (req.path.startsWith('/api') || req.path.startsWith('/auth'))) {
+      return res.status(503).json({
+        success: false,
+        message: process.env.MONGO_URI
+          ? 'Database connection failed. Please try again shortly.'
+          : 'Database is not configured (MONGO_URI environment variable is missing on Vercel).',
+      });
     }
   }
   next();
@@ -256,6 +279,15 @@ const taskProofPath = path.join(uploadsPath, 'task-proof');
     if (fs.existsSync(indexPath)) {
       return res.sendFile(indexPath);
     }
+    if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+      return res.status(200).json({
+        success: true,
+        name: 'NEXTONE - Task Management System API',
+        status: 'ONLINE',
+        documentation: '/api/docs',
+        health: '/api/health',
+      });
+    }
     // In development, automatically redirect frontend browser routes to Vite dev server (port 5173)
     return res.redirect(`http://localhost:5173${req.originalUrl}`);
   });
@@ -281,12 +313,22 @@ const taskProofPath = path.join(uploadsPath, 'task-proof');
       });
     }
 
-    // Process safety handlers - prevent crash on unhandled async/tenant connection drops
-    process.on('unhandledRejection', (reason) => {
-      console.warn('[Process] Caught unhandled rejection:', reason?.message || reason);
-    });
-    process.on('uncaughtException', (err) => {
-      console.warn('[Process] Caught uncaught exception:', err.message);
-    });
+    const handleVercelRequest = (req, res) => {
+      if (req.url && (req.url.includes('__vercel_path=') || req.url.includes('__vercel_prefix='))) {
+        const parsed = new URL(req.url, 'http://localhost');
+        const prefix = parsed.searchParams.get('__vercel_prefix');
+        const subPath = parsed.searchParams.get('__vercel_path') || '';
+        parsed.searchParams.delete('__vercel_prefix');
+        parsed.searchParams.delete('__vercel_path');
+        const qs = parsed.searchParams.toString();
+        const basePrefix = prefix === null ? '/api' : prefix ? `/${prefix}` : '';
+        const cleanSubPath = subPath.replace(/^\/+/, '');
+        const targetPath = `${basePrefix}${cleanSubPath ? `/${cleanSubPath}` : ''}` || '/';
+        req.url = `${targetPath}${qs ? `?${qs}` : ''}`;
+      } else if (req.url === '/api/index.js' || req.url === '/api/index') {
+        req.url = '/api';
+      }
+      return app(req, res);
+    };
 
-    module.exports = { app, server };
+    module.exports = { app, server, handleVercelRequest };
