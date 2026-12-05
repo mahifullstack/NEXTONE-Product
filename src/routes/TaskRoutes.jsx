@@ -38,6 +38,7 @@ import { CompanyDetails } from '../pages/taskManagement/CompanyDetails.jsx';
 
 // ERP Routes
 import { ErpRoutes } from './ErpRoutes.jsx';
+import { CrmRoutes } from './CrmRoutes.jsx';
 
 // Root redirect helper that preserves company query parameters
 const RootRouteRedirect = () => {
@@ -348,8 +349,16 @@ export const TaskRoutes = () => {
           </ProtectedRoute>
         }
       />
-      <Route path="/crm/*" element={<Navigate to="/tasks/dashboard" replace />} />
-      <Route path="/quotations/*" element={<Navigate to="/tasks/dashboard" replace />} />
+      {/* CRM Modules */}
+      <Route
+        path="/crm/*"
+        element={
+          <ProtectedRoute>
+            <CrmRoutes />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/quotations/*" element={<Navigate to="/crm/quotations" replace />} />
 
       {/* Wildcard Fallback */}
       <Route

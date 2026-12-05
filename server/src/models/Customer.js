@@ -405,6 +405,14 @@ customerSchema.statics.generateNextCustomerCode = async function () {
   return `C-${padded}`;
 };
 
+// Helper to derive linked nextonCode from customerCode (e.g. C-001 -> NEXTON1, C-005 -> NEXTON5)
+customerSchema.statics.deriveNextonCode = function (customerCode) {
+  if (!customerCode) return 'NEXTON1';
+  const match = customerCode.match(/\d+/);
+  const num = match ? parseInt(match[0], 10) : 1;
+  return `NEXTON${num}`;
+};
+
 // Helper to derive linked niltoneCode from customerCode (e.g. C-001 -> NILTON1, C-005 -> NILTON5, C-019 -> NILTON19)
 customerSchema.statics.deriveNiltoneCode = function (customerCode) {
   if (!customerCode) return 'NILTON1';

@@ -47,12 +47,17 @@ export const CrmProvider = ({ children }) => {
   // Helper to construct CRM user from authenticated task user
   const mapUserForCrm = useCallback((rawUser) => {
     if (!rawUser) return null;
-    const roleStr = String(rawUser.role || rawUser.backendRole || 'admin').toLowerCase();
-    const mappedRole = (roleStr === 'sales_manager' || roleStr === 'manager')
-      ? 'sales_manager'
-      : (roleStr === 'sales_executive' || roleStr === 'executive' || roleStr === 'user')
-        ? 'sales_executive'
-        : 'admin';
+    const roleStr = String(rawUser.role || rawUser.backendRole || 'user').toLowerCase().trim();
+    const isRealAdmin = (
+      ['admin', 'super_admin', 'superadmin', 'super admin', 'owner', 'company_admin'].includes(roleStr) ||
+      rawUser.isCompanyOwner === true ||
+      rawUser.isCompanyAccount === true
+    );
+    const mappedRole = isRealAdmin
+      ? 'admin'
+      : (roleStr === 'sales_manager' || roleStr === 'manager')
+        ? 'sales_manager'
+        : 'sales_executive';
 
     const roleLabel = mappedRole === 'admin'
       ? 'Administrator'
@@ -102,7 +107,13 @@ export const CrmProvider = ({ children }) => {
       const mapped = mapUserForCrm(taskUser);
       if (mapped) {
         setCurrentUser(prev => {
-          if (prev?.id === mapped.id && prev?.name === mapped.name && prev?.email === mapped.email && prev?.role === mapped.role) {
+          if (
+            prev?.id === mapped.id &&
+            prev?.name === mapped.name &&
+            prev?.email === mapped.email &&
+            prev?.role === mapped.role &&
+            JSON.stringify(prev?.permissions) === JSON.stringify(mapped.permissions)
+          ) {
             return prev;
           }
           return mapped;
@@ -607,9 +618,9 @@ export const CrmProvider = ({ children }) => {
   const hasPermission = useCallback((module, action) => {
     if (!currentUser) return false;
 
-    // Check if super admin
+    // Check if super admin / owner
     const userRoleStr = String(currentUser.backendRole || currentUser.role || currentUser.roleName || '').toLowerCase();
-    const isSuperAdmin = userRoleStr === 'admin' || userRoleStr === 'superadmin' || userRoleStr === 'super admin' || currentUser.isAdmin === true;
+    const isSuperAdmin = userRoleStr === 'admin' || userRoleStr === 'super_admin' || userRoleStr === 'superadmin' || userRoleStr === 'super admin' || userRoleStr === 'owner' || currentUser.isAdmin === true || currentUser.isCompanyOwner === true;
     if (isSuperAdmin) return true;
 
     // Module normalization
@@ -649,6 +660,10 @@ export const CrmProvider = ({ children }) => {
       for (const act of candidateActions) {
         const isGranted = taskContext.checkPermission(`crm.${normModule}.${act}`, currentUser);
         if (isGranted === true) return true;
+      }
+      // If user has explicit flat Module Permissions assigned, do not fall through to legacy defaults
+      if (Array.isArray(currentUser.permissions) && currentUser.permissions.length > 0) {
+        return false;
       }
     }
 
@@ -872,6 +887,8 @@ export const CrmProvider = ({ children }) => {
         }
       } catch (err) {
         console.warn('Background backend lead create notice:', err);
+        setLeads(prev => prev.filter(l => l.id !== tempId));
+        addToast(err?.message || 'Failed to save lead to server', 'error');
       }
     })();
 

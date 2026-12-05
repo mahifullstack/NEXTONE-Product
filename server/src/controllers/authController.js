@@ -663,15 +663,23 @@ const forgotPassword = async (req, res, next) => {
     console.log('======================================================\n');
 
     if (!emailSent) {
-      console.log(`\n⚠️ [PASSWORD RESET FALLBACK] Email dispatch failed (${emailError || 'Gmail quota exceeded'}). Fallback OTP for ${user.email}: ${otp}\n`);
+      const isProd = process.env.NODE_ENV === 'production';
+      console.error(`[authController:forgotPassword] Email dispatch failed for ${user.email}: ${emailError || 'SMTP error'}`);
+      if (isProd) {
+        return res.status(500).json({
+          success: false,
+          message: 'Unable to send password reset email at the moment. Please contact your administrator.',
+        });
+      }
+      console.log(`\n⚠️ [PASSWORD RESET DEV FALLBACK] Fallback OTP for ${user.email}: ${otp}\n`);
       return res.status(200).json({
         success: true,
-        message: `Password reset OTP generated! (Gmail daily limit exceeded. Your OTP is: ${otp})`,
+        message: `Password reset OTP generated! (Dev mode fallback. Your OTP is: ${otp})`,
         data: {
           emailSent: false,
           otp: String(otp),
           expiresIn: '10 minutes',
-          notice: 'Gmail daily limit exceeded. OTP provided for immediate reset.'
+          notice: 'Development fallback OTP provided.'
         },
       });
     }

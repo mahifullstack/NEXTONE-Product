@@ -9,58 +9,55 @@ let lastSmtpConfigKey = null;
  * Creates and caches the nodemailer transporter using environment variables
  */
 const getTransporter = () => {
-  try {
-    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
-  } catch (e) { }
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    try {
+      dotenv.config({ path: path.join(__dirname, '../../.env') });
+    } catch (e) { }
+  }
 
-  const host = (process.env.SMTP_HOST || 'smtp.zoho.in').trim();
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT.toString().trim(), 10) : 465;
-  const user = (process.env.SMTP_USER || '').trim();
+  const rawUser = (process.env.SMTP_USER || '').trim();
+  const isGmailUser = rawUser.toLowerCase().includes('@gmail.com');
+  const host = (process.env.SMTP_HOST || (isGmailUser ? 'smtp.gmail.com' : 'smtp.zoho.in')).trim();
+  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT.toString().trim(), 10) : (isGmailUser ? 587 : 465);
+  const user = rawUser;
   const pass = (process.env.SMTP_PASS || '').trim().replace(/\s+/g, '');
 
   if (!user || !pass) {
-    console.warn('[emailService] Warning: SMTP_USER or SMTP_PASS not set in environment variables.');
+    console.warn(`[emailService] Warning: SMTP_USER or SMTP_PASS not set (host=${host}, port=${port}).`);
   }
 
-  const configKey = `${host}:${port}:${user}:${pass}`;
+  const configKey = `${host}:${port}:${user}:${pass ? 'set' : 'empty'}`;
   if (cachedTransporter && lastSmtpConfigKey === configKey) {
     return cachedTransporter;
   }
 
-  const isGmail = host.includes('gmail') || user.includes('@gmail.com');
-  const effectiveHost = isGmail ? 'smtp.gmail.com' : host;
-  const isPort465 = port === 465 || (isGmail && port !== 587);
-
-  let transportConfig;
-  if (isGmail) {
-    transportConfig = {
-      service: 'gmail',
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: false,
-      },
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 20000,
-    };
-  } else {
-    transportConfig = {
-      host: effectiveHost,
-      port: port || 465,
-      secure: isPort465,
-      auth: { user, pass },
-      tls: {
-        rejectUnauthorized: false,
-      },
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 20000,
-    };
-  }
+  const isPort465 = port === 465;
+  const transportConfig = {
+    host,
+    port,
+    secure: isPort465,
+    requireTLS: !isPort465,
+    auth: { user, pass },
+    tls: {
+      rejectUnauthorized: false,
+    },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+  };
 
   cachedTransporter = nodemailer.createTransport(transportConfig);
   lastSmtpConfigKey = configKey;
   return cachedTransporter;
+};
+
+const logSmtpError = (context, err, to = '') => {
+  const host = (process.env.SMTP_HOST || 'unset').trim();
+  const port = (process.env.SMTP_PORT || 'unset').trim();
+  console.error(
+    `[${context}] SMTP Error (host=${host}, port=${port}, to=${to || 'N/A'}, code=${err?.code || 'N/A'}, responseCode=${err?.responseCode || 'N/A'}, command=${err?.command || 'N/A'}):`,
+    err?.message || err
+  );
 };
 
 /**
@@ -71,11 +68,11 @@ const verifySmtpConnection = async () => {
     const transporter = getTransporter();
     if (!transporter) return { success: false, message: 'Transporter not configured' };
     await transporter.verify();
-    console.log('[emailService] SMTP connection verified successfully.');
+    console.log(`[emailService] SMTP connection verified successfully (host=${process.env.SMTP_HOST || 'default'}, port=${process.env.SMTP_PORT || 'default'}).`);
     return { success: true, message: 'SMTP connection verified successfully' };
   } catch (error) {
-    console.error('[emailService] SMTP verification failed:', error.message);
-    return { success: false, error: error.message };
+    logSmtpError('emailService:Verify', error);
+    return { success: false, error: error.message, code: error.code };
   }
 };
 
@@ -253,12 +250,11 @@ If you did not request a password reset, please ignore this email. Your account 
     console.log(`[emailService:PasswordReset] Email dispatched successfully to ${to}. Message ID: ${info.messageId}`);
     return { success: true, messageId: info.messageId };
   } catch (err) {
-    console.error(`[emailService:PasswordReset] Failed to send email via SMTP to ${to}:`, err.message);
+    logSmtpError('emailService:PasswordReset', err, to);
     if (err.message && err.message.includes('Application-specific password required')) {
       console.warn('[emailService] IMPORTANT: Gmail requires an App Password (16 characters) instead of account password.');
-      console.warn('[emailService] Visit: https://myaccount.google.com/apppasswords to generate one.');
     }
-    return { success: false, error: err.message, otp };
+    return { success: false, error: err.message };
   }
 };
 
@@ -560,14 +556,19 @@ ${frontendUrl}
 const sendGenericEmail = async ({ to, subject, html, text }) => {
   const from = process.env.EMAIL_FROM || `"NEXTONE Support" <${process.env.SMTP_USER || 'noreply@nextone.com'}>`;
   const transporter = getTransporter();
-  const info = await transporter.sendMail({
-    from,
-    to,
-    subject,
-    text,
-    html,
-  });
-  return { success: true, messageId: info.messageId };
+  try {
+    const info = await transporter.sendMail({
+      from,
+      to,
+      subject,
+      text,
+      html,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (err) {
+    logSmtpError('emailService:GenericEmail', err, to);
+    throw err;
+  }
 };
 
 /**

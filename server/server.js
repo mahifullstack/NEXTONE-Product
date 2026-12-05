@@ -71,6 +71,25 @@ const registrationRequestRoutes = require('./src/routes/registrationRequestRoute
 const companyRoutes = require('./src/routes/companyRoutes');
 const renewalRequestRoutes = require('./src/routes/renewalRequestRoutes');
 
+// CRM Module Routes (Standalone - from Niltone)
+const {
+  crmRouter,
+  leadRoutes,
+  followUpRoutes,
+  communicationRoutes,
+  quotationRoutes,
+  salesOrderRoutes,
+  sampleRoutes,
+  orderRoutes,
+  invoicePaymentRoutes,
+  qualityServiceTicketRoutes,
+  materialRejectRoutes,
+  historyRoutes,
+  masterRoutes,
+  crmReportRoutes,
+  migrationRoutes,
+} = require('./src/routes/crm');
+
 // Connect to MongoDB
 const mongoose = require('mongoose');
 connectDB();
@@ -205,6 +224,23 @@ app.use('/api/approvals', registrationRequestRoutes);
 app.use('/api/renewal-requests', renewalRequestRoutes);
 app.use('/api/company-renewals', renewalRequestRoutes);
 
+// Mount CRM Module Standalone Routes
+app.use('/api/crm', crmRouter);
+app.use('/api/leads', leadRoutes);
+app.use('/api/followups', followUpRoutes);
+app.use('/api/communications', communicationRoutes);
+app.use('/api/quotations', quotationRoutes);
+app.use('/api/sales-orders', salesOrderRoutes);
+app.use('/api/samples', sampleRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api', invoicePaymentRoutes);
+app.use('/api', qualityServiceTicketRoutes);
+app.use('/api/material-rejections', materialRejectRoutes);
+app.use('/api', historyRoutes);
+app.use('/api', masterRoutes);
+app.use('/api', migrationRoutes);
+app.use('/api/crm-reports', crmReportRoutes);
+
 // Catch 404 for undefined API routes
 app.use('/api/*', notFound);
 
@@ -235,6 +271,8 @@ if (process.env.NODE_ENV !== 'test' || require.main === module) {
   server = app.listen(PORT, () => {
     console.log(`[NEXTONE Server] Task Management Backend running on port ${PORT}`);
     console.log(`[NEXTONE Server] Swagger Docs: http://localhost:${PORT}/api/docs`);
+    const { verifySmtpConnection } = require('./src/services/emailService');
+    verifySmtpConnection().catch(() => {});
   });
 }
 

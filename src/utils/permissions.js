@@ -654,6 +654,41 @@ export function checkUserPermission(
       if (key === 'admin.users.view' || key === 'admin.users.create' || key === 'admin.users.edit' || key === 'admin.users.delete' || key === 'canManageUsers' || key === 'manage_users') {
         return arrayPerms.has('manage_users');
       }
+      // CRM flat backend permission mappings
+      if (key === 'crm.dashboard.view') {
+        return arrayPerms.has('view_crm') || arrayPerms.has('view_leads') || arrayPerms.has('view_followups') || arrayPerms.has('view_quotations') || arrayPerms.has('view_orders') || arrayPerms.has('view_crm_reports');
+      }
+      if (key === 'crm.leads.view' || key === 'crm.customers.view' || key === 'crm.history.view') {
+        return arrayPerms.has('view_leads');
+      }
+      if (key === 'crm.leads.create' || key === 'crm.customers.create') {
+        return arrayPerms.has('create_lead');
+      }
+      if (key === 'crm.leads.edit' || key === 'crm.customers.edit' || key === 'crm.leads.approve') {
+        return arrayPerms.has('edit_lead') || arrayPerms.has('assign_lead');
+      }
+      if (key === 'crm.leads.delete' || key === 'crm.customers.delete') {
+        return arrayPerms.has('delete_lead');
+      }
+      if (key === 'crm.followups.view' || key === 'crm.communication.view') {
+        return arrayPerms.has('view_followups');
+      }
+      if (key === 'crm.followups.create' || key === 'crm.followups.edit' || key === 'crm.communication.create' || key === 'crm.communication.edit') {
+        return arrayPerms.has('create_followup');
+      }
+      if (key === 'crm.quotations.view') return arrayPerms.has('view_quotations');
+      if (key === 'crm.quotations.create' || key === 'crm.quotations.edit') return arrayPerms.has('create_quotation');
+      if (key === 'crm.quotations.approve') return arrayPerms.has('approve_quotation');
+      if (key === 'crm.samples.view') return arrayPerms.has('view_samples');
+      if (key === 'crm.samples.create' || key === 'crm.samples.edit' || key === 'crm.samples.approve') return arrayPerms.has('create_sample');
+      if (key === 'crm.orders.view') return arrayPerms.has('view_orders');
+      if (key === 'crm.orders.create' || key === 'crm.orders.edit' || key === 'crm.orders.approve') return arrayPerms.has('create_order');
+      if (key === 'crm.payments.view') return arrayPerms.has('view_payments');
+      if (key === 'crm.payments.create' || key === 'crm.payments.edit') return arrayPerms.has('create_payment');
+      if (key === 'crm.service.view') return arrayPerms.has('view_tickets');
+      if (key === 'crm.service.create' || key === 'crm.service.edit') return arrayPerms.has('create_ticket');
+      if (key === 'crm.reports.view' || key === 'crm.reports.export') return arrayPerms.has('view_crm_reports');
+      if (key === 'crm.settings.view' || key === 'crm.settings.edit') return arrayPerms.has('manage_settings');
       return false;
     };
 
@@ -667,6 +702,7 @@ export function checkUserPermission(
     // If explicit user permissions are defined, actions not granted above must be strictly denied
     const isStrictOperation = candidateKeys.some(k =>
       k.startsWith('task.') ||
+      k.startsWith('crm.') ||
       k.startsWith('admin.users') ||
       ['create_task', 'view_task', 'edit_task', 'change_status', 'complete_task', 'cancel_task', 'delete_task', 'view_doer_score', 'view_task_reports', 'manage_holidays', 'manage_weekly_off', 'manage_users'].includes(k) ||
       ['canCreateTask', 'canViewAllTasks', 'canViewMyTasks', 'canEditTask', 'canChangeStatus', 'canCompleteTask', 'canCancelTask', 'canDeleteTask', 'canViewDoerScore', 'canViewReports', 'canManageHolidays', 'canManageWeeklyOff', 'canManageUsers'].includes(k)

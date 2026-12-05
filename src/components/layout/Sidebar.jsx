@@ -16,7 +16,8 @@ import logoImg from '../../assets/images.png';
 const BRAND = '#2E6FA0';
 
 const MODULE_CONFIG = [
-  { id: 'task', label: 'Task Management', shortLabel: 'Task Mgmt', icon: CheckSquare, color: '#2E6FA0', bg: '#eef5fa', defaultRoute: '/tasks/dashboard' }
+  { id: 'task', label: 'Task Management', shortLabel: 'Task Mgmt', icon: CheckSquare, color: '#2E6FA0', bg: '#eef5fa', defaultRoute: '/tasks/dashboard' },
+  { id: 'crm', label: 'CRM Operations', shortLabel: 'CRM', icon: Briefcase, color: '#2E6FA0', bg: '#eef5fa', defaultRoute: '/crm/dashboard' }
 ];
 
 export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, setIsMobileOpen }) => {
@@ -53,9 +54,12 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     currentUser?.company?.allowCompanyDepartmentCreation
   );
 
-  // Dedicated single module: Task Management
-  const activeModuleId = 'task';
-  const [openModuleId, setOpenModuleId] = useState('task');
+  const activeModuleId = location.pathname.startsWith('/crm') ? 'crm' : 'task';
+  const [openModuleId, setOpenModuleId] = useState(activeModuleId);
+
+  useEffect(() => {
+    setOpenModuleId(location.pathname.startsWith('/crm') ? 'crm' : 'task');
+  }, [location.pathname]);
 
   // Task Counts
   const currentUid = currentUser?.id || currentUser?._id;
@@ -80,8 +84,8 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
 
   // 1. Task Items - All task management modules
   const taskMenuItems = useMemo(() => {
-    const userPerms = Array.isArray(currentUser?.permissions) 
-      ? currentUser.permissions 
+    const userPerms = Array.isArray(currentUser?.permissions)
+      ? currentUser.permissions
       : (Array.isArray(currentUser?.permissionsList) ? currentUser.permissionsList : []);
     const hasCustomPerms = userPerms.length > 0;
     const isUnrestrictedAdmin = isSuperAdmin || isCompanyOwner;
@@ -122,12 +126,52 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
     return items;
   }, [pendingCount, myPendingCount, currentUser, isAdmin, isCompanyOwner]);
 
-  // Available modules: Task Management only
-  // Super Admin only sees Task Management when an activeCompanyContext is chosen!
+  // 2. CRM Items - Exact Niltone CRM modules (Filtered per user access)
+  const crmMenuItems = useMemo(() => {
+    const items = [];
+    if (can('crm.dashboard.view') || isAdmin) {
+      items.push({ id: 'crm-dash', to: '/crm/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true });
+    }
+    if (can('crm.leads.view') || isAdmin) {
+      items.push({ id: 'crm-leads', to: '/crm/leads', label: 'Leads Pipeline', icon: Users });
+    }
+    if (can('crm.customers.view') || can('crm.leads.view') || isAdmin) {
+      items.push({ id: 'crm-customers', to: '/crm/customers', label: 'Customers', icon: Building });
+    }
+    if (can('crm.followups.view') || isAdmin) {
+      items.push({ id: 'crm-followups', to: '/crm/followups', label: 'Follow-ups', icon: CalendarClock });
+    }
+    if (can('crm.communication.view') || isAdmin) {
+      items.push({ id: 'crm-comm', to: '/crm/communication', label: 'Communication', icon: MessageSquare });
+    }
+    if (can('crm.quotations.view') || isAdmin) {
+      items.push({ id: 'crm-quotations', to: '/crm/quotations', label: 'Quotations', icon: FileCheck });
+    }
+    if (can('crm.samples.view') || isAdmin) {
+      items.push({ id: 'crm-samples', to: '/crm/samples', label: 'Sample Requests', icon: Package });
+    }
+    if (can('crm.orders.view') || isAdmin) {
+      items.push({ id: 'crm-orders', to: '/crm/orders', label: 'Customer Orders', icon: ShoppingBag });
+    }
+    if (can('crm.service.view') || isAdmin) {
+      items.push({ id: 'crm-service', to: '/crm/customer-service', label: 'Customer Service & Tickets', icon: Headphones });
+    }
+    if (can('crm.reports.view') || isAdmin) {
+      items.push({ id: 'crm-reports', to: '/crm/reports', label: 'Reports', icon: BarChart3 });
+    }
+    return items;
+  }, [isAdmin, currentUser, rolePermissions, userPermissions, designationPermissions]);
+
+  // Available modules: Task Management & CRM
+  // Super Admin only sees modules when an activeCompanyContext is chosen!
   const showTaskManagement = !isSuperAdmin || Boolean(activeCompanyContext);
   const availableModules = useMemo(() => {
-    return showTaskManagement && taskMenuItems.length > 0 ? MODULE_CONFIG : [];
-  }, [showTaskManagement, taskMenuItems]);
+    if (!showTaskManagement) return [];
+    const mods = [];
+    if (taskMenuItems.length > 0) mods.push(MODULE_CONFIG[0]);
+    if (crmMenuItems.length > 0) mods.push(MODULE_CONFIG[1]);
+    return mods;
+  }, [showTaskManagement, taskMenuItems, crmMenuItems]);
 
   const isItemActive = (item) => {
     if (!item || !item.to) return false;
@@ -427,8 +471,8 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
               const Icon = mod.icon;
               const isActive = activeModuleId === mod.id;
               const isOpen = openModuleId === mod.id;
-              const items = taskMenuItems;
-              const badgeNum = pendingCount;
+              const items = mod.id === 'crm' ? crmMenuItems : taskMenuItems;
+              const badgeNum = mod.id === 'crm' ? 0 : pendingCount;
 
               return (
                 <div key={mod.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -597,7 +641,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed, isMobileOpen = false, set
               const Icon = mod.icon;
               const isActive = activeModuleId === mod.id;
               const isOpen = openModuleId === mod.id;
-              const items = taskMenuItems;
+              const items = mod.id === 'crm' ? crmMenuItems : taskMenuItems;
 
               return (
                 <div key={mod.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>

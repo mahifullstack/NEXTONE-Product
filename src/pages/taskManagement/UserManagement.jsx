@@ -27,6 +27,23 @@ const AVAILABLE_PERMISSIONS = [
   { key: 'manage_users', label: 'Manage User Directory', description: 'Create and manage employee accounts & departments' },
   { key: 'create_user', label: 'Create User', description: 'Allow user to create new company users' },
   { key: 'create_department', label: 'Create Department', description: 'Allow user to create new departments' },
+  { key: 'view_crm', label: 'CRM: Dashboard', description: 'Access CRM Operations Dashboard' },
+  { key: 'view_leads', label: 'CRM: View Leads & Customers', description: 'View CRM leads pipeline and customer directory' },
+  { key: 'create_lead', label: 'CRM: Create Leads', description: 'Add new leads and customers in CRM' },
+  { key: 'edit_lead', label: 'CRM: Edit Leads', description: 'Edit lead details and update pipeline stages' },
+  { key: 'delete_lead', label: 'CRM: Delete Leads', description: 'Delete leads from CRM pipeline' },
+  { key: 'view_followups', label: 'CRM: View Follow-ups & Comm', description: 'View scheduled follow-ups and communication logs' },
+  { key: 'create_followup', label: 'CRM: Create Follow-ups', description: 'Schedule and complete CRM follow-ups' },
+  { key: 'view_quotations', label: 'CRM: View Quotations', description: 'View CRM quotations' },
+  { key: 'create_quotation', label: 'CRM: Create Quotations', description: 'Create and edit CRM quotations' },
+  { key: 'approve_quotation', label: 'CRM: Approve Quotations', description: 'Approve or reject CRM quotations' },
+  { key: 'view_samples', label: 'CRM: View Samples', description: 'View sample requests' },
+  { key: 'create_sample', label: 'CRM: Create Samples', description: 'Create and update sample requests' },
+  { key: 'view_orders', label: 'CRM: View Orders', description: 'View CRM customer orders' },
+  { key: 'create_order', label: 'CRM: Create Orders', description: 'Create and confirm customer orders' },
+  { key: 'view_tickets', label: 'CRM: View Service & Tickets', description: 'View customer service and tickets' },
+  { key: 'create_ticket', label: 'CRM: Create Tickets', description: 'Create and update customer service tickets' },
+  { key: 'view_crm_reports', label: 'CRM: View Reports', description: 'Access CRM analytics and reports' },
 ];
 
 export const UserManagement = () => {

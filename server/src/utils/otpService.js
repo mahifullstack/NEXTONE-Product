@@ -1,59 +1,10 @@
-const nodemailer = require('nodemailer');
-const path = require('path');
-const dotenv = require('dotenv');
-
-/**
- * Creates and caches the nodemailer transporter if SMTP credentials are provided
- */
-let transporter = null;
-let lastOtpConfigKey = null;
+const { getTransporter: getSharedTransporter } = require('../services/emailService');
 
 const getTransporter = () => {
-  try {
-    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
-  } catch (e) {}
-
-  const host = process.env.SMTP_HOST || 'smtp.zoho.in';
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-
-  const configKey = `${host}:${port}:${user}:${pass}`;
-  if (transporter && lastOtpConfigKey === configKey) {
-    return transporter;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
   }
-
-  if (host && user && pass) {
-    const isGmail = (host && host.includes('gmail')) || (user && user.includes('@gmail.com'));
-    let transportConfig;
-    if (isGmail) {
-      transportConfig = {
-        service: 'gmail',
-        auth: { user, pass },
-        tls: { rejectUnauthorized: false },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
-      };
-    } else {
-      const isPort465 = port === 465;
-      transportConfig = {
-        host: host || 'smtp.zoho.in',
-        port: port || 465,
-        secure: isPort465,
-        auth: { user, pass },
-        tls: { rejectUnauthorized: false },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
-      };
-    }
-
-    transporter = nodemailer.createTransport(transportConfig);
-    lastOtpConfigKey = configKey;
-  }
-
-  return transporter;
+  return getSharedTransporter();
 };
 
 /**
@@ -68,10 +19,11 @@ const sendOtpEmail = async ({ to, name, otp }) => {
   const from = process.env.MAIL_FROM || process.env.EMAIL_FROM || `"Nexton Support" <${user}>`;
   const subject = `Your verification code: ${otp} - Nexton`;
 
-  console.log(`\n======================================================`);
+  const isProd = process.env.NODE_ENV === 'production';
   console.log(`[OTP Email] Dispatching to: ${to} (User: ${name || 'Valued User'})`);
-  console.log(`[OTP Email] OTP Code: ${otp}`);
-  console.log(`======================================================\n`);
+  if (!isProd) {
+    console.log(`[OTP Email:Dev] OTP Code: ${otp}`);
+  }
 
   const client = getTransporter();
   if (!client) {

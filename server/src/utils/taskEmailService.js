@@ -1,69 +1,13 @@
-const nodemailer = require('nodemailer');
-const path = require('path');
-const dotenv = require('dotenv');
-
-// Explicitly load server/.env immediately on module require
-try {
-  dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
-} catch (e) {}
-
-let transporter = null;
-let lastTaskMailConfigKey = null;
+const { getTransporter: getSharedTransporter } = require('../services/emailService');
 
 /**
- * Returns cached or newly initialized nodemailer SMTP transporter
+ * Returns shared nodemailer SMTP transporter
  */
 const getTransporter = () => {
-  try {
-    dotenv.config({ path: path.join(__dirname, '../../.env'), override: true });
-  } catch (e) {}
-
-  const host = process.env.SMTP_HOST || 'smtp.zoho.in';
-  const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-
-  const configKey = `${host}:${port}:${user}:${pass}`;
-  if (transporter && lastTaskMailConfigKey === configKey) {
-    return transporter;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
   }
-
-  if (host && user && pass) {
-    const isGmail = (host && host.includes('gmail')) || (user && user.includes('@gmail.com'));
-
-    let transportConfig;
-    if (isGmail) {
-      transportConfig = {
-        service: 'gmail',
-        auth: { user, pass },
-        tls: {
-          rejectUnauthorized: false,
-        },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
-      };
-    } else {
-      const isPort465 = port === 465;
-      transportConfig = {
-        host: host || 'smtp.zoho.in',
-        port: port || 465,
-        secure: isPort465,
-        auth: { user, pass },
-        tls: {
-          rejectUnauthorized: false,
-        },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
-      };
-    }
-
-    transporter = nodemailer.createTransport(transportConfig);
-    lastTaskMailConfigKey = configKey;
-  }
-
-  return transporter;
+  return getSharedTransporter();
 };
 
 /**

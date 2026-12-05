@@ -31,10 +31,20 @@ class CrmApiClient {
 
     const isFormData = options.body instanceof FormData;
 
+    let activeCompanyId = null;
+    try {
+      const rawComp = localStorage.getItem('nexton_superadmin_active_company');
+      if (rawComp) {
+        const parsedComp = JSON.parse(rawComp);
+        activeCompanyId = parsedComp._id || parsedComp.id || null;
+      }
+    } catch (e) { }
+
     const headers = {
       // Don't set Content-Type for FormData — browser must auto-set it WITH boundary
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(activeCompanyId ? { 'x-company-id': activeCompanyId } : {}),
       ...(options.headers || {})
     };
 
