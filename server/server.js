@@ -117,19 +117,22 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Ensure directories exist
+// Ensure directories exist (skip/ignore on read-only serverless filesystems like Vercel)
 const publicPath = path.join(__dirname, 'public');
-if (!fs.existsSync(publicPath)) {
-  fs.mkdirSync(publicPath, { recursive: true });
-}
-
-const uploadsPath = path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadsPath)) {
-  fs.mkdirSync(uploadsPath, { recursive: true });
-}
+const uploadsPath = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
 const taskProofPath = path.join(uploadsPath, 'task-proof');
-if (!fs.existsSync(taskProofPath)) {
-  fs.mkdirSync(taskProofPath, { recursive: true });
+try {
+  if (!fs.existsSync(publicPath)) {
+    fs.mkdirSync(publicPath, { recursive: true });
+  }
+  if (!fs.existsSync(uploadsPath)) {
+    fs.mkdirSync(uploadsPath, { recursive: true });
+  }
+  if (!fs.existsSync(taskProofPath)) {
+    fs.mkdirSync(taskProofPath, { recursive: true });
+  }
+} catch (e) {
+  console.warn('[Server] Skipping local directory creation on read-only filesystem:', e.message);
 }
 
 // Serve static public folder (frontend assets and SPA files)
@@ -260,14 +263,16 @@ app.get('*', (req, res, next) => {
 // Global Error Handler
 app.use(errorHandler);
 
-// Initialize Background Automation Cron Jobs (overdue scanner, recurring generator, 24h reminders)
-initCronJobs();
+// Initialize Background Automation Cron Jobs only in persistent server mode (not Vercel serverless)
+if (!process.env.VERCEL) {
+  initCronJobs();
+}
 
 const PORT = process.env.PORT || 5001;
 let server;
 
-// Start server if run directly
-if (process.env.NODE_ENV !== 'test' || require.main === module) {
+// Start server if run directly (not in test or Vercel serverless)
+if (!process.env.VERCEL && (process.env.NODE_ENV !== 'test' || require.main === module)) {
   server = app.listen(PORT, () => {
     console.log(`[NEXTONE Server] Task Management Backend running on port ${PORT}`);
     console.log(`[NEXTONE Server] Swagger Docs: http://localhost:${PORT}/api/docs`);
