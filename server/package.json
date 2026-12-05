@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "build": "node -e \"require('fs').mkdirSync('public', { recursive: true })\"",
     "seed": "node src/utils/seed.js",
     "test": "node test/test_task_management.js",
     "test:rbac": "node test/test_rbac.cjs"
